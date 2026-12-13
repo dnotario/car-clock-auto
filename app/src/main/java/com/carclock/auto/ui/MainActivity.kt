@@ -1,10 +1,12 @@
 package com.carclock.auto.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -56,6 +58,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -66,6 +69,8 @@ import com.carclock.auto.AppLog
 import com.carclock.auto.BuildConfig
 import com.carclock.auto.cert.CertificateStore
 import com.carclock.auto.cert.CertificateUrlImporter
+import com.carclock.auto.launcher.CarTouchAccessibilityService
+import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.transport.HeadUnitServer
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +84,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
 
     private lateinit var certStore: CertificateStore
+    private val incomingSharedUrl = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,6 +95,8 @@ class MainActivity : ComponentActivity() {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF38BDF8))) {
                 CompanionScreen(
                     certStore = certStore,
+                    incomingSharedUrl = incomingSharedUrl.value,
+                    onConsumeSharedUrl = { incomingSharedUrl.value = null },
                     onOpenPreview = {
                         startActivity(Intent(this, CarPreviewActivity::class.java))
                     },
@@ -101,12 +109,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
         handleLaunchExtras(intent)
     }
 
     private fun handleLaunchExtras(intent: Intent?) {
         if (BuildConfig.DEBUG && intent?.getBooleanExtra("hu_server", false) == true) {
             ProjectionService.startServer(this, lan = false)
+        }
+        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+            val url = WebAppStore.extractUrlFromSharedText(sharedText)
+            if (url != null) {
+                incomingSharedUrl.value = url
+                AppLog.i("Received shared URL: $url")
+                if (ProjectionService.state.value.connected) {
+                    val app = WebAppStore.createValidated(name = "", rawUrl = url, fullScreen = true)
+                    WebAppStore.openOnCarScreen(app)
+                }
+            }
         }
     }
 
@@ -123,11 +144,17 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun CompanionScreen(
     certStore: CertificateStore,
+    incomingSharedUrl: String?,
+    onConsumeSharedUrl: () -> Unit,
     onOpenPreview: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val serviceState by ProjectionService.state.collectAsState()
+    val touchEnabled by CarTouchAccessibilityService.enabled.collectAsState()
+    val webApps by WebAppStore.apps.collectAsState()
+    val installedPwas by WebAppStore.installedPwas.collectAsState()
+    val activeCarWebApp by WebAppStore.activeCarWebApp.collectAsState()
     val logs by AppLog.lines.collectAsState()
     var lanEnabled by remember { mutableStateOf(false) }
     var certInfo by remember {
@@ -141,6 +168,21 @@ private fun CompanionScreen(
     }
     LaunchedEffect(certStore) {
         certInfo = withContext(Dispatchers.IO) { certStore.activeInfo() }
+        withContext(Dispatchers.IO) {
+            WebAppStore.ensureLoaded(context)
+            WebAppStore.discoverInstalledPwas(context)
+        }
+    }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ProjectionService.setScreenCapture(context, result.resultCode, data)
+        } else {
+            AppLog.i("Screen capture permission canceled")
+        }
     }
 
     var pendingCertBytes by remember { mutableStateOf<ByteArray?>(null) }
@@ -369,6 +411,96 @@ private fun CompanionScreen(
         )
     }
 
+    var showAddWebAppDialog by remember { mutableStateOf(false) }
+    var webAppNameInput by remember { mutableStateOf("") }
+    var webAppUrlInput by remember { mutableStateOf("") }
+    var webAppDesktopMode by remember { mutableStateOf(false) }
+    var webAppDialogError by remember { mutableStateOf<String?>(null) }
+
+    if (showAddWebAppDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddWebAppDialog = false },
+            title = { Text("Add Web App / PWA") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Web apps run natively inside the car display (independent of your phone screen).",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                    )
+                    OutlinedTextField(
+                        value = webAppNameInput,
+                        onValueChange = {
+                            webAppNameInput = it
+                            webAppDialogError = null
+                        },
+                        label = { Text("App Name (optional)") },
+                        placeholder = { Text("Home Assistant") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = webAppUrlInput,
+                        onValueChange = {
+                            webAppUrlInput = it
+                            webAppDialogError = null
+                        },
+                        label = { Text("Web App / PWA URL") },
+                        placeholder = { Text("https://app.plex.tv") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Request desktop site", fontSize = 13.sp)
+                        Switch(
+                            checked = webAppDesktopMode,
+                            onCheckedChange = { webAppDesktopMode = it },
+                        )
+                    }
+                    webAppDialogError?.let {
+                        Text(it, color = Color(0xFFF87171), fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = webAppUrlInput.isNotBlank(),
+                    onClick = {
+                        val n = webAppNameInput
+                        val u = webAppUrlInput
+                        val d = webAppDesktopMode
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    WebAppStore.add(context, name = n, rawUrl = u, desktopMode = d)
+                                }
+                            }.onSuccess { added ->
+                                AppLog.i("Added web app '${added.name}' (${added.url})")
+                                webAppNameInput = ""
+                                webAppUrlInput = ""
+                                webAppDesktopMode = false
+                                showAddWebAppDialog = false
+                            }.onFailure { e ->
+                                webAppDialogError = e.message ?: "Invalid URL"
+                            }
+                        }
+                    },
+                ) {
+                    Text("Add")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddWebAppDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -385,7 +517,7 @@ private fun CompanionScreen(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Standalone Android Auto Protocol (AAP) app rendering a parked-only clock UI.",
+            text = "Standalone Android Auto Protocol (AAP) app with Parked Clock, in-display Web Apps / PWAs, and Car-Screen Phone App Mirroring.",
             color = Color(0xFF94A3B8),
             fontSize = 14.sp,
         )
@@ -407,6 +539,22 @@ private fun CompanionScreen(
                 if (ui.videoInfo.isNotBlank()) {
                     Text("Video: ${ui.videoInfo}", color = Color(0xFF94A3B8), fontSize = 13.sp)
                 }
+                if (serviceState.mirroringApp != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        "Mirroring on car screen: ${serviceState.mirroringApp}",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Button(
+                        onClick = { ProjectionService.returnToClock(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Return Car Screen to Clock & Launcher")
+                    }
+                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { ProjectionService.disconnect(context) }) {
                     Text("Disconnect")
@@ -414,8 +562,64 @@ private fun CompanionScreen(
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = onOpenPreview, modifier = Modifier.fillMaxWidth()) {
-                Text("Preview Car Clock & Launcher on Phone")
+                Text("Preview Car Clock, Web Apps & Launcher")
             }
+        }
+
+        // Car-Screen App Mirroring Card (for native Android apps on unrooted Pixel)
+        SectionCard(title = "Car-Screen Phone App Mirroring") {
+            Text(
+                "Shows launched Android apps directly on the car screen via Screen Capture (MediaProjection) with optional Accessibility touch control. Automatically returns to Parked-Only Pause when driving.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            if (serviceState.mirrorAuthorized) {
+                Text(
+                    "1. Screen Capture: Authorized (Phone Apps mirror to car screen)",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { ProjectionService.clearScreenCapture(context) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Revoke Screen Capture")
+                }
+            } else {
+                Button(
+                    onClick = {
+                        val mpm = context.getSystemService(MediaProjectionManager::class.java)
+                        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("1. Grant Screen Capture for Car Mirroring")
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            if (touchEnabled) {
+                Text(
+                    "2. Car Touch Control: Enabled (taps & swipes control mirrored apps)",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else {
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("2. Enable Car Touch Control (Accessibility)")
+                }
+            }
+
             val lifecycleOwner = LocalLifecycleOwner.current
             var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
             DisposableEffect(lifecycleOwner) {
@@ -430,9 +634,10 @@ private fun CompanionScreen(
             Spacer(Modifier.height(8.dp))
             if (canDrawOverlays) {
                 Text(
-                    "App launcher: background launches allowed on phone display",
+                    "3. Background App Launches: Allowed",
                     color = Color(0xFF4ADE80),
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                 )
             } else {
                 OutlinedButton(
@@ -445,7 +650,215 @@ private fun CompanionScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Allow Background App Launches (Overlay)")
+                    Text("3. Allow Background App Launches (Overlay)")
+                }
+            }
+        }
+
+        // First-Class In-Display Web Apps / PWAs Card
+        SectionCard(title = "Web Apps / PWAs (Full-Screen on Car Display)") {
+            Text(
+                "Runs natively inside the car screen (no Screen Capture needed, independent of your phone). Installed Chrome PWAs (WebAPKs) are auto-discovered; or paste / Share any URL below to launch full-screen.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+
+            var quickUrl by remember { mutableStateOf("") }
+            var quickError by remember { mutableStateOf<String?>(null) }
+            LaunchedEffect(incomingSharedUrl) {
+                if (!incomingSharedUrl.isNullOrBlank()) {
+                    quickUrl = incomingSharedUrl
+                    quickError = null
+                    onConsumeSharedUrl()
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = quickUrl,
+                onValueChange = {
+                    quickUrl = it
+                    quickError = null
+                },
+                label = { Text("Paste URL for full-screen web app") },
+                placeholder = { Text("https://app.plex.tv or youtube.com") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            quickError?.let {
+                Text(it, color = Color(0xFFF87171), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                        val extracted = WebAppStore.extractUrlFromSharedText(clip)
+                        if (extracted != null) {
+                            quickUrl = extracted
+                            quickError = null
+                        } else if (!clip.isNullOrBlank()) {
+                            quickUrl = clip.trim()
+                            quickError = null
+                        } else {
+                            quickError = "Clipboard is empty"
+                        }
+                    },
+                ) {
+                    Text("Paste")
+                }
+                Button(
+                    enabled = quickUrl.isNotBlank(),
+                    onClick = {
+                        runCatching {
+                            WebAppStore.createValidated(
+                                name = "",
+                                rawUrl = quickUrl,
+                                desktopMode = false,
+                                fullScreen = true,
+                            )
+                        }.onSuccess { app ->
+                            quickError = null
+                            WebAppStore.openOnCarScreen(app)
+                            AppLog.i("Launched full-screen web app: ${app.url}")
+                            if (!serviceState.connected) {
+                                onOpenPreview()
+                            }
+                        }.onFailure { e ->
+                            quickError = e.message ?: "Invalid URL"
+                        }
+                    },
+                ) {
+                    Text(if (serviceState.connected) "Open Full-Screen on Car" else "Open Full-Screen")
+                }
+                OutlinedButton(
+                    enabled = quickUrl.isNotBlank(),
+                    onClick = {
+                        val u = quickUrl
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    WebAppStore.add(context, name = "", rawUrl = u, desktopMode = false, fullScreen = true)
+                                }
+                            }.onSuccess { saved ->
+                                quickError = null
+                                quickUrl = ""
+                                WebAppStore.openOnCarScreen(saved)
+                                AppLog.i("Saved & launched full-screen web app: ${saved.url}")
+                                if (!serviceState.connected) {
+                                    onOpenPreview()
+                                }
+                            }.onFailure { e ->
+                                quickError = e.message ?: "Invalid URL"
+                            }
+                        }
+                    },
+                ) {
+                    Text("Save & Open")
+                }
+            }
+
+            if (activeCarWebApp != null) {
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Open on car: ${activeCarWebApp?.name}",
+                        color = Color(0xFF38BDF8),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { WebAppStore.closeCarWebApp() }) {
+                        Text("Close Web App")
+                    }
+                }
+            }
+
+            if (installedPwas.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    text = "Auto-discovered from Launcher (${installedPwas.size} installed PWA${if (installedPwas.size == 1) "" else "s"}):",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                installedPwas.forEach { pwa ->
+                    Text(
+                        text = "• ${pwa.name} (${pwa.hostLabel})",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            webApps.forEach { app ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = app.name,
+                            color = Color(0xFFF8FAFC),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = app.url + if (app.desktopMode) "  (Desktop)" else "",
+                            color = Color(0xFF64748B),
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    TextButton(
+                        onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { WebAppStore.remove(context, app.id) }
+                            }
+                        },
+                    ) {
+                        Text("Remove", fontSize = 12.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        webAppDialogError = null
+                        showAddWebAppDialog = true
+                    },
+                ) {
+                    Text("Add Custom PWA…")
+                }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            withContext(Dispatchers.IO) { WebAppStore.resetDefaults(context) }
+                        }
+                    },
+                ) {
+                    Text("Reset Defaults")
                 }
             }
         }

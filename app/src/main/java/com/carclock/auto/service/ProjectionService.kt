@@ -12,6 +12,7 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.hardware.usb.UsbAccessory
 import android.hardware.usb.UsbManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
@@ -25,13 +26,15 @@ import com.carclock.auto.cert.CertificateStore
 import com.carclock.auto.transport.HeadUnitServer
 import com.carclock.auto.transport.UsbAccessoryTransport
 import com.carclock.auto.ui.MainActivity
+import com.carclock.auto.video.ScreenMirrorController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import net.prototux.aare.aap.Transport
 
 /**
- * Foreground service owning the active [CarClockSession] and optional [HeadUnitServer].
+ * Foreground service owning the active [CarClockSession], optional [HeadUnitServer],
+ * and optional user-authorized [ScreenMirrorController] (`MediaProjection`).
  */
 class ProjectionService : Service() {
 
@@ -40,13 +43,17 @@ class ProjectionService : Service() {
         val connected: Boolean = false,
         val serverRunning: Boolean = false,
         val serverLan: Boolean = false,
+        val mirrorAuthorized: Boolean = false,
+        val mirroringApp: String? = null,
         val carUi: CarUiState = CarUiState(),
     )
 
     private lateinit var certs: CertificateStore
+    private val screenMirror = ScreenMirrorController()
     private var server: HeadUnitServer? = null
     private var session: CarClockSession? = null
     private var activeUsbAccessory: UsbAccessory? = null
+    private var hasMediaProjectionFgs = false
 
     private val usbDetachReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -97,8 +104,66 @@ class ProjectionService : Service() {
                 stopSession()
                 maybeStopSelf()
             }
+
+            ACTION_SET_SCREEN_CAPTURE -> {
+                val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
+                val data = IntentCompat.getParcelableExtra(intent, EXTRA_PROJECTION_DATA, Intent::class.java)
+                if (data != null) {
+                    enableScreenCapture(resultCode, data)
+                }
+            }
+
+            ACTION_CLEAR_SCREEN_CAPTURE -> {
+                disableScreenCapture()
+                maybeStopSelf()
+            }
+
+            ACTION_RETURN_TO_CLOCK -> {
+                session?.returnToCarClock("notification/phone")
+            }
         }
         return START_NOT_STICKY
+    }
+
+    private fun enableScreenCapture(resultCode: Int, data: Intent) {
+        try {
+            // Android 14+ requires promoting the foreground service to MEDIA_PROJECTION
+            // *before* calling MediaProjectionManager.getMediaProjection().
+            hasMediaProjectionFgs = true
+            startForegroundWithText(_state.value.status)
+
+            val mpm = getSystemService(MediaProjectionManager::class.java)
+            val mp = mpm.getMediaProjection(resultCode, data)
+            if (mp == null) {
+                hasMediaProjectionFgs = false
+                startForegroundWithText(_state.value.status)
+                AppLog.w("MediaProjectionManager returned null")
+                return
+            }
+
+            screenMirror.setProjection(mp) {
+                hasMediaProjectionFgs = false
+                session?.onMirrorAuthorizationChanged(false)
+                updateState { it.copy(mirrorAuthorized = false, mirroringApp = null) }
+                startForegroundWithText(_state.value.status)
+                maybeStopSelf()
+            }
+            session?.onMirrorAuthorizationChanged(true)
+            updateState { it.copy(mirrorAuthorized = true) }
+        } catch (e: Exception) {
+            AppLog.e("Failed to enable screen capture", e)
+            hasMediaProjectionFgs = false
+            startForegroundWithText(_state.value.status)
+            updateState { it.copy(mirrorAuthorized = false, mirroringApp = null) }
+        }
+    }
+
+    private fun disableScreenCapture() {
+        session?.onMirrorAuthorizationChanged(false)
+        screenMirror.release()
+        hasMediaProjectionFgs = false
+        updateState { it.copy(mirrorAuthorized = false, mirroringApp = null) }
+        startForegroundWithText(_state.value.status)
     }
 
     private fun connectUsb(accessory: UsbAccessory) {
@@ -164,6 +229,7 @@ class ProjectionService : Service() {
             context = this,
             transport = transport,
             identity = identity,
+            screenMirror = screenMirror,
             listener = object : CarClockSession.Listener {
                 override fun onStatus(status: String) {
                     updateState { it.copy(status = status, connected = true) }
@@ -171,6 +237,10 @@ class ProjectionService : Service() {
 
                 override fun onUiStateChanged(state: CarUiState) {
                     updateState { it.copy(carUi = state) }
+                }
+
+                override fun onMirroringChanged(appLabel: String?) {
+                    updateState { it.copy(mirroringApp = appLabel) }
                 }
 
                 override fun onEnded(reason: String, error: Throwable?) {
@@ -188,6 +258,7 @@ class ProjectionService : Service() {
                         it.copy(
                             status = nextStatus,
                             connected = false,
+                            mirroringApp = null,
                             carUi = CarUiState(),
                         )
                     }
@@ -206,6 +277,7 @@ class ProjectionService : Service() {
         updateState {
             it.copy(
                 connected = false,
+                mirroringApp = null,
                 status = if (server != null) "Waiting for head unit" else "Idle",
                 carUi = CarUiState(),
             )
@@ -213,7 +285,7 @@ class ProjectionService : Service() {
     }
 
     private fun maybeStopSelf() {
-        if (session == null && server == null) {
+        if (session == null && server == null && !screenMirror.isAuthorized) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -229,7 +301,9 @@ class ProjectionService : Service() {
     private fun startForegroundWithText(text: String) {
         val notif = buildNotification(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                (if (hasMediaProjectionFgs) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+            startForeground(NOTIF_ID, notif, type)
         } else {
             startForeground(NOTIF_ID, notif)
         }
@@ -252,19 +326,34 @@ class ProjectionService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val mirroring = _state.value.mirroringApp
+        val contentText = if (mirroring != null) "Mirroring $mirroring on car screen" else status
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(status)
+            .setContentText(contentText)
             .setOngoing(true)
             .setContentIntent(openIntent)
-            .build()
+
+        if (mirroring != null) {
+            val returnPi = PendingIntent.getService(
+                this,
+                1,
+                Intent(this, ProjectionService::class.java).setAction(ACTION_RETURN_TO_CLOCK),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Return to Clock", returnPi)
+        }
+        return builder.build()
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(usbDetachReceiver) }
         stopSession()
         stopServer()
+        screenMirror.release()
+        hasMediaProjectionFgs = false
+        _state.value = _state.value.copy(mirrorAuthorized = false, mirroringApp = null)
         super.onDestroy()
     }
 
@@ -276,8 +365,13 @@ class ProjectionService : Service() {
         private const val ACTION_START_SERVER = "com.carclock.auto.START_SERVER"
         private const val ACTION_STOP_SERVER = "com.carclock.auto.STOP_SERVER"
         private const val ACTION_DISCONNECT = "com.carclock.auto.DISCONNECT"
+        private const val ACTION_SET_SCREEN_CAPTURE = "com.carclock.auto.SET_SCREEN_CAPTURE"
+        private const val ACTION_CLEAR_SCREEN_CAPTURE = "com.carclock.auto.CLEAR_SCREEN_CAPTURE"
+        private const val ACTION_RETURN_TO_CLOCK = "com.carclock.auto.RETURN_TO_CLOCK"
         private const val EXTRA_ACCESSORY = "accessory"
         private const val EXTRA_LAN = "lan"
+        private const val EXTRA_RESULT_CODE = "result_code"
+        private const val EXTRA_PROJECTION_DATA = "projection_data"
 
         private val _state = MutableStateFlow(ServiceState())
         val state: StateFlow<ServiceState> = _state.asStateFlow()
@@ -302,6 +396,22 @@ class ProjectionService : Service() {
 
         fun disconnect(context: Context) {
             context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_DISCONNECT))
+        }
+
+        fun setScreenCapture(context: Context, resultCode: Int, data: Intent) {
+            val i = Intent(context, ProjectionService::class.java)
+                .setAction(ACTION_SET_SCREEN_CAPTURE)
+                .putExtra(EXTRA_RESULT_CODE, resultCode)
+                .putExtra(EXTRA_PROJECTION_DATA, data)
+            context.startService(i)
+        }
+
+        fun clearScreenCapture(context: Context) {
+            context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_CLEAR_SCREEN_CAPTURE))
+        }
+
+        fun returnToClock(context: Context) {
+            context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_RETURN_TO_CLOCK))
         }
     }
 }

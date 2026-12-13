@@ -26,6 +26,7 @@ object AppLauncherRepository {
         val packageName: String,
         val activityName: String,
         val icon: ImageBitmap? = null,
+        val webAppUrl: String? = null,
     ) {
         val componentKey: String get() = "$packageName/$activityName"
     }
@@ -49,10 +50,13 @@ object AppLauncherRepository {
         val pm = context.packageManager
         val query = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val activities = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            pm.queryIntentActivities(query, PackageManager.ResolveInfoFlags.of(0))
+            pm.queryIntentActivities(
+                query,
+                PackageManager.ResolveInfoFlags.of(PackageManager.GET_META_DATA.toLong()),
+            )
         } else {
             @Suppress("DEPRECATION")
-            pm.queryIntentActivities(query, 0)
+            pm.queryIntentActivities(query, PackageManager.GET_META_DATA)
         }
 
         val raw = activities.mapNotNull { info ->
@@ -64,11 +68,13 @@ object AppLauncherRepository {
                 ?.takeIf { it.isNotEmpty() }
                 ?: pkg
             val icon = runCatching { info.loadIcon(pm)?.toImageBitmap(ICON_SIZE_PX) }.getOrNull()
+            val webAppUrl = WebAppStore.extractWebApkUrl(pm, pkg, ai.metaData, ai.applicationInfo?.metaData)
             LaunchableApp(
                 label = label,
                 packageName = pkg,
                 activityName = cls,
                 icon = icon,
+                webAppUrl = webAppUrl,
             )
         }
 

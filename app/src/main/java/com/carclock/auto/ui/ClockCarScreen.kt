@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +47,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.car.CarUiState
+import com.carclock.auto.launcher.AppLauncherRepository
+import com.carclock.auto.launcher.WebAppStore
+import com.carclock.auto.launcher.WebAppStore.WebApp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -62,25 +66,37 @@ private enum class ClockStyle { DIGITAL, ANALOG }
 /**
  * The custom UI projected to the car's screen over the Android Auto protocol.
  *
- * - When parked (`!state.drivingRestricted`): renders an interactive full-screen car clock
- *   (Digital / Analog, 12h / 24h, Seconds toggle) adapted to the car's Day / Night sensor.
- * - When driving (`state.drivingRestricted`): locks to a distraction-free dark notice until parked.
+ * - When parked (`!state.drivingRestricted`): renders a 3-page swipeable experience:
+ *   Page 0 = Clock (Digital/Analog), Page 1 = First-class Web Apps / PWAs (embedded WebView
+ *   running natively inside the car VirtualDisplay), Page 2 = Phone App Launcher (mirroring onto
+ *   the car screen when Screen Capture is authorized).
+ * - When driving (`state.drivingRestricted`): closes/pauses active web media and locks to a
+ *   distraction-free notice until parked.
  */
 @Composable
 fun ClockCarScreen(
     state: CarUiState,
+    mirrorAuthorized: Boolean = false,
+    onLaunchPhoneApp: ((AppLauncherRepository.LaunchableApp) -> AppLauncherRepository.LaunchResult)? = null,
     onExitToCar: (() -> Unit)? = null,
 ) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var use24Hour by remember { mutableStateOf(false) }
     var showSeconds by remember { mutableStateOf(true) }
     var style by remember { mutableStateOf(ClockStyle.DIGITAL) }
+    val activeWebApp by WebAppStore.activeCarWebApp.collectAsState()
 
     LaunchedEffect(Unit) {
         while (true) {
             nowMillis = System.currentTimeMillis()
             val delayMs = (1000L - (nowMillis % 1000L)).coerceIn(50L, 1000L)
             delay(delayMs)
+        }
+    }
+
+    LaunchedEffect(state.drivingRestricted) {
+        if (state.drivingRestricted && activeWebApp != null) {
+            WebAppStore.closeCarWebApp()
         }
     }
 
@@ -96,42 +112,56 @@ fun ClockCarScreen(
             .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))),
     ) {
         val compact = maxHeight < 420.dp
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(
-                    horizontal = if (compact) 14.dp else 28.dp,
-                    vertical = if (compact) 8.dp else 20.dp,
-                ),
-        ) {
-            Crossfade(
-                targetState = state.drivingRestricted,
-                label = "parked_gate",
-            ) { driving ->
-                if (driving) {
-                    DrivingPausedView(
-                        now = now,
-                        use24Hour = use24Hour,
-                        speedKmh = state.speedKmh,
-                        palette = palette,
-                        onExitToCar = onExitToCar,
-                    )
-                } else {
-                    ParkedClockView(
-                        now = now,
-                        state = state,
-                        palette = palette,
-                        compact = compact,
-                        style = style,
-                        use24Hour = use24Hour,
-                        showSeconds = showSeconds,
-                        onToggleStyle = {
-                            style = if (style == ClockStyle.DIGITAL) ClockStyle.ANALOG else ClockStyle.DIGITAL
-                        },
-                        onToggle24Hour = { use24Hour = !use24Hour },
-                        onToggleSeconds = { showSeconds = !showSeconds },
-                        onExitToCar = onExitToCar,
-                    )
+        val openWebApp = activeWebApp
+        if (!state.drivingRestricted && openWebApp != null) {
+            WebAppBrowserOverlay(
+                app = openWebApp,
+                palette = palette,
+                compact = compact,
+                paused = state.drivingRestricted,
+                onClose = { WebAppStore.closeCarWebApp() },
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(
+                        horizontal = if (compact) 14.dp else 28.dp,
+                        vertical = if (compact) 8.dp else 20.dp,
+                    ),
+            ) {
+                Crossfade(
+                    targetState = state.drivingRestricted,
+                    label = "parked_gate",
+                ) { driving ->
+                    if (driving) {
+                        DrivingPausedView(
+                            now = now,
+                            use24Hour = use24Hour,
+                            speedKmh = state.speedKmh,
+                            palette = palette,
+                            onExitToCar = onExitToCar,
+                        )
+                    } else {
+                        ParkedClockView(
+                            now = now,
+                            state = state,
+                            palette = palette,
+                            compact = compact,
+                            style = style,
+                            use24Hour = use24Hour,
+                            showSeconds = showSeconds,
+                            mirrorAuthorized = mirrorAuthorized,
+                            onLaunchPhoneApp = onLaunchPhoneApp,
+                            onOpenWebApp = { WebAppStore.openOnCarScreen(it) },
+                            onToggleStyle = {
+                                style = if (style == ClockStyle.DIGITAL) ClockStyle.ANALOG else ClockStyle.DIGITAL
+                            },
+                            onToggle24Hour = { use24Hour = !use24Hour },
+                            onToggleSeconds = { showSeconds = !showSeconds },
+                            onExitToCar = onExitToCar,
+                        )
+                    }
                 }
             }
         }
@@ -147,19 +177,22 @@ private fun ParkedClockView(
     style: ClockStyle,
     use24Hour: Boolean,
     showSeconds: Boolean,
+    mirrorAuthorized: Boolean,
+    onLaunchPhoneApp: ((AppLauncherRepository.LaunchableApp) -> AppLauncherRepository.LaunchResult)?,
+    onOpenWebApp: (WebApp) -> Unit,
     onToggleStyle: () -> Unit,
     onToggle24Hour: () -> Unit,
     onToggleSeconds: () -> Unit,
     onExitToCar: (() -> Unit)?,
 ) {
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val scope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Unified top bar: status badges, swipeable page switcher, and Exit button
+        // Unified top bar: status badges, 3-page switcher (Clock | Web | Apps), and Exit button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -171,18 +204,20 @@ private fun ParkedClockView(
             ) {
                 StatusBadge(
                     icon = CarIcons.LocalParking,
-                    label = "PARKED",
+                    label = if (compact) "P" else "PARKED",
                     accent = Color(0xFF22C55E),
                     surface = palette.chipBg,
                     textColor = palette.primaryText,
                 )
-                StatusBadge(
-                    icon = if (state.nightMode) CarIcons.NightsStay else CarIcons.WbSunny,
-                    label = if (state.nightMode) "NIGHT" else "DAY",
-                    accent = palette.accent,
-                    surface = palette.chipBg,
-                    textColor = palette.secondaryText,
-                )
+                if (!compact) {
+                    StatusBadge(
+                        icon = if (state.nightMode) CarIcons.NightsStay else CarIcons.WbSunny,
+                        label = if (state.nightMode) "NIGHT" else "DAY",
+                        accent = palette.accent,
+                        surface = palette.chipBg,
+                        textColor = palette.secondaryText,
+                    )
+                }
             }
 
             CarPageSwitcher(
@@ -206,15 +241,15 @@ private fun ParkedClockView(
             }
         }
 
-        // Swipeable main area: Page 0 = Clock, Page 1 = Android Home App Launcher
+        // Swipeable main area: Page 0 = Clock, Page 1 = Web Apps (PWAs), Page 2 = Phone Apps
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) { page ->
-            if (page == 0) {
-                Column(
+            when (page) {
+                0 -> Column(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -275,10 +310,20 @@ private fun ParkedClockView(
                         )
                     }
                 }
-            } else {
-                AppLauncherPage(
+
+                1 -> WebAppsPage(
                     palette = palette,
                     compact = compact,
+                    onOpenWebApp = onOpenWebApp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                else -> AppLauncherPage(
+                    palette = palette,
+                    compact = compact,
+                    mirrorAuthorized = mirrorAuthorized,
+                    onLaunchPhoneApp = onLaunchPhoneApp,
+                    onOpenWebApp = onOpenWebApp,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -292,18 +337,22 @@ private fun ParkedClockView(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            repeat(2) { idx ->
+            repeat(3) { idx ->
                 val active = pagerState.currentPage == idx
                 Box(
                     modifier = Modifier
-                        .size(width = if (active) 24.dp else 8.dp, height = 8.dp)
+                        .size(width = if (active) 22.dp else 8.dp, height = 8.dp)
                         .clip(CircleShape)
                         .background(if (active) palette.accent else palette.border),
                 )
             }
             Spacer(Modifier.width(6.dp))
             Text(
-                text = if (pagerState.currentPage == 0) "Swipe left for Apps" else "Swipe right for Clock",
+                text = when (pagerState.currentPage) {
+                    0 -> "Swipe left for Web Apps & Phone Apps"
+                    1 -> "Swipe for Clock or Phone Apps"
+                    else -> "Swipe right for Web Apps & Clock"
+                },
                 color = palette.secondaryText,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium,
@@ -337,12 +386,20 @@ private fun CarPageSwitcher(
             onClick = { onSelectPage(0) },
         )
         CarPageTab(
-            label = "Apps",
-            icon = CarIcons.Apps,
+            label = "Web",
+            icon = CarIcons.Globe,
             selected = currentPage == 1,
             palette = palette,
             compact = compact,
             onClick = { onSelectPage(1) },
+        )
+        CarPageTab(
+            label = "Apps",
+            icon = CarIcons.Apps,
+            selected = currentPage == 2,
+            palette = palette,
+            compact = compact,
+            onClick = { onSelectPage(2) },
         )
     }
 }

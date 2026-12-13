@@ -54,6 +54,9 @@ import kotlinx.coroutines.withContext
 internal fun AppLauncherPage(
     palette: ClockPalette,
     compact: Boolean = false,
+    mirrorAuthorized: Boolean = false,
+    onLaunchPhoneApp: ((LaunchableApp) -> LaunchResult)? = null,
+    onOpenWebApp: ((com.carclock.auto.launcher.WebAppStore.WebApp) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -77,6 +80,13 @@ internal fun AppLauncherPage(
         }
     }
 
+    val defaultHint = if (mirrorAuthorized) {
+        "Car-screen mirroring ready — tap any app (2-finger tap or HOME to return)"
+    } else {
+        "Grant Screen Capture in CarClock Auto on phone to mirror apps on car screen"
+    }
+    val defaultHintColor = if (mirrorAuthorized) Color(0xFF4ADE80) else palette.secondaryText
+
     Column(
         modifier = modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 12.dp),
@@ -92,8 +102,8 @@ internal fun AppLauncherPage(
             if (compact) {
                 val banner = statusBanner
                 Text(
-                    text = banner?.first ?: if (loading) "Loading phone apps…" else "Android Home Apps (${apps.size}) — tap to launch",
-                    color = banner?.second ?: palette.secondaryText,
+                    text = banner?.first ?: if (loading) "Loading phone apps…" else "Phone Apps (${apps.size}) — ${if (mirrorAuthorized) "mirrors to car" else "tap to launch"}",
+                    color = banner?.second ?: defaultHintColor,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -103,15 +113,15 @@ internal fun AppLauncherPage(
             } else {
                 Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
                     Text(
-                        text = if (loading) "Loading phone apps…" else "Android Home Apps (${apps.size})",
+                        text = if (loading) "Loading phone apps…" else "Phone Apps (${apps.size})",
                         color = palette.primaryText,
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     val banner = statusBanner
                     Text(
-                        text = banner?.first ?: "Tap any app to launch it on your phone's home display",
-                        color = banner?.second ?: palette.secondaryText,
+                        text = banner?.first ?: defaultHint,
+                        color = banner?.second ?: defaultHintColor,
                         fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -190,9 +200,28 @@ internal fun AppLauncherPage(
                         palette = palette,
                         compact = compact,
                         onClick = {
-                            statusBanner = when (val res = AppLauncherRepository.launchOnHomeDisplay(context, app)) {
+                            val pwaUrl = app.webAppUrl
+                            if (pwaUrl != null && onOpenWebApp != null) {
+                                onOpenWebApp(
+                                    com.carclock.auto.launcher.WebAppStore.WebApp(
+                                        id = "webapk-${app.packageName}",
+                                        name = app.label,
+                                        url = pwaUrl,
+                                        accentArgb = 0xFF38BDF8L,
+                                        fullScreen = true,
+                                        installedPwaPackage = app.packageName,
+                                        icon = app.icon,
+                                    ),
+                                )
+                                return@AppLauncherTile
+                            }
+                            val res = onLaunchPhoneApp?.invoke(app)
+                                ?: AppLauncherRepository.launchOnHomeDisplay(context, app)
+                            statusBanner = when (res) {
                                 is LaunchResult.Launched -> {
-                                    if (res.needsOverlayPermissionHint) {
+                                    if (mirrorAuthorized && onLaunchPhoneApp != null) {
+                                        "Mirroring ${res.label} on car screen…" to Color(0xFF22C55E)
+                                    } else if (res.needsOverlayPermissionHint) {
                                         "Sent ${res.label} — enable 'Display over other apps' in CarClock Auto if blocked" to Color(0xFFF59E0B)
                                     } else {
                                         "Launched ${res.label} on phone display" to Color(0xFF22C55E)

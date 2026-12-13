@@ -71,6 +71,17 @@ class ProjectionDisplay(
         }
     }
 
+    /** Detaches the video encoder surface so another VirtualDisplay (screen mirror) can render to it. */
+    fun detachSurface() {
+        display.surface = null
+    }
+
+    /** Re-attaches the video encoder surface and triggers a fresh Compose redraw. */
+    fun attachSurface(surface: Surface) {
+        display.surface = surface
+        presentation?.window?.decorView?.invalidate()
+    }
+
     fun dispatchTouch(event: MotionEvent) {
         main.post {
             presentation?.window?.decorView?.dispatchTouchEvent(event)
