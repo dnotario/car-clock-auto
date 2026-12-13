@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -28,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.car.CarUiState
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -85,39 +90,49 @@ fun ClockCarScreen(
 
     val palette = if (state.nightMode) NightPalette else DayPalette
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom)))
-            .padding(horizontal = 28.dp, vertical = 20.dp),
+            .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))),
     ) {
-        Crossfade(
-            targetState = state.drivingRestricted,
-            label = "parked_gate",
-        ) { driving ->
-            if (driving) {
-                DrivingPausedView(
-                    now = now,
-                    use24Hour = use24Hour,
-                    speedKmh = state.speedKmh,
-                    palette = palette,
-                    onExitToCar = onExitToCar,
-                )
-            } else {
-                ParkedClockView(
-                    now = now,
-                    state = state,
-                    palette = palette,
-                    style = style,
-                    use24Hour = use24Hour,
-                    showSeconds = showSeconds,
-                    onToggleStyle = {
-                        style = if (style == ClockStyle.DIGITAL) ClockStyle.ANALOG else ClockStyle.DIGITAL
-                    },
-                    onToggle24Hour = { use24Hour = !use24Hour },
-                    onToggleSeconds = { showSeconds = !showSeconds },
-                    onExitToCar = onExitToCar,
-                )
+        val compact = maxHeight < 420.dp
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(
+                    horizontal = if (compact) 14.dp else 28.dp,
+                    vertical = if (compact) 8.dp else 20.dp,
+                ),
+        ) {
+            Crossfade(
+                targetState = state.drivingRestricted,
+                label = "parked_gate",
+            ) { driving ->
+                if (driving) {
+                    DrivingPausedView(
+                        now = now,
+                        use24Hour = use24Hour,
+                        speedKmh = state.speedKmh,
+                        palette = palette,
+                        onExitToCar = onExitToCar,
+                    )
+                } else {
+                    ParkedClockView(
+                        now = now,
+                        state = state,
+                        palette = palette,
+                        compact = compact,
+                        style = style,
+                        use24Hour = use24Hour,
+                        showSeconds = showSeconds,
+                        onToggleStyle = {
+                            style = if (style == ClockStyle.DIGITAL) ClockStyle.ANALOG else ClockStyle.DIGITAL
+                        },
+                        onToggle24Hour = { use24Hour = !use24Hour },
+                        onToggleSeconds = { showSeconds = !showSeconds },
+                        onExitToCar = onExitToCar,
+                    )
+                }
             }
         }
     }
@@ -128,6 +143,7 @@ private fun ParkedClockView(
     now: ZonedDateTime,
     state: CarUiState,
     palette: ClockPalette,
+    compact: Boolean,
     style: ClockStyle,
     use24Hour: Boolean,
     showSeconds: Boolean,
@@ -136,18 +152,21 @@ private fun ParkedClockView(
     onToggleSeconds: () -> Unit,
     onExitToCar: (() -> Unit)?,
 ) {
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val scope = rememberCoroutineScope()
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Top status bar
+        // Unified top bar: status badges, swipeable page switcher, and Exit button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusBadge(
@@ -164,78 +183,205 @@ private fun ParkedClockView(
                     surface = palette.chipBg,
                     textColor = palette.secondaryText,
                 )
-                if (state.headUnitName.isNotBlank()) {
-                    Text(
-                        text = state.headUnitName,
-                        color = palette.secondaryText,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
             }
+
+            CarPageSwitcher(
+                currentPage = pagerState.currentPage,
+                palette = palette,
+                compact = compact,
+                onSelectPage = { target ->
+                    scope.launch { pagerState.animateScrollToPage(target) }
+                },
+            )
 
             if (onExitToCar != null) {
                 CarPillButton(
-                    label = "Exit to Car",
+                    label = if (compact) "Exit" else "Exit to Car",
                     active = false,
                     palette = palette,
+                    compact = compact,
                     icon = CarIcons.ExitToApp,
                     onClick = onExitToCar,
                 )
             }
         }
 
-        // Center clock centerpiece
-        Box(
+        // Swipeable main area: Page 0 = Clock, Page 1 = Android Home App Launcher
+        HorizontalPager(
+            state = pagerState,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (style == ClockStyle.DIGITAL) {
-                DigitalClockDisplay(
-                    now = now,
-                    use24Hour = use24Hour,
-                    showSeconds = showSeconds,
-                    palette = palette,
-                )
+        ) { page ->
+            if (page == 0) {
+                Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (style == ClockStyle.DIGITAL) {
+                            DigitalClockDisplay(
+                                now = now,
+                                use24Hour = use24Hour,
+                                showSeconds = showSeconds,
+                                palette = palette,
+                                compact = compact,
+                            )
+                        } else {
+                            AnalogClockDisplay(
+                                now = now,
+                                showSeconds = showSeconds,
+                                palette = palette,
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(
+                            if (compact) 10.dp else 14.dp,
+                            Alignment.CenterHorizontally,
+                        ),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CarPillButton(
+                            label = if (style == ClockStyle.DIGITAL) "Analog Face" else "Digital Face",
+                            active = true,
+                            palette = palette,
+                            compact = compact,
+                            icon = CarIcons.AccessTime,
+                            onClick = onToggleStyle,
+                        )
+                        if (style == ClockStyle.DIGITAL) {
+                            CarPillButton(
+                                label = if (use24Hour) "24-Hour" else "12-Hour",
+                                active = use24Hour,
+                                palette = palette,
+                                compact = compact,
+                                onClick = onToggle24Hour,
+                            )
+                        }
+                        CarPillButton(
+                            label = if (showSeconds) "Seconds: On" else "Seconds: Off",
+                            active = showSeconds,
+                            palette = palette,
+                            compact = compact,
+                            onClick = onToggleSeconds,
+                        )
+                    }
+                }
             } else {
-                AnalogClockDisplay(
-                    now = now,
-                    showSeconds = showSeconds,
+                AppLauncherPage(
                     palette = palette,
+                    compact = compact,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
 
-        // Bottom interactive controls (large car-friendly touch targets)
+        // Bottom swipe page indicator
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = if (compact) 4.dp else 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            CarPillButton(
-                label = if (style == ClockStyle.DIGITAL) "Analog Face" else "Digital Face",
-                active = true,
-                palette = palette,
-                icon = CarIcons.AccessTime,
-                onClick = onToggleStyle,
-            )
-            if (style == ClockStyle.DIGITAL) {
-                CarPillButton(
-                    label = if (use24Hour) "24-Hour" else "12-Hour",
-                    active = use24Hour,
-                    palette = palette,
-                    onClick = onToggle24Hour,
+            repeat(2) { idx ->
+                val active = pagerState.currentPage == idx
+                Box(
+                    modifier = Modifier
+                        .size(width = if (active) 24.dp else 8.dp, height = 8.dp)
+                        .clip(CircleShape)
+                        .background(if (active) palette.accent else palette.border),
                 )
             }
-            CarPillButton(
-                label = if (showSeconds) "Seconds: On" else "Seconds: Off",
-                active = showSeconds,
-                palette = palette,
-                onClick = onToggleSeconds,
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = if (pagerState.currentPage == 0) "Swipe left for Apps" else "Swipe right for Clock",
+                color = palette.secondaryText,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
+    }
+}
+
+@Composable
+private fun CarPageSwitcher(
+    currentPage: Int,
+    palette: ClockPalette,
+    compact: Boolean,
+    onSelectPage: (Int) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(palette.chipBg)
+            .border(1.25.dp, palette.border, CircleShape)
+            .padding(if (compact) 3.dp else 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CarPageTab(
+            label = "Clock",
+            icon = CarIcons.AccessTime,
+            selected = currentPage == 0,
+            palette = palette,
+            compact = compact,
+            onClick = { onSelectPage(0) },
+        )
+        CarPageTab(
+            label = "Apps",
+            icon = CarIcons.Apps,
+            selected = currentPage == 1,
+            palette = palette,
+            compact = compact,
+            onClick = { onSelectPage(1) },
+        )
+    }
+}
+
+@Composable
+private fun CarPageTab(
+    label: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    selected: Boolean,
+    palette: ClockPalette,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (selected) palette.accent.copy(alpha = 0.24f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(
+                horizontal = if (compact) 12.dp else 16.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (selected) palette.accent else palette.secondaryText,
+            modifier = Modifier.size(if (compact) 16.dp else 18.dp),
+        )
+        Text(
+            text = label,
+            color = if (selected) palette.primaryText else palette.secondaryText,
+            fontSize = if (compact) 13.sp else 15.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -245,6 +391,7 @@ private fun DigitalClockDisplay(
     use24Hour: Boolean,
     showSeconds: Boolean,
     palette: ClockPalette,
+    compact: Boolean = false,
 ) {
     val timePattern = when {
         use24Hour && showSeconds -> "HH:mm:ss"
@@ -262,6 +409,13 @@ private fun DigitalClockDisplay(
         now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
     }
 
+    val digitSize = when {
+        compact && showSeconds -> 56.sp
+        compact -> 68.sp
+        showSeconds -> 104.sp
+        else -> 124.sp
+    }
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -273,30 +427,31 @@ private fun DigitalClockDisplay(
             Text(
                 text = timeText,
                 color = palette.primaryText,
-                fontSize = if (showSeconds) 104.sp else 124.sp,
+                fontSize = digitSize,
                 fontWeight = FontWeight.Bold,
                 fontFamily = FontFamily.Monospace,
                 letterSpacing = (-2).sp,
                 maxLines = 1,
             )
             if (amPm.isNotEmpty()) {
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
                 Text(
                     text = amPm,
                     color = palette.accent,
-                    fontSize = 32.sp,
+                    fontSize = if (compact) 20.sp else 32.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = 16.dp),
+                    modifier = Modifier.padding(bottom = if (compact) 8.dp else 16.dp),
                 )
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
         Text(
             text = dateText,
             color = palette.secondaryText,
-            fontSize = 24.sp,
+            fontSize = if (compact) 16.sp else 24.sp,
             fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
+            maxLines = 1,
         )
     }
 }
@@ -475,7 +630,14 @@ private fun StatusBadge(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
-        Text(text = label, color = textColor, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            text = label,
+            color = textColor,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 
@@ -484,39 +646,46 @@ private fun CarPillButton(
     label: String,
     active: Boolean,
     palette: ClockPalette,
+    compact: Boolean = false,
     icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     onClick: () -> Unit,
 ) {
     val bg = if (active) palette.accent.copy(alpha = 0.22f) else palette.chipBg
     val border = if (active) palette.accent else palette.border
+    val corner = if (compact) 12.dp else 16.dp
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(corner))
             .background(bg)
-            .border(1.5.dp, border, RoundedCornerShape(16.dp))
+            .border(1.5.dp, border, RoundedCornerShape(corner))
             .clickable(onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 14.dp),
+            .padding(
+                horizontal = if (compact) 14.dp else 22.dp,
+                vertical = if (compact) 8.dp else 14.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
                 tint = if (active) palette.accent else palette.primaryText,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(if (compact) 16.dp else 20.dp),
             )
         }
         Text(
             text = label,
             color = palette.primaryText,
-            fontSize = 17.sp,
+            fontSize = if (compact) 14.sp else 17.sp,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
 
-private data class ClockPalette(
+internal data class ClockPalette(
     val bgTop: Color,
     val bgBottom: Color,
     val chipBg: Color,
