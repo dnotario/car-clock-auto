@@ -1,0 +1,454 @@
+package com.carclock.auto.car
+
+import aap_protobuf.service.ServiceOuterClass.Service
+import aap_protobuf.service.control.message.ServiceDiscoveryResponseOuterClass.ServiceDiscoveryResponse
+import aap_protobuf.service.inputsource.message.InputReportOuterClass.InputReport
+import aap_protobuf.service.media.shared.message.MediaCodecTypeOuterClass.MediaCodecType
+import aap_protobuf.service.media.shared.message.UiConfigOuterClass.UiConfig
+import aap_protobuf.service.media.sink.message.VideoCodecResolutionTypeOuterClass.VideoCodecResolutionType
+import aap_protobuf.service.media.sink.message.VideoConfigurationOuterClass.VideoConfiguration
+import aap_protobuf.service.media.sink.message.VideoFrameRateTypeOuterClass.VideoFrameRateType
+import aap_protobuf.service.sensorsource.message.SensorBatchOuterClass.SensorBatch
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.view.KeyEvent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import com.carclock.auto.AppLog
+import com.carclock.auto.ui.ClockCarScreen
+import com.carclock.auto.video.ProjectionDisplay
+import com.carclock.auto.video.VideoEncoder
+import net.prototux.aare.aap.AapSession
+import net.prototux.aare.aap.PhoneDescription
+import net.prototux.aare.aap.PhoneIdentity
+import net.prototux.aare.aap.ServiceChannel
+import net.prototux.aare.aap.SessionOptions
+import net.prototux.aare.aap.Transport
+import net.prototux.aare.aap.channels.InputChannel
+import net.prototux.aare.aap.channels.SensorChannel
+import net.prototux.aare.aap.channels.VideoChannel
+import kotlin.math.roundToInt
+
+/**
+ * One Android Auto Projection (AAP) session wired to our custom Parked Clock UI.
+ *
+ * Reuses `:aap`'s [AapSession], [VideoChannel], [InputChannel], and [SensorChannel],
+ * renders [ClockCarScreen] onto a private [ProjectionDisplay], encodes H.264 with
+ * [VideoEncoder], and gates the custom UI on the car's parked/driving status sensor.
+ */
+class CarClockSession(
+    private val context: Context,
+    private val transport: Transport,
+    identity: PhoneIdentity,
+    private val listener: Listener,
+) : AapSession.Callbacks {
+
+    interface Listener {
+        fun onStatus(status: String)
+        fun onUiStateChanged(state: CarUiState)
+        fun onEnded(reason: String, error: Throwable?)
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val uiState = mutableStateOf(CarUiState())
+    private val projectionLayout = mutableStateOf<ProjectionLayout?>(null)
+
+    private val aap = AapSession(
+        transport = transport,
+        identity = identity,
+        phone = PhoneDescription(
+            deviceName = deviceName(),
+            label = "CarClock Auto",
+        ),
+        callbacks = this,
+        log = AppLog,
+        options = SessionOptions(
+            sendPings = false,
+            pins = null,
+            clockNanos = SystemClock::elapsedRealtimeNanos,
+        ),
+    )
+
+    private var video: VideoChannel? = null
+    private var videoConfig: VideoConfiguration? = null
+    @Volatile private var offeredVideo: List<VideoConfiguration> = emptyList()
+    @Volatile private var touchSize: Pair<Int, Int>? = null
+    @Volatile private var encoder: VideoEncoder? = null
+    @Volatile private var display: ProjectionDisplay? = null
+    @Volatile private var touch: TouchMapper? = null
+    @Volatile private var closed = false
+    @Volatile private var lastFrameAtMs = 0L
+
+    private val redrawWatchdog = object : Runnable {
+        override fun run() {
+            if (closed || display == null) return
+            if (video?.focused == true && SystemClock.elapsedRealtime() - lastFrameAtMs >= 1_000L) {
+                display?.invalidate()
+            }
+            main.postDelayed(this, 1_000L)
+        }
+    }
+
+    fun start() {
+        listener.onStatus("Connecting via ${transport.name}…")
+        aap.start()
+    }
+
+    fun stop() {
+        aap.stop()
+    }
+
+    fun exitToCar() {
+        val ch = video ?: return
+        if (aap.state == AapSession.State.RUNNING && ch.opened) {
+            AppLog.i("Requesting native head-unit screen (Exit to Car)")
+            ch.requestNativeFocus()
+        }
+    }
+
+    // ---- AapSession.Callbacks (called on AAP reader thread) ----
+
+    override fun onServiceDiscovery(
+        session: AapSession,
+        response: ServiceDiscoveryResponse,
+    ): List<ServiceChannel> {
+        val name = AapSession.describe(response).substringBefore(" [").ifBlank {
+            response.displayName.ifBlank { "Head unit" }
+        }
+        AppLog.i("Discovered head unit: $name (${response.channelsCount} services)")
+        updateUiState { it.copy(headUnitName = name) }
+        main.post { listener.onStatus("Connected to $name") }
+
+        val channels = ArrayList<ServiceChannel>()
+        val inputServices = ArrayList<Service>()
+        var mainDisplayId = 0
+
+        for (service in response.channelsList) {
+            when {
+                service.hasMediaSinkService() &&
+                    service.mediaSinkService.videoConfigsCount > 0 &&
+                    service.mediaSinkService.displayType.number == 0 &&
+                    video == null -> {
+                    mainDisplayId = service.mediaSinkService.displayId
+                    video = VideoChannel(
+                        service = service,
+                        listener = videoListener,
+                        codec = MediaCodecType.MEDIA_CODEC_VIDEO_H264_BP,
+                    ).also { channels += it }
+                }
+
+                service.hasInputSourceService() -> {
+                    inputServices += service
+                }
+
+                service.hasSensorSourceService() -> {
+                    channels += SensorChannel(service, sensorListener)
+                }
+            }
+        }
+
+        fun hasRealTouch(s: Service): Boolean =
+            s.inputSourceService.touchscreenList.any { (it.width > 0 || it.height > 0) && !it.isSecondary }
+
+        val mainInput = inputServices.firstOrNull {
+            it.inputSourceService.displayId == mainDisplayId && hasRealTouch(it)
+        } ?: inputServices.firstOrNull(::hasRealTouch) ?: inputServices.firstOrNull()
+
+        mainInput?.let { s ->
+            val inputChannel = InputChannel(s, inputListener)
+            inputChannel.touchScreen?.let { touchSize = it.width to it.height }
+            channels += inputChannel
+        }
+
+        return channels
+    }
+
+    override fun onRunning(session: AapSession) {
+        val name = uiState.value.headUnitName.ifBlank { "head unit" }
+        main.post {
+            if (!closed) listener.onStatus("Projecting to $name")
+        }
+    }
+
+    override fun onClosed(session: AapSession, reason: String, error: Throwable?) {
+        AppLog.i("AAP session closed: $reason" + (error?.message?.let { " ($it)" } ?: ""))
+        main.post {
+            teardown()
+            listener.onEnded(reason, error)
+        }
+    }
+
+    // ---- Video channel ----
+
+    private val videoListener = object : VideoChannel.Listener {
+        override fun chooseConfiguration(configs: List<VideoConfiguration>, preferred: List<Int>): Int {
+            offeredVideo = configs
+            return chooseVideoConfig(configs, preferred)
+        }
+
+        override fun onVideoStart(index: Int, config: VideoConfiguration) {
+            main.post {
+                if (closed) return@post
+                try {
+                    startProjection(config)
+                } catch (e: Exception) {
+                    AppLog.e("Failed to start video projection", e)
+                    listener.onStatus("Video error: ${e.message}")
+                    aap.stop()
+                }
+            }
+        }
+
+        override fun onVideoFocus(projected: Boolean) {
+            AppLog.i("Video focus: ${if (projected) "projected" else "native"}")
+            main.post {
+                encoder?.setSuspended(!projected)
+                if (projected) {
+                    encoder?.requestKeyFrame()
+                    display?.invalidate()
+                }
+            }
+        }
+
+        override fun onKeyFrameNeeded() {
+            encoder?.requestKeyFrame()
+            display?.invalidate()
+        }
+
+        override fun onUiConfig(config: UiConfig, applied: () -> Unit) {
+            main.post {
+                if (closed) return@post
+                val current = videoConfig ?: return@post
+                val updated = current.toBuilder().setUiConfig(config).build()
+                videoConfig = updated
+                val (w, h) = resolution(updated.codecResolution)
+                val layout = ProjectionLayout.of(updated, w, h)
+                applyLayout(layout)
+                display?.invalidate()
+                applied()
+            }
+        }
+    }
+
+    private fun startProjection(config: VideoConfiguration) {
+        teardownVideo()
+        videoConfig = config
+        val (w, h) = resolution(config.codecResolution)
+        val fps = if (config.frameRate == VideoFrameRateType.VIDEO_FPS_60) 60 else 30
+        val dpi = if (config.density > 0) config.density else defaultDensity(minOf(w, h))
+        val layout = ProjectionLayout.of(config, w, h)
+        val info = "${w}x$h @ ${fps}fps (${dpi}dpi)"
+
+        AppLog.i("Starting projection: $info")
+        updateUiState { it.copy(videoInfo = info) }
+
+        val ch = video ?: return
+        lateinit var enc: VideoEncoder
+        enc = VideoEncoder(
+            width = w,
+            height = h,
+            fps = fps,
+            sink = object : VideoEncoder.Sink {
+                override fun onCodecConfig(data: ByteArray, offset: Int, length: Int) {
+                    ch.sendCodecConfig(data, offset, length)
+                }
+
+                override fun onFrame(data: ByteArray, offset: Int, length: Int, ptsUs: Long, keyFrame: Boolean) {
+                    lastFrameAtMs = SystemClock.elapsedRealtime()
+                    ch.sendFrame(data, offset, length, ptsUs, keyFrame) { encoder?.recycle(it) }
+                }
+
+                override fun onError(e: Exception) {
+                    AppLog.e("Encoder error, stopping session", e)
+                    main.post {
+                        if (!closed && encoder === enc) aap.stop()
+                    }
+                }
+            },
+        )
+        enc.start()
+        encoder = enc
+        applyLayout(layout)
+
+        val pd = ProjectionDisplay(context, w, h, dpi, enc.inputSurface) {
+            val density = LocalDensity.current
+            val l = projectionLayout.value ?: layout
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                with(density) {
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(
+                                start = l.padLeft.toDp(),
+                                top = l.padTop.toDp(),
+                                end = l.padRight.toDp(),
+                                bottom = l.padBottom.toDp(),
+                            ),
+                    ) {
+                        ClockCarScreen(
+                            state = uiState.value,
+                            onExitToCar = ::exitToCar,
+                        )
+                    }
+                }
+            }
+        }
+        display = pd
+        pd.show()
+        lastFrameAtMs = SystemClock.elapsedRealtime()
+        main.removeCallbacks(redrawWatchdog)
+        main.postDelayed(redrawWatchdog, 1_000L)
+    }
+
+    private fun applyLayout(layout: ProjectionLayout) {
+        projectionLayout.value = layout
+        val declared = touchSize
+        val native = offeredVideo.map(::visibleSize).maxByOrNull { it.first.toLong() * it.second }
+        touch = TouchMapper(
+            touchWidth = declared?.first ?: 0,
+            touchHeight = declared?.second ?: 0,
+            layout = layout,
+            nativeWidth = native?.first ?: layout.visibleWidth,
+            nativeHeight = native?.second ?: layout.visibleHeight,
+        )
+    }
+
+    // ---- Input channel ----
+
+    private val inputListener = object : InputChannel.Listener {
+        override fun onInput(report: InputReport) {
+            if (report.hasTouchEvent()) {
+                val ev = touch?.map(report.touchEvent) ?: return
+                display?.dispatchTouch(ev)
+            }
+            if (report.hasKeyEvent()) {
+                for (k in report.keyEvent.keysList) {
+                    if (k.keycode == KeyEvent.KEYCODE_HOME && k.longpress && !k.down) {
+                        exitToCar()
+                    } else {
+                        val t = SystemClock.uptimeMillis()
+                        val action = if (k.down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
+                        display?.dispatchKey(KeyEvent(t, t, action, k.keycode, 0, k.metastate))
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- Sensor channel (Parked / Driving + Night Mode + Speed / Gear) ----
+
+    private val sensorListener = object : SensorChannel.Listener {
+        override fun onSensors(batch: SensorBatch) {
+            val driving = batch.drivingStatusDataList.lastOrNull()?.let { it.status != 0 }
+            val night = batch.nightModeDataList.lastOrNull()?.nightMode
+            val speedKmh = batch.speedDataList.lastOrNull()?.let { (it.speedE3 / 1000.0 * 3.6).roundToInt() }
+            val gear = batch.gearDataList.lastOrNull()?.gear?.name?.removePrefix("GEAR_")
+            val parkingBrake = batch.parkingBrakeDataList.lastOrNull()?.parkingBrake
+
+            if (driving != null || night != null || speedKmh != null || gear != null || parkingBrake != null) {
+                updateUiState { prev ->
+                    prev.copy(
+                        drivingRestricted = driving ?: prev.drivingRestricted,
+                        nightMode = night ?: prev.nightMode,
+                        speedKmh = speedKmh ?: prev.speedKmh,
+                        gear = gear ?: prev.gear,
+                        parkingBrakeOn = parkingBrake ?: prev.parkingBrakeOn,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun updateUiState(transform: (CarUiState) -> CarUiState) {
+        main.post {
+            if (closed) return@post
+            val next = transform(uiState.value)
+            if (next != uiState.value) {
+                uiState.value = next
+                listener.onUiStateChanged(next)
+            }
+        }
+    }
+
+    private fun teardownVideo() {
+        main.removeCallbacks(redrawWatchdog)
+        display?.release()
+        display = null
+        encoder?.stop()
+        encoder = null
+    }
+
+    private fun teardown() {
+        closed = true
+        teardownVideo()
+    }
+
+    private fun deviceName(): String {
+        val m = Build.MODEL
+        return if (m.startsWith(Build.MANUFACTURER, ignoreCase = true)) {
+            m
+        } else {
+            "${Build.MANUFACTURER.replaceFirstChar { it.uppercase() }} $m"
+        }
+    }
+
+    companion object {
+        fun resolution(r: VideoCodecResolutionType): Pair<Int, Int> = when (r) {
+            VideoCodecResolutionType.VIDEO_800x480 -> 800 to 480
+            VideoCodecResolutionType.VIDEO_1280x720 -> 1280 to 720
+            VideoCodecResolutionType.VIDEO_1920x1080 -> 1920 to 1080
+            VideoCodecResolutionType.VIDEO_2560x1440 -> 2560 to 1440
+            VideoCodecResolutionType.VIDEO_3840x2160 -> 3840 to 2160
+            VideoCodecResolutionType.VIDEO_720x1280 -> 720 to 1280
+            VideoCodecResolutionType.VIDEO_1080x1920 -> 1080 to 1920
+            VideoCodecResolutionType.VIDEO_1440x2560 -> 1440 to 2560
+            VideoCodecResolutionType.VIDEO_2160x3840 -> 2160 to 3840
+        }
+
+        fun visibleSize(c: VideoConfiguration): Pair<Int, Int> {
+            val (w, h) = resolution(c.codecResolution)
+            return (w - c.widthMargin.coerceIn(0, w)).coerceAtLeast(1) to
+                (h - c.heightMargin.coerceIn(0, h)).coerceAtLeast(1)
+        }
+
+        fun defaultDensity(shortSide: Int): Int = when {
+            shortSide >= 1440 -> 320
+            shortSide >= 1080 -> 240
+            shortSide >= 720 -> 160
+            else -> 140
+        }
+
+        /**
+         * Picks the best H.264 configuration up to 1080p short-side, preferring the head unit's
+         * listed preferred indices.
+         */
+        fun chooseVideoConfig(configs: List<VideoConfiguration>, preferred: List<Int>, maxShortSide: Int = 1080): Int {
+            if (configs.isEmpty()) return 0
+            fun isH264(i: Int): Boolean {
+                val c = configs[i]
+                return !c.hasVideoCodecType() || c.videoCodecType == MediaCodecType.MEDIA_CODEC_VIDEO_H264_BP
+            }
+            val base = configs.indices.filter { preferred.isEmpty() || it in preferred }
+                .ifEmpty { configs.indices.toList() }
+            val candidates = base.filter(::isH264).ifEmpty { configs.indices.filter(::isH264) }.ifEmpty { base }
+            return candidates.maxByOrNull { i ->
+                val c = configs[i]
+                val (vw, vh) = visibleSize(c)
+                val shortSide = minOf(vw, vh)
+                val longSide = maxOf(vw, vh)
+                val fits = shortSide <= maxShortSide
+                val fpsBonus = if (c.frameRate == VideoFrameRateType.VIDEO_FPS_30) 1 else 0
+                (if (fits) 1_000_000_000L else 0L) + (if (fits) shortSide else -shortSide) * 100_000L + longSide * 10L + fpsBonus
+            } ?: 0
+        }
+    }
+}

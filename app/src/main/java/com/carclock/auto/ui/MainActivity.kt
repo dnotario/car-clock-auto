@@ -1,0 +1,581 @@
+package com.carclock.auto.ui
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
+import com.carclock.auto.AppLog
+import com.carclock.auto.BuildConfig
+import com.carclock.auto.cert.CertificateStore
+import com.carclock.auto.cert.CertificateUrlImporter
+import com.carclock.auto.service.ProjectionService
+import com.carclock.auto.transport.HeadUnitServer
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Phone companion UI for managing the AAP head-unit server, TLS certificate, live sensor status,
+ * protocol logs, and launching the on-phone preview of [ClockCarScreen].
+ */
+class MainActivity : ComponentActivity() {
+
+    private lateinit var certStore: CertificateStore
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        certStore = CertificateStore(this)
+        requestNotificationsIfNeeded()
+
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF38BDF8))) {
+                CompanionScreen(
+                    certStore = certStore,
+                    onOpenPreview = {
+                        startActivity(Intent(this, CarPreviewActivity::class.java))
+                    },
+                )
+            }
+        }
+
+        window.decorView.post { handleLaunchExtras(intent) }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleLaunchExtras(intent)
+    }
+
+    private fun handleLaunchExtras(intent: Intent?) {
+        if (BuildConfig.DEBUG && intent?.getBooleanExtra("hu_server", false) == true) {
+            ProjectionService.startServer(this, lan = false)
+        }
+    }
+
+    private fun requestNotificationsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 100)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompanionScreen(
+    certStore: CertificateStore,
+    onOpenPreview: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val serviceState by ProjectionService.state.collectAsState()
+    val logs by AppLog.lines.collectAsState()
+    var lanEnabled by remember { mutableStateOf(false) }
+    var certInfo by remember {
+        mutableStateOf(
+            CertificateStore.ActiveCertInfo(
+                label = "Loading certificate…",
+                subject = "",
+                isCustom = false,
+            ),
+        )
+    }
+    LaunchedEffect(certStore) {
+        certInfo = withContext(Dispatchers.IO) { certStore.activeInfo() }
+    }
+
+    var pendingCertBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingP12Bytes by remember { mutableStateOf<ByteArray?>(null) }
+    var p12Password by remember { mutableStateOf("") }
+    var certMessage by remember { mutableStateOf<String?>(null) }
+
+    val keyPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val certBytes = pendingCertBytes
+        pendingCertBytes = null
+        if (uri == null || certBytes == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val keyBytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                }
+                withContext(Dispatchers.IO) { certStore.importCertAndKey(certBytes, keyBytes) }
+            }.onSuccess { info ->
+                certInfo = info
+                certMessage = "Imported & copied certificate (${info.chainLength} cert(s)) + private key."
+                AppLog.i("Imported custom certificate: ${info.subject}")
+            }.onFailure { e ->
+                certMessage = "Import failed: ${e.message}"
+                AppLog.w("Certificate import failed", e)
+            }
+        }
+    }
+
+    val certPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                }
+                if (CertificateStore.hasCertAndKeyPem(bytes)) {
+                    val info = withContext(Dispatchers.IO) {
+                        certStore.importCombinedPem(bytes.toString(Charsets.UTF_8))
+                    }
+                    certInfo = info
+                    certMessage = "Imported & copied combined PEM (${info.chainLength} cert(s) + key)."
+                    AppLog.i("Imported combined PEM certificate: ${info.subject}")
+                } else {
+                    pendingCertBytes = bytes
+                    certMessage = "Certificate selected. Now pick the matching private key (PKCS#8 or PKCS#1 PEM/DER)…"
+                    keyPicker.launch(arrayOf("*/*"))
+                }
+            }.onFailure { e ->
+                certMessage = "Failed to read certificate: ${e.message}"
+                AppLog.w("Certificate read failed", e)
+            }
+        }
+    }
+
+    val p12Picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+                }
+                runCatching {
+                    withContext(Dispatchers.IO) { certStore.importPkcs12(bytes, CharArray(0)) }
+                }.onSuccess { info ->
+                    certInfo = info
+                    certMessage = "Imported & copied PKCS#12 bundle (${info.chainLength} cert(s))."
+                    AppLog.i("Imported PKCS#12 certificate: ${info.subject}")
+                }.onFailure {
+                    pendingP12Bytes = bytes
+                    p12Password = ""
+                }
+            }.onFailure { e ->
+                certMessage = "Failed to read PKCS#12 file: ${e.message}"
+            }
+        }
+    }
+
+    val p12ToUnlock = pendingP12Bytes
+    if (p12ToUnlock != null) {
+        AlertDialog(
+            onDismissRequest = { pendingP12Bytes = null },
+            title = { Text("PKCS#12 Password") },
+            text = {
+                OutlinedTextField(
+                    value = p12Password,
+                    onValueChange = { p12Password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val pw = p12Password.toCharArray()
+                    pendingP12Bytes = null
+                    scope.launch {
+                        runCatching {
+                            withContext(Dispatchers.IO) { certStore.importPkcs12(p12ToUnlock, pw) }
+                        }.onSuccess { info ->
+                            certInfo = info
+                            certMessage = "Imported & copied PKCS#12 bundle (${info.chainLength} cert(s))."
+                            AppLog.i("Imported PKCS#12 certificate: ${info.subject}")
+                        }.onFailure { e ->
+                            certMessage = "PKCS#12 import failed: ${e.message}"
+                            AppLog.w("PKCS#12 import failed", e)
+                        }
+                    }
+                }) {
+                    Text("Import")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingP12Bytes = null }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    var showUrlDialog by remember { mutableStateOf(false) }
+    var certUrlInput by remember { mutableStateOf("") }
+    var keyUrlInput by remember { mutableStateOf("") }
+    var urlPasswordInput by remember { mutableStateOf("") }
+    var urlImporting by remember { mutableStateOf(false) }
+    var urlDialogError by remember { mutableStateOf<String?>(null) }
+
+    if (showUrlDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!urlImporting) showUrlDialog = false
+            },
+            title = { Text("Import Certificate from URL") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Enter an HTTPS URL to a combined PEM, PKCS#12 (.p12/.pfx), or certificate file (PEM/DER).",
+                        fontSize = 12.sp,
+                        color = Color(0xFF94A3B8),
+                    )
+                    OutlinedTextField(
+                        value = certUrlInput,
+                        onValueChange = {
+                            certUrlInput = it
+                            urlDialogError = null
+                        },
+                        label = { Text("Certificate / Bundle URL") },
+                        placeholder = { Text("https://example.com/cert.pem") },
+                        singleLine = true,
+                        enabled = !urlImporting,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = keyUrlInput,
+                        onValueChange = {
+                            keyUrlInput = it
+                            urlDialogError = null
+                        },
+                        label = { Text("Private Key URL (optional)") },
+                        placeholder = { Text("https://example.com/key.pem") },
+                        singleLine = true,
+                        enabled = !urlImporting,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = urlPasswordInput,
+                        onValueChange = {
+                            urlPasswordInput = it
+                            urlDialogError = null
+                        },
+                        label = { Text("PKCS#12 Password (optional)") },
+                        singleLine = true,
+                        enabled = !urlImporting,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    urlDialogError?.let {
+                        Text(it, color = Color(0xFFF87171), fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !urlImporting && certUrlInput.isNotBlank(),
+                    onClick = {
+                        val cUrl = certUrlInput
+                        val kUrl = keyUrlInput
+                        val pw = urlPasswordInput.toCharArray()
+                        urlImporting = true
+                        urlDialogError = null
+                        scope.launch {
+                            runCatching {
+                                withContext(Dispatchers.IO) {
+                                    CertificateUrlImporter.importFromUrls(
+                                        certStore = certStore,
+                                        certUrl = cUrl,
+                                        keyUrl = kUrl,
+                                        pkcs12Password = pw,
+                                    )
+                                }
+                            }.onSuccess { info ->
+                                certInfo = info
+                                certMessage = "Downloaded & copied certificate (${info.chainLength} cert(s)) from URL."
+                                AppLog.i("Imported certificate from URL: ${info.subject}")
+                                urlImporting = false
+                                urlPasswordInput = ""
+                                showUrlDialog = false
+                            }.onFailure { e ->
+                                urlImporting = false
+                                urlDialogError = e.message ?: "Download failed"
+                                AppLog.w("URL certificate import failed", e)
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (urlImporting) "Downloading…" else "Download & Import")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !urlImporting,
+                    onClick = { showUrlDialog = false },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF0B101A))
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Text(
+            text = "CarClock Auto",
+            style = MaterialTheme.typography.headlineMedium,
+            color = Color(0xFFF8FAFC),
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = "Standalone Android Auto Protocol (AAP) app rendering a parked-only clock UI.",
+            color = Color(0xFF94A3B8),
+            fontSize = 14.sp,
+        )
+
+        // Connection Status Card
+        SectionCard(title = "Connection & Car Sensors") {
+            Text(
+                text = serviceState.status,
+                color = if (serviceState.connected) Color(0xFF4ADE80) else Color(0xFFE2E8F0),
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+            )
+            if (serviceState.connected) {
+                Spacer(Modifier.height(6.dp))
+                val ui = serviceState.carUi
+                val driveLabel = if (ui.drivingRestricted) "DRIVING (UI Paused)" else "PARKED (Clock Active)"
+                val lightLabel = if (ui.nightMode) "Night" else "Day"
+                Text("State: $driveLabel  •  Theme: $lightLabel", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                if (ui.videoInfo.isNotBlank()) {
+                    Text("Video: ${ui.videoInfo}", color = Color(0xFF94A3B8), fontSize = 13.sp)
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(onClick = { ProjectionService.disconnect(context) }) {
+                    Text("Disconnect")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(onClick = onOpenPreview, modifier = Modifier.fillMaxWidth()) {
+                Text("Preview Car Clock UI on Phone")
+            }
+        }
+
+        // Developer Head-Unit Server Card
+        SectionCard(title = "Head Unit Server (Desktop / OpenAuto)") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Listen for head units", color = Color(0xFFF8FAFC), fontWeight = FontWeight.Medium)
+                    Text(
+                        "ADB socket @${HeadUnitServer.LOCAL_NAME} (use ./headunit.sh on laptop)",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                    )
+                }
+                Switch(
+                    checked = serviceState.serverRunning,
+                    onCheckedChange = { on ->
+                        if (on) ProjectionService.startServer(context, lan = lanEnabled)
+                        else ProjectionService.stopServer(context)
+                    },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Also listen on LAN TCP :${HeadUnitServer.PORT}", color = Color(0xFFF8FAFC), fontSize = 14.sp)
+                    Text("For OpenAuto / Crankshaft on the same Wi-Fi", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                }
+                Switch(
+                    checked = lanEnabled,
+                    onCheckedChange = { lan ->
+                        lanEnabled = lan
+                        if (serviceState.serverRunning) {
+                            ProjectionService.startServer(context, lan = lan)
+                        }
+                    },
+                )
+            }
+        }
+
+        // TLS Certificate Card
+        SectionCard(title = "TLS Certificate") {
+            Text(certInfo.label, color = Color(0xFFF8FAFC), fontWeight = FontWeight.Medium, fontSize = 14.sp)
+            if (certInfo.subject.isNotBlank()) {
+                Text("Subject: ${certInfo.subject}", color = Color(0xFF94A3B8), fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            }
+            if (certInfo.issuer.isNotBlank()) {
+                Text(
+                    "Issuer: ${certInfo.issuer}  •  Valid until: ${certInfo.validUntil}  •  Chain: ${certInfo.chainLength}",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                )
+            }
+            if (certInfo.sha256Fingerprint.isNotBlank()) {
+                Text(
+                    "SHA-256: ${certInfo.sha256Fingerprint.take(47)}…",
+                    color = Color(0xFF64748B),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+            Text(
+                "Supports combined PEM, separate cert + key (PKCS#8 or PKCS#1 RSA, PEM/DER), or PKCS#12 (.p12/.pfx). Imported files are copied into app storage.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            certMessage?.let {
+                Text(it, color = Color(0xFF38BDF8), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            FlowRow(
+                modifier = Modifier.padding(top = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(onClick = { certPicker.launch(arrayOf("*/*")) }) {
+                    Text("Import PEM / DER")
+                }
+                OutlinedButton(onClick = { p12Picker.launch(arrayOf("*/*")) }) {
+                    Text("Import PKCS#12")
+                }
+                OutlinedButton(onClick = {
+                    urlDialogError = null
+                    showUrlDialog = true
+                }) {
+                    Text("Import from URL")
+                }
+                OutlinedButton(onClick = {
+                    scope.launch {
+                        val pem = withContext(Dispatchers.IO) { certStore.exportActiveCertPem() }
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm.setPrimaryClip(ClipData.newPlainText("CarClock TLS Certificate PEM", pem))
+                        certMessage = "Copied active certificate PEM to clipboard."
+                    }
+                }) {
+                    Text("Copy Cert PEM")
+                }
+                if (certInfo.isCustom) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            certInfo = withContext(Dispatchers.IO) { certStore.clearCustom() }
+                            certMessage = "Reverted to generated self-signed certificate."
+                        }
+                    }) {
+                        Text("Reset")
+                    }
+                }
+            }
+        }
+
+        // Protocol Log Card
+        SectionCard(title = "Protocol Log") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(onClick = { AppLog.clear() }) {
+                    Text("Clear")
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF060911), RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+            ) {
+                val text = if (logs.isEmpty()) "No events yet. Plug into USB or start the Head Unit Server."
+                else logs.takeLast(30).joinToString("\n")
+                Text(
+                    text = text,
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    lineHeight = 15.sp,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF121A2B)),
+        shape = RoundedCornerShape(16.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                color = Color(0xFF38BDF8),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            content()
+        }
+    }
+}

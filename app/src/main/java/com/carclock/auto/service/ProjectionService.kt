@@ -1,0 +1,307 @@
+package com.carclock.auto.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.hardware.usb.UsbAccessory
+import android.hardware.usb.UsbManager
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import com.carclock.auto.AppLog
+import com.carclock.auto.R
+import com.carclock.auto.car.CarClockSession
+import com.carclock.auto.car.CarUiState
+import com.carclock.auto.cert.CertificateStore
+import com.carclock.auto.transport.HeadUnitServer
+import com.carclock.auto.transport.UsbAccessoryTransport
+import com.carclock.auto.ui.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import net.prototux.aare.aap.Transport
+
+/**
+ * Foreground service owning the active [CarClockSession] and optional [HeadUnitServer].
+ */
+class ProjectionService : Service() {
+
+    data class ServiceState(
+        val status: String = "Idle",
+        val connected: Boolean = false,
+        val serverRunning: Boolean = false,
+        val serverLan: Boolean = false,
+        val carUi: CarUiState = CarUiState(),
+    )
+
+    private lateinit var certs: CertificateStore
+    private var server: HeadUnitServer? = null
+    private var session: CarClockSession? = null
+    private var activeUsbAccessory: UsbAccessory? = null
+
+    private val usbDetachReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action != UsbManager.ACTION_USB_ACCESSORY_DETACHED) return
+            val detached = IntentCompat.getParcelableExtra(intent, UsbManager.EXTRA_ACCESSORY, UsbAccessory::class.java)
+            if (detached != null && detached == activeUsbAccessory) {
+                AppLog.i("USB accessory detached")
+                stopSession()
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        certs = CertificateStore(this)
+        ensureNotificationChannel()
+        startForegroundWithText(_state.value.status)
+        ContextCompat.registerReceiver(
+            this,
+            usbDetachReceiver,
+            IntentFilter(UsbManager.ACTION_USB_ACCESSORY_DETACHED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForegroundWithText(_state.value.status)
+
+        when (intent?.action) {
+            ACTION_START_USB -> {
+                val accessory = IntentCompat.getParcelableExtra(intent, EXTRA_ACCESSORY, UsbAccessory::class.java)
+                if (accessory != null) connectUsb(accessory)
+            }
+
+            ACTION_START_SERVER -> {
+                val lan = intent.getBooleanExtra(EXTRA_LAN, false)
+                startServer(lan)
+            }
+
+            ACTION_STOP_SERVER -> {
+                stopServer()
+                maybeStopSelf()
+            }
+
+            ACTION_DISCONNECT -> {
+                stopSession()
+                maybeStopSelf()
+            }
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun connectUsb(accessory: UsbAccessory) {
+        if (!UsbAccessoryTransport.isAndroidAuto(accessory)) {
+            AppLog.w("Ignoring non-AA USB accessory: ${accessory.manufacturer} / ${accessory.model}")
+            return
+        }
+        val usb = getSystemService(UsbManager::class.java)
+        try {
+            val transport = UsbAccessoryTransport(usb, accessory)
+            activeUsbAccessory = accessory
+            Thread({ startSession(transport) }, "carclock-usb-start").start()
+        } catch (e: Exception) {
+            AppLog.e("Failed to open USB accessory", e)
+            updateState { it.copy(status = "USB error: ${e.message}", connected = false) }
+            maybeStopSelf()
+        }
+    }
+
+    private fun startServer(lan: Boolean) {
+        if (server != null && _state.value.serverLan == lan) return
+        stopServer()
+        try {
+            val s = HeadUnitServer(lan = lan) { transport ->
+                activeUsbAccessory = null
+                startSession(transport)
+            }
+            s.start()
+            server = s
+            val status = if (session == null) {
+                if (lan) "Listening on @${HeadUnitServer.LOCAL_NAME} & LAN :${HeadUnitServer.PORT}"
+                else "Listening on @${HeadUnitServer.LOCAL_NAME} (ADB)"
+            } else {
+                _state.value.status
+            }
+            updateState { it.copy(serverRunning = true, serverLan = lan, status = status) }
+        } catch (e: Exception) {
+            AppLog.e("Failed to start head unit server", e)
+            updateState { it.copy(serverRunning = false, status = "Server error: ${e.message}") }
+            maybeStopSelf()
+        }
+    }
+
+    private fun stopServer() {
+        server?.stop()
+        server = null
+        updateState {
+            it.copy(
+                serverRunning = false,
+                serverLan = false,
+                status = if (session == null) "Idle" else it.status,
+            )
+        }
+    }
+
+    @Synchronized
+    private fun startSession(transport: Transport) {
+        session?.stop()
+        session = null
+
+        val identity = certs.activeIdentity()
+        val next = CarClockSession(
+            context = this,
+            transport = transport,
+            identity = identity,
+            listener = object : CarClockSession.Listener {
+                override fun onStatus(status: String) {
+                    updateState { it.copy(status = status, connected = true) }
+                }
+
+                override fun onUiStateChanged(state: CarUiState) {
+                    updateState { it.copy(carUi = state) }
+                }
+
+                override fun onEnded(reason: String, error: Throwable?) {
+                    synchronized(this@ProjectionService) {
+                        if (session != null) {
+                            session = null
+                            activeUsbAccessory = null
+                        }
+                    }
+                    val nextStatus = when {
+                        server != null -> "Waiting for head unit ($reason)"
+                        else -> "Disconnected ($reason)"
+                    }
+                    updateState {
+                        it.copy(
+                            status = nextStatus,
+                            connected = false,
+                            carUi = CarUiState(),
+                        )
+                    }
+                    maybeStopSelf()
+                }
+            },
+        )
+        session = next
+        next.start()
+    }
+
+    private fun stopSession() {
+        session?.stop()
+        session = null
+        activeUsbAccessory = null
+        updateState {
+            it.copy(
+                connected = false,
+                status = if (server != null) "Waiting for head unit" else "Idle",
+                carUi = CarUiState(),
+            )
+        }
+    }
+
+    private fun maybeStopSelf() {
+        if (session == null && server == null) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
+
+    private fun updateState(transform: (ServiceState) -> ServiceState) {
+        val next = transform(_state.value)
+        _state.value = next
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.notify(NOTIF_ID, buildNotification(next.status))
+    }
+
+    private fun startForegroundWithText(text: String) {
+        val notif = buildNotification(text)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        val nm = getSystemService(NotificationManager::class.java)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "CarClock Auto Projection",
+            NotificationManager.IMPORTANCE_LOW,
+        )
+        nm.createNotificationChannel(channel)
+    }
+
+    private fun buildNotification(status: String): Notification {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(status)
+            .setOngoing(true)
+            .setContentIntent(openIntent)
+            .build()
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(usbDetachReceiver) }
+        stopSession()
+        stopServer()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val CHANNEL_ID = "carclock_projection"
+        private const val NOTIF_ID = 1001
+
+        private const val ACTION_START_USB = "com.carclock.auto.START_USB"
+        private const val ACTION_START_SERVER = "com.carclock.auto.START_SERVER"
+        private const val ACTION_STOP_SERVER = "com.carclock.auto.STOP_SERVER"
+        private const val ACTION_DISCONNECT = "com.carclock.auto.DISCONNECT"
+        private const val EXTRA_ACCESSORY = "accessory"
+        private const val EXTRA_LAN = "lan"
+
+        private val _state = MutableStateFlow(ServiceState())
+        val state: StateFlow<ServiceState> = _state.asStateFlow()
+
+        fun startUsb(context: Context, accessory: UsbAccessory) {
+            val i = Intent(context, ProjectionService::class.java)
+                .setAction(ACTION_START_USB)
+                .putExtra(EXTRA_ACCESSORY, accessory)
+            ContextCompat.startForegroundService(context, i)
+        }
+
+        fun startServer(context: Context, lan: Boolean) {
+            val i = Intent(context, ProjectionService::class.java)
+                .setAction(ACTION_START_SERVER)
+                .putExtra(EXTRA_LAN, lan)
+            context.startService(i)
+        }
+
+        fun stopServer(context: Context) {
+            context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_STOP_SERVER))
+        }
+
+        fun disconnect(context: Context) {
+            context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_DISCONNECT))
+        }
+    }
+}
