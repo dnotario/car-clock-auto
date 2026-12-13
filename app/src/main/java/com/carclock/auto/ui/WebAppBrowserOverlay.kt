@@ -90,6 +90,7 @@ internal fun WebAppBrowserOverlay(
 
     DisposableEffect(app.id) {
         onDispose {
+            runCatching { CookieManager.getInstance().flush() }
             fullscreenCallback?.onCustomViewHidden()
             webViewRef?.let { wv ->
                 runCatching {
@@ -306,6 +307,7 @@ internal fun WebAppBrowserOverlay(
                                 canGoBack = view?.canGoBack() == true
                                 canGoForward = view?.canGoForward() == true
                                 view?.title?.takeIf { it.isNotBlank() }?.let { pageTitle = it }
+                                runCatching { CookieManager.getInstance().flush() }
                             }
                         }
 

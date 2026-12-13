@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.carclock.auto.AppLog
 import com.carclock.auto.R
+import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarClockSession
 import com.carclock.auto.car.CarUiState
 import com.carclock.auto.cert.CertificateStore
@@ -45,6 +46,7 @@ class ProjectionService : Service() {
         val serverLan: Boolean = false,
         val mirrorAuthorized: Boolean = false,
         val mirroringApp: String? = null,
+        val audioStatus: String = "Not connected",
         val carUi: CarUiState = CarUiState(),
     )
 
@@ -68,6 +70,7 @@ class ProjectionService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        PhoneAudioMuter.recover(this)
         certs = CertificateStore(this)
         ensureNotificationChannel()
         startForegroundWithText(_state.value.status)
@@ -120,6 +123,11 @@ class ProjectionService : Service() {
 
             ACTION_RETURN_TO_CLOCK -> {
                 session?.returnToCarClock("notification/phone")
+            }
+
+            ACTION_REFRESH_AUDIO -> {
+                session?.onAudioPermissionChanged()
+                maybeStopSelf()
             }
         }
         return START_NOT_STICKY
@@ -243,6 +251,10 @@ class ProjectionService : Service() {
                     updateState { it.copy(mirroringApp = appLabel) }
                 }
 
+                override fun onAudioStatusChanged(status: String) {
+                    updateState { it.copy(audioStatus = status) }
+                }
+
                 override fun onEnded(reason: String, error: Throwable?) {
                     synchronized(this@ProjectionService) {
                         if (session != null) {
@@ -259,6 +271,7 @@ class ProjectionService : Service() {
                             status = nextStatus,
                             connected = false,
                             mirroringApp = null,
+                            audioStatus = "Not connected",
                             carUi = CarUiState(),
                         )
                     }
@@ -278,6 +291,7 @@ class ProjectionService : Service() {
             it.copy(
                 connected = false,
                 mirroringApp = null,
+                audioStatus = "Not connected",
                 status = if (server != null) "Waiting for head unit" else "Idle",
                 carUi = CarUiState(),
             )
@@ -368,6 +382,7 @@ class ProjectionService : Service() {
         private const val ACTION_SET_SCREEN_CAPTURE = "com.carclock.auto.SET_SCREEN_CAPTURE"
         private const val ACTION_CLEAR_SCREEN_CAPTURE = "com.carclock.auto.CLEAR_SCREEN_CAPTURE"
         private const val ACTION_RETURN_TO_CLOCK = "com.carclock.auto.RETURN_TO_CLOCK"
+        private const val ACTION_REFRESH_AUDIO = "com.carclock.auto.REFRESH_AUDIO"
         private const val EXTRA_ACCESSORY = "accessory"
         private const val EXTRA_LAN = "lan"
         private const val EXTRA_RESULT_CODE = "result_code"
@@ -412,6 +427,12 @@ class ProjectionService : Service() {
 
         fun returnToClock(context: Context) {
             context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_RETURN_TO_CLOCK))
+        }
+
+        fun refreshAudioCapture(context: Context) {
+            if (_state.value.connected) {
+                context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REFRESH_AUDIO))
+            }
         }
     }
 }

@@ -37,6 +37,10 @@ class ScreenMirrorController {
     val isMirroring: Boolean
         get() = mirroring
 
+    /** Returns the active [MediaProjection] if authorized (shared with [com.carclock.auto.audio.CarAudioStreamer]). */
+    @Synchronized
+    fun currentProjection(): MediaProjection? = projection
+
     /** Installs a newly authorized [MediaProjection], replacing any prior instance. */
     @Synchronized
     fun setProjection(mp: MediaProjection, onRevoked: () -> Unit) {

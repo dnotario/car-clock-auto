@@ -67,6 +67,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.carclock.auto.AppLog
 import com.carclock.auto.BuildConfig
+import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.cert.CertificateStore
 import com.carclock.auto.cert.CertificateUrlImporter
 import com.carclock.auto.launcher.CarTouchAccessibilityService
@@ -88,6 +89,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PhoneAudioMuter.recover(this)
         certStore = CertificateStore(this)
         requestNotificationsIfNeeded()
 
@@ -171,6 +173,24 @@ private fun CompanionScreen(
         withContext(Dispatchers.IO) {
             WebAppStore.ensureLoaded(context)
             WebAppStore.discoverInstalledPwas(context)
+        }
+    }
+
+    var recordAudioGranted by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        )
+    }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        recordAudioGranted = granted
+        if (granted) {
+            AppLog.i("Car Audio permission (RECORD_AUDIO) granted")
+            ProjectionService.refreshAudioCapture(context)
+        } else {
+            AppLog.i("Car Audio permission (RECORD_AUDIO) denied")
         }
     }
 
@@ -539,6 +559,15 @@ private fun CompanionScreen(
                 if (ui.videoInfo.isNotBlank()) {
                     Text("Video: ${ui.videoInfo}", color = Color(0xFF94A3B8), fontSize = 13.sp)
                 }
+                Text(
+                    "Audio: ${serviceState.audioStatus}",
+                    color = if (serviceState.audioStatus.startsWith("Streaming") || serviceState.audioStatus.startsWith("Ready")) {
+                        Color(0xFF4ADE80)
+                    } else {
+                        Color(0xFFFBBF24)
+                    },
+                    fontSize = 13.sp,
+                )
                 if (serviceState.mirroringApp != null) {
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -566,6 +595,61 @@ private fun CompanionScreen(
             }
         }
 
+        // Car Audio Card (streams Web App & mirrored app media audio through car speakers over AAP)
+        SectionCard(title = "Car Audio (Play Through Car Speakers)") {
+            Text(
+                "Streams media audio from in-display Web Apps and mirrored apps to your car's speakers over the Android Auto audio channel (48 kHz PCM). Phone speaker volume is muted automatically while connected and restored on disconnect.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            if (recordAudioGranted) {
+                Text(
+                    "1. Audio Capture Permission: Granted",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else {
+                Button(
+                    onClick = { audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("1. Grant Car Audio Capture Permission")
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            if (serviceState.mirrorAuthorized) {
+                Text(
+                    "2. Media Capture (Screen Capture): Authorized",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else {
+                Button(
+                    onClick = {
+                        val mpm = context.getSystemService(MediaProjectionManager::class.java)
+                        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("2. Grant Screen Capture (Required for Car Audio)")
+                }
+            }
+
+            if (recordAudioGranted && serviceState.mirrorAuthorized) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = if (serviceState.connected) "Status: ${serviceState.audioStatus}" else "Ready — audio will route through car speakers as soon as you connect.",
+                    color = Color(0xFFCBD5E1),
+                    fontSize = 12.sp,
+                )
+            }
+        }
+
         // Car-Screen App Mirroring Card (for native Android apps on unrooted Pixel)
         SectionCard(title = "Car-Screen Phone App Mirroring") {
             Text(
@@ -577,7 +661,7 @@ private fun CompanionScreen(
 
             if (serviceState.mirrorAuthorized) {
                 Text(
-                    "1. Screen Capture: Authorized (Phone Apps mirror to car screen)",
+                    "1. Screen Capture: Authorized (shared with Car Audio & App Mirroring)",
                     color = Color(0xFF4ADE80),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
@@ -597,7 +681,7 @@ private fun CompanionScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("1. Grant Screen Capture for Car Mirroring")
+                    Text("1. Grant Screen Capture for Car Audio & Mirroring")
                 }
             }
 
@@ -626,6 +710,12 @@ private fun CompanionScreen(
                 val obs = LifecycleEventObserver { _, event ->
                     if (event == Lifecycle.Event.ON_RESUME) {
                         canDrawOverlays = Settings.canDrawOverlays(context)
+                        val grantedNow = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (grantedNow && !recordAudioGranted) {
+                            ProjectionService.refreshAudioCapture(context)
+                        }
+                        recordAudioGranted = grantedNow
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(obs)

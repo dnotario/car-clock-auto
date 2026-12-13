@@ -1,15 +1,20 @@
 package com.carclock.auto.car
 
 import aap_protobuf.service.ServiceOuterClass.Service
+import aap_protobuf.service.control.message.AudioFocusNotificationOuterClass.AudioFocusNotification
 import aap_protobuf.service.control.message.ServiceDiscoveryResponseOuterClass.ServiceDiscoveryResponse
 import aap_protobuf.service.inputsource.message.InputReportOuterClass.InputReport
+import aap_protobuf.service.media.shared.message.AudioConfigurationOuterClass.AudioConfiguration
 import aap_protobuf.service.media.shared.message.MediaCodecTypeOuterClass.MediaCodecType
 import aap_protobuf.service.media.shared.message.UiConfigOuterClass.UiConfig
+import aap_protobuf.service.media.sink.message.AudioStreamTypeOuterClass.AudioStreamType
 import aap_protobuf.service.media.sink.message.VideoCodecResolutionTypeOuterClass.VideoCodecResolutionType
 import aap_protobuf.service.media.sink.message.VideoConfigurationOuterClass.VideoConfiguration
 import aap_protobuf.service.media.sink.message.VideoFrameRateTypeOuterClass.VideoFrameRateType
 import aap_protobuf.service.sensorsource.message.SensorBatchOuterClass.SensorBatch
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -23,7 +28,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.core.content.ContextCompat
 import com.carclock.auto.AppLog
+import com.carclock.auto.audio.AudioChannelSink
+import com.carclock.auto.audio.CarAudioFocus
+import com.carclock.auto.audio.CarAudioStreamer
+import com.carclock.auto.audio.PhoneAudioMuter
+import com.carclock.auto.audio.PlaybackCapturePcmSource
 import com.carclock.auto.launcher.AppLauncherRepository
 import com.carclock.auto.launcher.CarTouchAccessibilityService
 import com.carclock.auto.ui.ClockCarScreen
@@ -36,6 +47,7 @@ import net.prototux.aare.aap.PhoneIdentity
 import net.prototux.aare.aap.ServiceChannel
 import net.prototux.aare.aap.SessionOptions
 import net.prototux.aare.aap.Transport
+import net.prototux.aare.aap.channels.AudioChannel
 import net.prototux.aare.aap.channels.InputChannel
 import net.prototux.aare.aap.channels.SensorChannel
 import net.prototux.aare.aap.channels.VideoChannel
@@ -44,9 +56,10 @@ import kotlin.math.roundToInt
 /**
  * One Android Auto Projection (AAP) session wired to our custom Parked Clock & App Launcher UI.
  *
- * Reuses `:aap`'s [AapSession], [VideoChannel], [InputChannel], and [SensorChannel],
+ * Reuses `:aap`'s [AapSession], [VideoChannel], [AudioChannel], [InputChannel], and [SensorChannel],
  * renders [ClockCarScreen] onto a private [ProjectionDisplay], encodes H.264 with
- * [VideoEncoder], optionally switches the encoder input surface to [ScreenMirrorController]
+ * [VideoEncoder], streams phone/WebView media audio through the car speakers via
+ * [CarAudioStreamer], optionally switches the encoder input surface to [ScreenMirrorController]
  * when launching an Android app on the car screen, and gates everything on the car's
  * parked/driving status sensor.
  */
@@ -62,6 +75,7 @@ class CarClockSession(
         fun onStatus(status: String)
         fun onUiStateChanged(state: CarUiState)
         fun onMirroringChanged(appLabel: String?)
+        fun onAudioStatusChanged(status: String) {}
         fun onEnded(reason: String, error: Throwable?)
     }
 
@@ -86,8 +100,27 @@ class CarClockSession(
         ),
     )
 
+    private val audioFocus = CarAudioFocus(
+        sendRequest = { type, priority -> aap.requestAudioFocus(type, priority) },
+        scheduler = object : CarAudioFocus.Scheduler {
+            override fun postDelayed(delayMs: Long, task: Runnable) {
+                main.postDelayed(task, delayMs)
+            }
+
+            override fun cancel(task: Runnable) {
+                main.removeCallbacks(task)
+            }
+        },
+        clockMs = SystemClock::elapsedRealtime,
+        onLog = AppLog::i,
+    )
+    private val phoneMuter = PhoneAudioMuter(context)
+
     private var video: VideoChannel? = null
     private var videoConfig: VideoConfiguration? = null
+    private var mediaAudio: AudioChannel? = null
+    private var mediaAudioConfig: AudioConfiguration? = null
+    private var audioStreamer: CarAudioStreamer? = null
     @Volatile private var offeredVideo: List<VideoConfiguration> = emptyList()
     @Volatile private var touchSize: Pair<Int, Int>? = null
     @Volatile private var encoder: VideoEncoder? = null
@@ -126,6 +159,18 @@ class CarClockSession(
             if (!authorized && mirroringApp != null) {
                 returnToCarClock("capture stopped")
             }
+            if (!authorized) {
+                stopAudioStreamer()
+            }
+            syncAudioCapture()
+        }
+    }
+
+    /** Re-evaluates audio capture after the user grants `RECORD_AUDIO` mid-session. */
+    fun onAudioPermissionChanged() {
+        main.post {
+            if (closed) return@post
+            syncAudioCapture()
         }
     }
 
@@ -239,6 +284,13 @@ class CarClockSession(
             channels += inputChannel
         }
 
+        chooseMediaAudioService(response.channelsList)?.let { s ->
+            mediaAudio = AudioChannel(s, audioListener).also { channels += it }
+            AppLog.i("Opening car media audio channel #${s.id} (${s.mediaSinkService.availableType.name.removePrefix("MEDIA_CODEC_AUDIO_")})")
+        } ?: main.post {
+            if (!closed) listener.onAudioStatusChanged("Head unit has no media audio sink")
+        }
+
         return channels
     }
 
@@ -249,12 +301,87 @@ class CarClockSession(
         }
     }
 
+    override fun onAudioFocus(session: AapSession, notification: AudioFocusNotification) {
+        audioFocus.onAudioFocus(notification)
+    }
+
     override fun onClosed(session: AapSession, reason: String, error: Throwable?) {
         AppLog.i("AAP session closed: $reason" + (error?.message?.let { " ($it)" } ?: ""))
         main.post {
             teardown()
             listener.onEnded(reason, error)
         }
+    }
+
+    // ---- Audio channel ----
+
+    private val audioListener = object : AudioChannel.Listener {
+        override fun onAudioReady(channel: AudioChannel, config: AudioConfiguration) {
+            AppLog.i("Car media audio ready: ${config.samplingRate} Hz, ${config.numberOfChannels}ch PCM")
+            main.post {
+                if (closed) return@post
+                mediaAudioConfig = config
+                syncAudioCapture()
+            }
+        }
+
+        override fun onUnderflow(channel: AudioChannel) {
+            audioStreamer?.onUnderflow()
+        }
+    }
+
+    private fun syncAudioCapture() {
+        val ch = mediaAudio ?: return
+        val cfg = mediaAudioConfig ?: return
+        if (audioStreamer != null) return
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            listener.onAudioStatusChanged("Car audio capture requires Android 10+")
+            return
+        }
+        val hasRecordAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (!hasRecordAudio) {
+            listener.onAudioStatusChanged("Grant Car Audio permission in app")
+            return
+        }
+        val projection = screenMirror.currentProjection()
+        if (projection == null) {
+            listener.onAudioStatusChanged("Grant Screen Capture in app for car audio")
+            return
+        }
+
+        val sampleRate = if (cfg.samplingRate > 0) cfg.samplingRate else 48_000
+        val channelCount = if (cfg.numberOfChannels in 1..2) cfg.numberOfChannels else 2
+        val source = PlaybackCapturePcmSource(projection, sampleRate, channelCount)
+        val sink = AudioChannelSink(ch, sampleRate, channelCount)
+        val streamer = CarAudioStreamer(
+            source = source,
+            sink = sink,
+            focus = audioFocus,
+            onStatus = { status ->
+                main.post {
+                    if (!closed) listener.onAudioStatusChanged(status)
+                }
+            },
+            onEndedUnexpectedly = { reason ->
+                AppLog.w("Car audio capture ended unexpectedly: $reason")
+                main.post {
+                    audioStreamer = null
+                    phoneMuter.setMuted(false)
+                }
+            },
+        )
+        audioStreamer = streamer
+        phoneMuter.setMuted(true)
+        streamer.start()
+        AppLog.i("Started car audio capture (${sampleRate} Hz, ${channelCount}ch PCM)")
+    }
+
+    private fun stopAudioStreamer() {
+        audioStreamer?.stop()
+        audioStreamer = null
+        phoneMuter.setMuted(false)
     }
 
     // ---- Video channel ----
@@ -486,6 +613,10 @@ class CarClockSession(
 
     private fun teardown() {
         closed = true
+        stopAudioStreamer()
+        audioFocus.close()
+        mediaAudio = null
+        mediaAudioConfig = null
         teardownVideo()
     }
 
@@ -499,6 +630,23 @@ class CarClockSession(
     }
 
     companion object {
+        /**
+         * Selects the head unit's media audio sink for PCM playback.
+         * Prefers an `AUDIO_STREAM_MEDIA` sink advertising `MEDIA_CODEC_AUDIO_PCM` (since some head
+         * units advertise both PCM and AAC sinks), falling back to any `AUDIO_STREAM_MEDIA` sink.
+         */
+        fun chooseMediaAudioService(services: List<Service>): Service? {
+            val mediaSinks = services.filter { s ->
+                s.hasMediaSinkService() &&
+                    s.mediaSinkService.audioConfigsCount > 0 &&
+                    s.mediaSinkService.audioType == AudioStreamType.AUDIO_STREAM_MEDIA
+            }
+            return mediaSinks.firstOrNull { s ->
+                !s.mediaSinkService.hasAvailableType() ||
+                    s.mediaSinkService.availableType == MediaCodecType.MEDIA_CODEC_AUDIO_PCM
+            } ?: mediaSinks.firstOrNull()
+        }
+
         fun resolution(r: VideoCodecResolutionType): Pair<Int, Int> = when (r) {
             VideoCodecResolutionType.VIDEO_800x480 -> 800 to 480
             VideoCodecResolutionType.VIDEO_1280x720 -> 1280 to 720
