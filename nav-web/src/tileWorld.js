@@ -229,7 +229,7 @@ function addFlatPolygon(builder, ringsXZ, y) {
   }
 }
 
-function addRoundCap(builder, cx, cz, radius, y, segs = 10) {
+function addRoundCap(builder, cx, cz, radius, y, segs = 22) {
   for (let i = 0; i < segs; i++) {
     const a0 = (i / segs) * Math.PI * 2;
     const a1 = ((i + 1) / segs) * Math.PI * 2;
@@ -243,70 +243,518 @@ function addRoundCap(builder, cx, cz, radius, y, segs = 10) {
 }
 
 /**
- * Endpoint-preserving Chaikin curve smoothing for roundabouts, freeway ramps & curved streets.
- * Turns choppy low-vertex OSM roundabout arcs into silky-smooth continuous curves while
- * pinning start/end connection nodes so adjacent arcs stitch cleanly.
+ * Centripetal Catmull-Rom (alpha = 0.5) evaluation on XZ plane.
+ * Mathematically guaranteed to never loop, cusp, or overshoot uneven OSM vertex spacing,
+ * while interpolating EVERY original vertex accurately.
  */
-function smoothRoadCurve(rawPts, iterations = 1) {
+function evalCatmullRomXZ(p0, p1, p2, p3, u) {
+  const distPow = (a, b) => Math.pow(Math.max(1e-4, Math.hypot(b.x - a.x, b.z - a.z)), 0.5);
+  const t0 = 0;
+  const t1 = t0 + distPow(p0, p1);
+  const t2 = t1 + distPow(p1, p2);
+  const t3 = t2 + distPow(p2, p3);
+  const t = t1 + (t2 - t1) * u;
+
+  const lerpPt = (a, b, ta, tb) => {
+    const d = tb - ta;
+    if (d < 1e-6) return a;
+    const w = (t - ta) / d;
+    return { x: a.x + (b.x - a.x) * w, z: a.z + (b.z - a.z) * w };
+  };
+
+  const A1 = lerpPt(p0, p1, t0, t1);
+  const A2 = lerpPt(p1, p2, t1, t2);
+  const A3 = lerpPt(p2, p3, t2, t3);
+  const B1 = lerpPt(A1, A2, t0, t2);
+  const B2 = lerpPt(A2, A3, t1, t3);
+  return lerpPt(B1, B2, t1, t2);
+}
+
+/**
+ * Curvature-adaptive centripetal Catmull-Rom spline for roads, roundabouts, and freeway ramps.
+ * Straightaways stay lean (0 extra vertices), while bends/roundabouts get silky ~2m arcs!
+ */
+function smoothRoadCurve(rawPts, { closed = false, density = 1.0 } = {}) {
   if (rawPts.length < 3) return rawPts;
-  // Deduplicate near-identical consecutive points
   const clean = [rawPts[0]];
   for (let i = 1; i < rawPts.length; i++) {
     const prev = clean[clean.length - 1];
-    if (Math.hypot(rawPts[i].x - prev.x, rawPts[i].z - prev.z) > 0.15) {
+    if (Math.hypot(rawPts[i].x - prev.x, rawPts[i].z - prev.z) > 0.2) {
       clean.push(rawPts[i]);
     }
   }
   if (clean.length < 3) return clean;
 
   const isClosed =
-    clean.length >= 4 &&
-    Math.hypot(clean[0].x - clean[clean.length - 1].x, clean[0].z - clean[clean.length - 1].z) < 1.8;
+    closed ||
+    (clean.length >= 4 &&
+      Math.hypot(clean[0].x - clean[clean.length - 1].x, clean[0].z - clean[clean.length - 1].z) < 1.6);
 
-  let pts = isClosed ? clean.slice(0, -1) : clean;
-  const passes = isClosed ? Math.max(2, iterations) : iterations;
+  const pts = isClosed && Math.hypot(clean[0].x - clean[clean.length - 1].x, clean[0].z - clean[clean.length - 1].z) < 1.6
+    ? clean.slice(0, -1)
+    : clean;
+  const n = pts.length;
+  if (n < 3) return rawPts;
 
-  for (let iter = 0; iter < passes; iter++) {
-    if (pts.length > 96) break;
-    const next = [];
-    if (isClosed) {
-      const n = pts.length;
-      for (let i = 0; i < n; i++) {
-        const a = pts[i];
-        const b = pts[(i + 1) % n];
-        next.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 });
-        next.push({ x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
-      }
-    } else {
-      next.push(pts[0]);
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
-        if (segLen < 1.2) {
-          if (i > 0) next.push(a);
-          continue;
-        }
-        // Keep exact start/end vertices so intersections connect seamlessly; smooth interior bends
-        if (i > 0) {
-          next.push({ x: a.x * 0.78 + b.x * 0.22, z: a.z * 0.78 + b.z * 0.22 });
-        }
-        if (i < pts.length - 2) {
-          next.push({ x: a.x * 0.22 + b.x * 0.78, z: a.z * 0.22 + b.z * 0.78 });
-        }
-      }
-      next.push(pts[pts.length - 1]);
+  const getPt = (idx) => {
+    if (isClosed) return pts[((idx % n) + n) % n];
+    if (idx < 0) {
+      return { x: pts[0].x * 2 - pts[1].x, z: pts[0].z * 2 - pts[1].z };
     }
-    pts = next;
-  }
+    if (idx >= n) {
+      return { x: pts[n - 1].x * 2 - pts[n - 2].x, z: pts[n - 1].z * 2 - pts[n - 2].z };
+    }
+    return pts[idx];
+  };
 
-  if (isClosed) pts.push(pts[0]);
-  return pts;
+  const turnAngleAt = (idx) => {
+    const a = getPt(idx - 1);
+    const b = getPt(idx);
+    const c = getPt(idx + 1);
+    const d1x = b.x - a.x;
+    const d1z = b.z - a.z;
+    const d2x = c.x - b.x;
+    const d2z = c.z - b.z;
+    const l1 = Math.hypot(d1x, d1z);
+    const l2 = Math.hypot(d2x, d2z);
+    if (l1 < 0.25 || l2 < 0.25) return 0;
+    const dot = Math.max(-1, Math.min(1, (d1x * d2x + d1z * d2z) / (l1 * l2)));
+    return Math.acos(dot);
+  };
+
+  const out = [];
+  const segCount = isClosed ? n : n - 1;
+  for (let i = 0; i < segCount; i++) {
+    const p0 = getPt(i - 1);
+    const p1 = getPt(i);
+    const p2 = getPt(i + 1);
+    const p3 = getPt(i + 2);
+    const segLen = Math.hypot(p2.x - p1.x, p2.z - p1.z);
+    if (i === 0) out.push(p1);
+    if (segLen < 0.3) {
+      out.push(p2);
+      continue;
+    }
+
+    const ang1 = isClosed || i > 0 ? turnAngleAt(i) : 0;
+    const ang2 = isClosed || i + 1 < n - 1 ? turnAngleAt(i + 1) : 0;
+    const maxAng = Math.max(ang1, ang2);
+
+    // Keep sharp 90-degree city grid turns crisp; spline smooth bends, ramps, and roundabouts
+    let steps = 1;
+    if (maxAng >= 0.04 && (isClosed || maxAng < 1.38)) {
+      const byAngle = Math.ceil((maxAng / 0.085) * density);
+      const byLen = Math.max(2, Math.ceil(segLen / (isClosed ? 1.4 : 2.2)));
+      steps = Math.max(2, Math.min(16, byAngle, byLen));
+    }
+
+    for (let s = 1; s < steps; s++) {
+      out.push(evalCatmullRomXZ(p0, p1, p2, p3, s / steps));
+    }
+    out.push(p2);
+  }
+  return out;
 }
 
-/** Compute smooth clamped miter edge offsets for a polyline (eliminates sawtooth notches on curves & roundabouts) */
-function computeMiterOffsets(pts, half) {
+/**
+ * Stitch same-class / same-width OSM road fragments meeting at shared nodes inside a tile
+ * (e.g. a 4-arc roundabout or a multi-way curved freeway ramp) BEFORE Catmull-Rom splining,
+ * picking the smoothest tangent continuation pair even at degree-3+ roundabout junctions!
+ */
+function stitchRoadChains(items) {
+  const byKey = new Map();
+  for (const it of items) {
+    let arr = byKey.get(it.key);
+    if (!arr) {
+      arr = [];
+      byKey.set(it.key, arr);
+    }
+    arr.push(it);
+  }
+
+  const snapKey = (p) => `${Math.round(p.x / 0.45)},${Math.round(p.z / 0.45)}`;
+  const stitched = [];
+
+  for (const group of byKey.values()) {
+    if (group.length <= 1) {
+      for (const g of group) stitched.push(g);
+      continue;
+    }
+
+    const chains = group.map((item, idx) => ({
+      id: idx,
+      alive: true,
+      item,
+      pts: item.pts.slice(),
+      startPinned: item.startPinned,
+      endPinned: item.endPinned,
+    }));
+
+    const rebuildBuckets = () => {
+      const buckets = new Map();
+      const addEnd = (chain, end) => {
+        const pt = end === 'start' ? chain.pts[0] : chain.pts[chain.pts.length - 1];
+        const bk = snapKey(pt);
+        let list = buckets.get(bk);
+        if (!list) {
+          list = [];
+          buckets.set(bk, list);
+        }
+        list.push({ chain, end });
+      };
+      for (const c of chains) {
+        if (!c.alive || c.pts.length < 2) continue;
+        if (c.pts.length >= 4 && Math.hypot(c.pts[0].x - c.pts[c.pts.length - 1].x, c.pts[0].z - c.pts[c.pts.length - 1].z) < 0.8) {
+          continue;
+        }
+        addEnd(c, 'start');
+        addEnd(c, 'end');
+      }
+      return buckets;
+    };
+
+    const scorePair = (a, b) => {
+      const isOneway = a.chain.item.isOneway;
+      let first = null;
+      let second = null;
+      let revFirst = false;
+      let revSecond = false;
+      if (a.end === 'end' && b.end === 'start') {
+        first = a.chain;
+        second = b.chain;
+      } else if (b.end === 'end' && a.end === 'start') {
+        first = b.chain;
+        second = a.chain;
+      } else if (!isOneway && a.end === 'end' && b.end === 'end') {
+        first = a.chain;
+        second = b.chain;
+        revSecond = true;
+      } else if (!isOneway && a.end === 'start' && b.end === 'start') {
+        first = a.chain;
+        second = b.chain;
+        revFirst = true;
+      } else {
+        return null;
+      }
+      const pA = revFirst ? first.pts.slice().reverse() : first.pts;
+      const pB = revSecond ? second.pts.slice().reverse() : second.pts;
+      const v1x = pA[pA.length - 1].x - pA[pA.length - 2].x;
+      const v1z = pA[pA.length - 1].z - pA[pA.length - 2].z;
+      const v2x = pB[1].x - pB[0].x;
+      const v2z = pB[1].z - pB[0].z;
+      const l1 = Math.hypot(v1x, v1z);
+      const l2 = Math.hypot(v2x, v2z);
+      if (l1 < 0.1 || l2 < 0.1) return null;
+      const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
+      return { first, second, pA, pB, revFirst, revSecond, dot };
+    };
+
+    let mergedAny = true;
+    let safety = 0;
+    while (mergedAny && safety++ < 28) {
+      mergedAny = false;
+      const buckets = rebuildBuckets();
+      for (const list of buckets.values()) {
+        if (list.length < 2) continue;
+        // For degree-2 nodes allow bends up to ~115 deg; for degree-3+ nodes only merge smooth tangent continuations (> ~55 deg)
+        const minDot = list.length === 2 ? -0.42 : 0.45;
+        let best = null;
+        for (let i = 0; i < list.length; i++) {
+          for (let j = i + 1; j < list.length; j++) {
+            const a = list[i];
+            const b = list[j];
+            if (!a.chain.alive || !b.chain.alive || a.chain === b.chain) continue;
+            const cand = scorePair(a, b);
+            if (cand && cand.dot >= minDot && (!best || cand.dot > best.dot)) {
+              best = cand;
+            }
+          }
+        }
+        if (!best) continue;
+        best.first.pts = best.pA.concat(best.pB.slice(1));
+        best.first.startPinned = best.revFirst ? best.first.endPinned : best.first.startPinned;
+        best.first.endPinned = best.revSecond ? best.second.startPinned : best.second.endPinned;
+        best.second.alive = false;
+        mergedAny = true;
+      }
+    }
+
+    for (const c of chains) {
+      if (!c.alive) continue;
+      stitched.push({
+        ...c.item,
+        pts: c.pts,
+        startPinned: c.startPinned,
+        endPinned: c.endPinned,
+      });
+    }
+  }
+  return stitched;
+}
+
+/** Deduplicate near-identical points and compute per-vertex elevation profile (with smooth bridge end ramps) */
+function prepareRibbonPath(rawPts, baseY, taperOpts = null) {
+  if (rawPts.length < 2) return null;
+  const pts = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    const p = pts[pts.length - 1];
+    if (Math.hypot(rawPts[i].x - p.x, rawPts[i].z - p.z) > 0.14) pts.push(rawPts[i]);
+  }
+  if (pts.length < 2) return null;
+
   const n = pts.length;
+  const dists = new Float64Array(n);
+  for (let i = 1; i < n; i++) {
+    dists[i] = dists[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
+  }
+  const totalLen = dists[n - 1];
+  const ys = new Float64Array(n);
+
+  if (taperOpts && taperOpts.bridgeDelta > 0.001 && totalLen > 2) {
+    const { groundY, bridgeDelta, taperStart, taperEnd } = taperOpts;
+    const rampDist = Math.min(11.0, totalLen * 0.35);
+    const smooth = (t) => {
+      const c = Math.max(0, Math.min(1, t));
+      return c * c * (3 - 2 * c);
+    };
+    for (let i = 0; i < n; i++) {
+      let f = 1.0;
+      if (taperStart && dists[i] < rampDist) {
+        f = Math.min(f, smooth(dists[i] / rampDist));
+      }
+      if (taperEnd && totalLen - dists[i] < rampDist) {
+        f = Math.min(f, smooth((totalLen - dists[i]) / rampDist));
+      }
+      ys[i] = groundY + bridgeDelta * f;
+    }
+  } else {
+    ys.fill(baseY);
+  }
+
+  const isClosed = n >= 4 && Math.hypot(pts[0].x - pts[n - 1].x, pts[0].z - pts[n - 1].z) < 0.9;
+  return { pts, ys, dists, totalLen, isClosed };
+}
+
+/**
+ * Bowtie-safe miter + smooth round-join offset solver.
+ * Guarantees ZERO inverted quads (-Y back-face holes) on tight turns/short segments,
+ * and emits outer radial arc fan geometry wherever corners bend sharply.
+ */
+function emitBowtieSafeRibbon(builder, path, width, { textured = false, capStart = false, capEnd = false, capBuilder = null, capYOffset = -0.002 } = {}) {
+  const { pts, ys, dists, isClosed } = path;
+  const n = pts.length;
+  const half = width * 0.5;
+
+  const segs = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i + 1].x - pts[i].x;
+    const dz = pts[i + 1].z - pts[i].z;
+    const len = Math.hypot(dx, dz) || 1;
+    segs.push({ ux: dx / len, uz: dz / len, nx: -dz / len, nz: dx / len, len });
+  }
+
+  // Per-segment left/right start & end points so inner edges stay safely clamped and outer edges never spike
+  const segL0 = new Array(segs.length);
+  const segR0 = new Array(segs.length);
+  const segL1 = new Array(segs.length);
+  const segR1 = new Array(segs.length);
+
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i];
+    const a = pts[i];
+    const b = pts[i + 1];
+    segL0[i] = { x: a.x + s.nx * half, z: a.z + s.nz * half };
+    segR0[i] = { x: a.x - s.nx * half, z: a.z - s.nz * half };
+    segL1[i] = { x: b.x + s.nx * half, z: b.z + s.nz * half };
+    segR1[i] = { x: b.x - s.nx * half, z: b.z - s.nz * half };
+  }
+
+  const joinCount = isClosed ? segs.length : segs.length - 1;
+  const outerFans = []; // { cx, cz, y, v, side, a0, a1 }
+
+  for (let j = 0; j < joinCount; j++) {
+    const iPrev = j;
+    const iNext = (j + 1) % segs.length;
+    const vIdx = isClosed && iNext === 0 ? 0 : iNext;
+    const p = pts[vIdx];
+    const s0 = segs[iPrev];
+    const s1 = segs[iNext];
+
+    const dot = Math.max(-1, Math.min(1, s0.nx * s1.nx + s0.nz * s1.nz));
+    // Nearly collinear: exact average normal miter
+    if (dot > 0.9992) continue;
+
+    // Cross > 0 means turning right (left side is outer, right side is inner)
+    const cross = s0.ux * s1.uz - s0.uz * s1.ux;
+    const ax = s0.nx + s1.nx;
+    const az = s0.nz + s1.nz;
+    const alen = Math.hypot(ax, az);
+
+    if (dot > 0.88 && alen > 0.15) {
+      // Gentle bend (< ~28 deg): clean clamped miter with anti-bowtie inner guard
+      const mx = ax / alen;
+      const mz = az / alen;
+      const mDot = Math.max(0.55, mx * s1.nx + mz * s1.nz);
+      const rawScale = 1.0 / mDot;
+      const minLen = Math.min(s0.len, s1.len);
+      // Anti-bowtie limit: miter slide along segment tangent must stay < 42% of shorter segment
+      const tanHalf = Math.sqrt(Math.max(0, 1 - mDot * mDot)) / mDot;
+      const maxScaleByLen = tanHalf > 1e-4 ? Math.max(1.0, (minLen * 0.42) / (half * tanHalf)) : 1.32;
+      const scale = Math.min(1.32, rawScale, maxScaleByLen);
+
+      const lx = p.x + mx * half * scale;
+      const lz = p.z + mz * half * scale;
+      const rx = p.x - mx * half * scale;
+      const rz = p.z - mz * half * scale;
+
+      segL1[iPrev] = { x: lx, z: lz };
+      segL0[iNext] = { x: lx, z: lz };
+      segR1[iPrev] = { x: rx, z: rz };
+      segR0[iNext] = { x: rx, z: rz };
+    } else {
+      // Sharper bend: keep segment ends perpendicular (ZERO inner bowtie ever!) + add smooth round outer fan!
+      const isLeftOuter = cross > 0;
+      const n0x = isLeftOuter ? s0.nx : -s0.nx;
+      const n0z = isLeftOuter ? s0.nz : -s0.nz;
+      const n1x = isLeftOuter ? s1.nx : -s1.nx;
+      const n1z = isLeftOuter ? s1.nz : -s1.nz;
+      outerFans.push({
+        cx: p.x,
+        cz: p.z,
+        y: ys[vIdx],
+        v: dists[vIdx] / 18,
+        uEdge: isLeftOuter ? 0 : 1,
+        n0x,
+        n0z,
+        n1x,
+        n1z,
+      });
+
+      // Also fill the inner overlap wedge cleanly with a subtle round center bridge so no hairline crack appears
+      if (alen > 0.15) {
+        const mx = ax / alen;
+        const mz = az / alen;
+        const mDot = Math.max(0.65, mx * s1.nx + mz * s1.nz);
+        const minLen = Math.min(s0.len, s1.len);
+        const tanHalf = Math.sqrt(Math.max(0, 1 - mDot * mDot)) / mDot;
+        if (half * tanHalf < minLen * 0.36) {
+          // Safe to weld the inner side cleanly too!
+          const scale = Math.min(1.22, 1.0 / mDot);
+          if (isLeftOuter) {
+            const rx = p.x - mx * half * scale;
+            const rz = p.z - mz * half * scale;
+            segR1[iPrev] = { x: rx, z: rz };
+            segR0[iNext] = { x: rx, z: rz };
+          } else {
+            const lx = p.x + mx * half * scale;
+            const lz = p.z + mz * half * scale;
+            segL1[iPrev] = { x: lx, z: lz };
+            segL0[iNext] = { x: lx, z: lz };
+          }
+        }
+      }
+    }
+  }
+
+  // Emit all segment quads with guaranteed upward +Y winding check (zero inverted triangles ever!)
+  const pushUpTri = (ax, ay, az, bx, by, bz, cx, cy, cz, uvs) => {
+    const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+    if (Math.abs(crossY) < 1e-6) return;
+    if (crossY > 0) {
+      builder.addTri(ax, ay, az, bx, by, bz, cx, cy, cz, 0, 1, 0, uvs);
+    } else {
+      builder.addTri(
+        ax, ay, az, cx, cy, cz, bx, by, bz, 0, 1, 0,
+        uvs ? [uvs[0], uvs[1], uvs[4], uvs[5], uvs[2], uvs[3]] : null
+      );
+    }
+  };
+
+  for (let i = 0; i < segs.length; i++) {
+    const y0 = ys[i];
+    const y1 = ys[i + 1];
+    const l0 = segL0[i];
+    const l1 = segL1[i];
+    const r1 = segR1[i];
+    const r0 = segR0[i];
+    if (textured) {
+      const v0 = dists[i] / 18;
+      const v1 = dists[i + 1] / 18;
+      pushUpTri(l0.x, y0, l0.z, l1.x, y1, l1.z, r1.x, y1, r1.z, [0, v0, 0, v1, 1, v1]);
+      pushUpTri(l0.x, y0, l0.z, r1.x, y1, r1.z, r0.x, y0, r0.z, [0, v0, 1, v1, 1, v0]);
+    } else {
+      pushUpTri(l0.x, y0, l0.z, l1.x, y1, l1.z, r1.x, y1, r1.z, null);
+      pushUpTri(l0.x, y0, l0.z, r1.x, y1, r1.z, r0.x, y0, r0.z, null);
+    }
+  }
+
+  // Emit smooth radial arc fans on sharp bends
+  for (const fan of outerFans) {
+    const a0 = Math.atan2(fan.n0z, fan.n0x);
+    let a1 = Math.atan2(fan.n1z, fan.n1x);
+    let diff = a1 - a0;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    const steps = Math.max(3, Math.min(8, Math.ceil(Math.abs(diff) / 0.22)));
+    for (let s = 0; s < steps; s++) {
+      const angA = a0 + (diff * s) / steps;
+      const angB = a0 + (diff * (s + 1)) / steps;
+      const ax = fan.cx + Math.cos(angA) * half;
+      const az = fan.cz + Math.sin(angA) * half;
+      const bx = fan.cx + Math.cos(angB) * half;
+      const bz = fan.cz + Math.sin(angB) * half;
+      const uvs = textured ? [0.5, fan.v, fan.uEdge, fan.v, fan.uEdge, fan.v] : null;
+      pushUpTri(fan.cx, fan.y, fan.z, ax, fan.y, az, bx, fan.y, bz, uvs);
+    }
+  }
+
+  // Smooth 22-segment round end caps (seals every bridge seam, ramp merge, dead-end, and split way!)
+  if (!isClosed) {
+    const targetCap = capBuilder || builder;
+    if (capStart) {
+      addRoundCap(targetCap, pts[0].x, pts[0].z, half, ys[0] + (capBuilder ? capYOffset : 0), 22);
+    }
+    if (capEnd) {
+      const last = pts[n - 1];
+      addRoundCap(targetCap, last.x, last.z, half, ys[n - 1] + (capBuilder ? capYOffset : 0), 22);
+    }
+  }
+}
+
+/** Add a continuous bowtie-safe flat ribbon (sidewalks / curbs / bridge shadows / seawalls) */
+function addFlatCappedRibbon(builder, rawPts, width, y, capEnds = true, taperOpts = null) {
+  const path = prepareRibbonPath(rawPts, y, taperOpts);
+  if (!path) return;
+  emitBowtieSafeRibbon(builder, path, width, {
+    textured: false,
+    capStart: capEnds,
+    capEnd: capEnds,
+  });
+}
+
+/** Add a continuous bowtie-safe UV-mapped road ribbon with smooth round asphalt end caps */
+function addTexturedRoadRibbon(builder, rawPts, width, y, { capStart = false, capEnd = false, capBuilder = null, taperOpts = null } = {}) {
+  const path = prepareRibbonPath(rawPts, y, taperOpts);
+  if (!path) return;
+  emitBowtieSafeRibbon(builder, path, width, {
+    textured: true,
+    capStart,
+    capEnd,
+    capBuilder,
+    capYOffset: -0.002,
+  });
+}
+
+/** Add sculpted architectural concrete parapet barriers along both outer edges of a bridge deck (with smooth end tapers) */
+function addBridgeParapetRails(builder, rawPts, roadWidth, deckY, taperOpts = null) {
+  const path = prepareRibbonPath(rawPts, deckY, taperOpts);
+  if (!path) return;
+  const { pts, ys, dists, totalLen } = path;
+  const n = pts.length;
+
+  const innerHalf = roadWidth * 0.5 + 0.08;
+  const outerHalf = innerHalf + 0.50;
+
   const segN = [];
   for (let i = 0; i < n - 1; i++) {
     const dx = pts[i + 1].x - pts[i].x;
@@ -314,163 +762,150 @@ function computeMiterOffsets(pts, half) {
     const len = Math.hypot(dx, dz) || 1;
     segN.push({ x: -dz / len, z: dx / len, len });
   }
-
-  const isClosed = n >= 4 && Math.hypot(pts[0].x - pts[n - 1].x, pts[0].z - pts[n - 1].z) < 0.8;
-  const offsets = new Array(n);
-
-  const miterAt = (nPrev, nNext) => {
-    const ax = nPrev.x + nNext.x;
-    const az = nPrev.z + nNext.z;
-    const alen = Math.hypot(ax, az);
-    if (alen < 0.15) return { x: nNext.x * half, z: nNext.z * half };
-    const mx = ax / alen;
-    const mz = az / alen;
-    const dot = mx * nNext.x + mz * nNext.z;
-    const scale = Math.min(1.38, 1.0 / Math.max(0.58, dot));
-    return { x: mx * half * scale, z: mz * half * scale };
+  const offsetAt = (i, h) => {
+    if (i === 0) return { x: segN[0].x * h, z: segN[0].z * h };
+    if (i === n - 1) return { x: segN[n - 2].x * h, z: segN[n - 2].z * h };
+    const ax = segN[i - 1].x + segN[i].x;
+    const az = segN[i - 1].z + segN[i].z;
+    const al = Math.hypot(ax, az);
+    if (al < 0.2) return { x: segN[i].x * h, z: segN[i].z * h };
+    const mx = ax / al;
+    const mz = az / al;
+    const scale = Math.min(1.25, 1.0 / Math.max(0.65, mx * segN[i].x + mz * segN[i].z));
+    return { x: mx * h * scale, z: mz * h * scale };
   };
 
-  for (let i = 0; i < n; i++) {
-    if (i === 0) {
-      offsets[i] = isClosed ? miterAt(segN[segN.length - 1], segN[0]) : { x: segN[0].x * half, z: segN[0].z * half };
-    } else if (i === n - 1) {
-      offsets[i] = isClosed ? offsets[0] : { x: segN[segN.length - 1].x * half, z: segN[segN.length - 1].z * half };
-    } else {
-      offsets[i] = miterAt(segN[i - 1], segN[i]);
+  const offIn = Array.from({ length: n }, (_, i) => offsetAt(i, innerHalf));
+  const offOut = Array.from({ length: n }, (_, i) => offsetAt(i, outerHalf));
+
+  // Taper parapet height smoothly down to deck level at non-tile-edge bridge ends
+  const railHeightAt = (i) => {
+    let h = 0.26;
+    if (taperOpts) {
+      const endFade = Math.min(4.5, totalLen * 0.22);
+      if (taperOpts.taperStart && dists[i] < endFade) h *= Math.max(0.05, dists[i] / endFade);
+      if (taperOpts.taperEnd && totalLen - dists[i] < endFade) h *= Math.max(0.05, (totalLen - dists[i]) / endFade);
     }
-  }
-  return { offsets, segN, isClosed };
-}
+    return h;
+  };
 
-/** Add a continuous miter-joined flat ribbon (sidewalks / curbs / bridge shadows / seawalls) */
-function addFlatCappedRibbon(builder, rawPts, width, y, capEnds = true) {
-  if (rawPts.length < 2) return;
-  const pts = [rawPts[0]];
-  for (let i = 1; i < rawPts.length; i++) {
-    const p = pts[pts.length - 1];
-    if (Math.hypot(rawPts[i].x - p.x, rawPts[i].z - p.z) > 0.12) pts.push(rawPts[i]);
-  }
-  if (pts.length < 2) return;
-
-  const half = width * 0.5;
-  const { offsets, isClosed } = computeMiterOffsets(pts, half);
-
-  for (let i = 0; i < pts.length - 1; i++) {
+  for (let i = 0; i < n - 1; i++) {
     const a = pts[i];
     const b = pts[i + 1];
-    const oA = offsets[i];
-    const oB = offsets[i + 1];
+    const topA = ys[i] + railHeightAt(i);
+    const topB = ys[i + 1] + railHeightAt(i + 1);
+    const botA = Math.max(0.05, ys[i] - 0.14);
+    const botB = Math.max(0.05, ys[i + 1] - 0.14);
+
+    // Left parapet rail top cap
     builder.addQuad(
-      a.x + oA.x, y, a.z + oA.z,
-      b.x + oB.x, y, b.z + oB.z,
-      b.x - oB.x, y, b.z - oB.z,
-      a.x - oA.x, y, a.z - oA.z,
-      0, 1, 0
-    );
-  }
-  if (capEnds && !isClosed) {
-    addRoundCap(builder, pts[0].x, pts[0].z, half, y, 8);
-    const last = pts[pts.length - 1];
-    addRoundCap(builder, last.x, last.z, half, y, 8);
-  }
-}
-
-/** Add a continuous miter-joined UV-mapped Apple Maps DCE road ribbon (zero sawtooth gaps on curves) */
-function addTexturedRoadRibbon(builder, rawPts, width, y) {
-  if (rawPts.length < 2) return;
-  const pts = [rawPts[0]];
-  for (let i = 1; i < rawPts.length; i++) {
-    const p = pts[pts.length - 1];
-    if (Math.hypot(rawPts[i].x - p.x, rawPts[i].z - p.z) > 0.12) pts.push(rawPts[i]);
-  }
-  if (pts.length < 2) return;
-
-  const half = width * 0.5;
-  const { offsets, segN } = computeMiterOffsets(pts, half);
-  let dist = 0;
-
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i];
-    const b = pts[i + 1];
-    const oA = offsets[i];
-    const oB = offsets[i + 1];
-    const v0 = dist / 18;
-    const v1 = (dist + segN[i].len) / 18;
-    dist += segN[i].len;
-
-    builder.addQuad(
-      a.x + oA.x, y, a.z + oA.z,
-      b.x + oB.x, y, b.z + oB.z,
-      b.x - oB.x, y, b.z - oB.z,
-      a.x - oA.x, y, a.z - oA.z,
-      0, 1, 0,
-      [0, v0, 0, v1, 1, v1, 1, v0]
-    );
-  }
-}
-
-/** Add sculpted architectural concrete parapet barriers along both outer edges of a bridge deck */
-function addBridgeParapetRails(builder, rawPts, roadWidth, deckY) {
-  if (rawPts.length < 2) return;
-  const pts = [rawPts[0]];
-  for (let i = 1; i < rawPts.length; i++) {
-    const p = pts[pts.length - 1];
-    if (Math.hypot(rawPts[i].x - p.x, rawPts[i].z - p.z) > 0.12) pts.push(rawPts[i]);
-  }
-  if (pts.length < 2) return;
-
-  const innerHalf = roadWidth * 0.5 + 0.08;
-  const outerHalf = innerHalf + 0.50;
-  const topY = deckY + 0.24;
-  const botY = Math.max(0.05, deckY - 0.12);
-
-  const { offsets: offIn } = computeMiterOffsets(pts, innerHalf);
-  const { offsets: offOut } = computeMiterOffsets(pts, outerHalf);
-
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i];
-    const b = pts[i + 1];
-    // Left parapet rail top cap (exact upward +Y winding)
-    builder.addQuad(
-      a.x + offOut[i].x, topY, a.z + offOut[i].z,
-      b.x + offOut[i + 1].x, topY, b.z + offOut[i + 1].z,
-      b.x + offIn[i + 1].x, topY, b.z + offIn[i + 1].z,
-      a.x + offIn[i].x, topY, a.z + offIn[i].z,
+      a.x + offOut[i].x, topA, a.z + offOut[i].z,
+      b.x + offOut[i + 1].x, topB, b.z + offOut[i + 1].z,
+      b.x + offIn[i + 1].x, topB, b.z + offIn[i + 1].z,
+      a.x + offIn[i].x, topA, a.z + offIn[i].z,
       0, 1, 0
     );
     // Right parapet rail top cap
     builder.addQuad(
-      a.x - offIn[i].x, topY, a.z - offIn[i].z,
-      b.x - offIn[i + 1].x, topY, b.z - offIn[i + 1].z,
-      b.x - offOut[i + 1].x, topY, b.z - offOut[i + 1].z,
-      a.x - offOut[i].x, topY, a.z - offOut[i].z,
+      a.x - offIn[i].x, topA, a.z - offIn[i].z,
+      b.x - offIn[i + 1].x, topB, b.z - offIn[i + 1].z,
+      b.x - offOut[i + 1].x, topB, b.z - offOut[i + 1].z,
+      a.x - offOut[i].x, topA, a.z - offOut[i].z,
       0, 1, 0
     );
 
-    // Subtle bridge fascia side skirts so overpasses have solid 3D slab depth
+    // Bridge fascia side skirts so overpasses have solid 3D slab depth
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const sl = Math.hypot(dx, dz) || 1;
     const lnx = -dz / sl;
     const lnz = dx / sl;
     builder.addQuad(
-      a.x + offOut[i].x, botY, a.z + offOut[i].z,
-      a.x + offOut[i].x, topY, a.z + offOut[i].z,
-      b.x + offOut[i + 1].x, topY, b.z + offOut[i + 1].z,
-      b.x + offOut[i + 1].x, botY, b.z + offOut[i + 1].z,
+      a.x + offOut[i].x, botA, a.z + offOut[i].z,
+      a.x + offOut[i].x, topA, a.z + offOut[i].z,
+      b.x + offOut[i + 1].x, topB, b.z + offOut[i + 1].z,
+      b.x + offOut[i + 1].x, botB, b.z + offOut[i + 1].z,
       lnx, 0, lnz
     );
     builder.addQuad(
-      b.x - offOut[i + 1].x, botY, b.z - offOut[i + 1].z,
-      b.x - offOut[i + 1].x, topY, b.z - offOut[i + 1].z,
-      a.x - offOut[i].x, topY, a.z - offOut[i].z,
-      a.x - offOut[i].x, botY, a.z - offOut[i].z,
+      b.x - offOut[i + 1].x, botB, b.z - offOut[i + 1].z,
+      b.x - offOut[i + 1].x, topB, b.z - offOut[i + 1].z,
+      a.x - offOut[i].x, topA, a.z - offOut[i].z,
+      a.x - offOut[i].x, botA, a.z - offOut[i].z,
       -lnx, 0, -lnz
     );
   }
 }
 
-/** Stamp a crisp Apple Maps DCE zebra crosswalk, stop bar & approaching lane arrow (exact upward CCW winding) */
+/**
+ * Emit a soft drop shadow strictly underneath the ELEVATED mid-span of a bridge
+ * (where bridge deck clears the lower roadway) so it never pokes through tapering bridge ramps!
+ */
+function addBridgeUnderpassShadow(builder, rawPts, roadWidth, deckY, taperOpts) {
+  const path = prepareRibbonPath(rawPts, deckY, taperOpts);
+  if (!path) return;
+  const { pts, ys } = path;
+  const minElevatedY = taperOpts ? taperOpts.groundY + taperOpts.bridgeDelta * 0.58 : deckY - 0.02;
+
+  let run = [];
+  const flushRun = () => {
+    if (run.length >= 2) {
+      addFlatCappedRibbon(builder, run, roadWidth + 3.8, 0.222, false);
+    }
+    run = [];
+  };
+  for (let i = 0; i < pts.length; i++) {
+    if (ys[i] >= minElevatedY) {
+      run.push(pts[i]);
+    } else {
+      flushRun();
+    }
+  }
+  flushRun();
+}
+
+/**
+ * Add an Apple Maps DCE / Google 2025 raised sculpted concrete + planted boulevard median
+ * with rounded bullnose ends, trimmed cleanly back from intersections so it never clips crosswalks.
+ */
+function addBoulevardMedian(curbBuilder, plantBuilder, rawPts, roadY) {
+  if (rawPts.length < 2) return;
+  const dists = [0];
+  for (let i = 1; i < rawPts.length; i++) {
+    dists.push(dists[i - 1] + Math.hypot(rawPts[i].x - rawPts[i - 1].x, rawPts[i].z - rawPts[i - 1].z));
+  }
+  const totalLen = dists[dists.length - 1];
+  const inset = 15.0;
+  if (totalLen < inset * 2 + 12.0) return;
+
+  const sampleAt = (targetD) => {
+    for (let i = 0; i < dists.length - 1; i++) {
+      if (targetD >= dists[i] && targetD <= dists[i + 1]) {
+        const span = dists[i + 1] - dists[i] || 1;
+        const t = (targetD - dists[i]) / span;
+        return {
+          x: rawPts[i].x + (rawPts[i + 1].x - rawPts[i].x) * t,
+          z: rawPts[i].z + (rawPts[i + 1].z - rawPts[i].z) * t,
+        };
+      }
+    }
+    return rawPts[rawPts.length - 1];
+  };
+
+  const trimmed = [sampleAt(inset)];
+  for (let i = 1; i < rawPts.length - 1; i++) {
+    if (dists[i] > inset + 0.5 && dists[i] < totalLen - inset - 0.5) {
+      trimmed.push(rawPts[i]);
+    }
+  }
+  trimmed.push(sampleAt(totalLen - inset));
+  if (trimmed.length < 2) return;
+
+  addFlatCappedRibbon(curbBuilder, trimmed, 1.15, roadY + 0.045, true);
+  addFlatCappedRibbon(plantBuilder, trimmed, 0.62, roadY + 0.068, true);
+}
+
+/** Stamp a crisp Apple Maps DCE zebra crosswalk, stop bar & dual-lane approaching arrows (exact upward CCW winding) */
 function addZebraCrosswalk(builder, jx, jz, dirX, dirZ, roadWidth, setbackDist, armLen, y) {
   const perpX = -dirZ;
   const perpZ = dirX;
@@ -509,53 +944,57 @@ function addZebraCrosswalk(builder, jx, jz, dirX, dirZ, roadWidth, setbackDist, 
   const stopDist = setbackDist + stripeLen * 0.5 + 1.15;
   const stopX = jx + dirX * stopDist + perpX * laneOff;
   const stopZ = jz + dirZ * stopDist + perpZ * laneOff;
-  pushUpQuad(stopX, stopZ, roadWidth * 0.21, 0.26);
+  pushUpQuad(stopX, stopZ, roadWidth * 0.21, 0.28);
 
-  // Apple Maps DCE road-painted approaching lane arrow (pointing toward junction along -dir)
-  if (roadWidth >= 8.2 && armLen >= stopDist + 7.2) {
-    const arrDist = stopDist + 4.4;
-    const ax = jx + dirX * arrDist + perpX * laneOff;
-    const az = jz + dirZ * arrDist + perpZ * laneOff;
-    // Arrow shaft
-    pushUpQuad(ax + dirX * 0.55, az + dirZ * 0.55, 0.22, 1.05);
-    // Arrowhead pointing along -dir (tip -> wingL -> wingR has exact +Y normal)
-    const tipX = ax - dirX * 1.55;
-    const tipZ = az - dirZ * 1.55;
+  const stampStraightArrow = (ax, az) => {
+    pushUpQuad(ax + dirX * 0.55, az + dirZ * 0.55, 0.2, 1.0);
+    const tipX = ax - dirX * 1.5;
+    const tipZ = az - dirZ * 1.5;
     const wingBaseX = ax - dirX * 0.35;
     const wingBaseZ = az - dirZ * 0.35;
-    const wingW = 0.68;
+    const wingW = 0.62;
     builder.addTri(
       tipX, y, tipZ,
       wingBaseX + perpX * wingW, y, wingBaseZ + perpZ * wingW,
       wingBaseX - perpX * wingW, y, wingBaseZ - perpZ * wingW,
       0, 1, 0
     );
+  };
+
+  // Apple Maps DCE / Google 2025 road-painted approaching lane arrows
+  if (roadWidth >= 8.0 && armLen >= stopDist + 7.2) {
+    const arrDist = stopDist + 4.4;
+    if (roadWidth >= 10.2) {
+      // Outer right lane: straight-ahead arrow
+      const rightOff = -roadWidth * 0.31;
+      stampStraightArrow(jx + dirX * arrDist + perpX * rightOff, jz + dirZ * arrDist + perpZ * rightOff);
+
+      // Inner left-turn lane: crisp bent left-turn arrow (pointing left along +perp near junction)
+      const leftOff = -roadWidth * 0.14;
+      const lx = jx + dirX * arrDist + perpX * leftOff;
+      const lz = jz + dirZ * arrDist + perpZ * leftOff;
+      // Stem
+      pushUpQuad(lx + dirX * 0.5, lz + dirZ * 0.5, 0.18, 0.95);
+      // Left branch
+      pushUpQuad(lx - dirX * 0.28 + perpX * 0.42, lz - dirZ * 0.28 + perpZ * 0.42, 0.48, 0.18);
+      // Left arrowhead pointing along +perp
+      const lTipX = lx - dirX * 0.28 + perpX * 1.25;
+      const lTipZ = lz - dirZ * 0.28 + perpZ * 1.25;
+      const lBaseX = lx - dirX * 0.28 + perpX * 0.55;
+      const lBaseZ = lz - dirZ * 0.28 + perpZ * 0.55;
+      builder.addTri(
+        lTipX, y, lTipZ,
+        lBaseX - dirX * 0.52, y, lBaseZ - dirZ * 0.52,
+        lBaseX + dirX * 0.52, y, lBaseZ + dirZ * 0.52,
+        0, 1, 0
+      );
+    } else {
+      stampStraightArrow(jx + dirX * arrDist + perpX * laneOff, jz + dirZ * arrDist + perpZ * laneOff);
+    }
   }
 }
 
-/** Build sleek minimal architectural L-arm traffic signal / streetlamp pole geometry */
-function buildStreetLampGeo() {
-  const parts = [];
-  const pushPart = (geo, tx, ty, tz, rx = 0, rz = 0) => {
-    const g = geo.index ? geo.toNonIndexed() : geo;
-    const m = new THREE.Matrix4().compose(
-      new THREE.Vector3(tx, ty, tz),
-      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)),
-      new THREE.Vector3(1, 1, 1)
-    );
-    g.applyMatrix4(m);
-    g.computeVertexNormals();
-    parts.push(g);
-  };
-  // Tapered vertical mast (5.8m tall)
-  pushPart(new THREE.CylinderGeometry(0.08, 0.14, 5.8, 6), 0, 2.9, 0);
-  // Base pedestal collar
-  pushPart(new THREE.CylinderGeometry(0.22, 0.26, 0.45, 6), 0, 0.22, 0);
-  // Horizontal cantilever arm reaching over lane
-  pushPart(new THREE.CylinderGeometry(0.06, 0.08, 2.4, 6), 1.15, 5.65, 0, 0, Math.PI / 2);
-  // Sleek luminaire / signal housing head
-  pushPart(new THREE.BoxGeometry(0.65, 0.18, 0.32), 2.15, 5.56, 0);
-
+function mergeNonIndexedGeos(parts) {
   let total = 0;
   for (const g of parts) total += g.getAttribute('position').count;
   const pos = new Float32Array(total * 3);
@@ -572,6 +1011,58 @@ function buildStreetLampGeo() {
   out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
   out.computeBoundingSphere();
   return out;
+}
+
+function bakePart(geo, tx, ty, tz, rx = 0, ry = 0, rz = 0) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(tx, ty, tz),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(1, 1, 1)
+  );
+  g.applyMatrix4(m);
+  g.computeVertexNormals();
+  return g;
+}
+
+/**
+ * Build Google Maps Immersive Navigation / Apple Maps DCE 3D Cantilevered Traffic Signal Assembly:
+ *  - pole: sleek metallic vertical mast + cantilever arm
+ *  - housing: dark vertical 3-lens traffic signal box hanging over the lane
+ *  - greenLens / amberLens / redLens: crisp glowing signal indicator dots
+ */
+function buildTrafficSignalGeos() {
+  const pole = mergeNonIndexedGeos([
+    bakePart(new THREE.CylinderGeometry(0.08, 0.14, 5.8, 8), 0, 2.9, 0),
+    bakePart(new THREE.CylinderGeometry(0.22, 0.26, 0.42, 8), 0, 0.21, 0),
+    bakePart(new THREE.CylinderGeometry(0.06, 0.08, 2.5, 8), 1.2, 5.65, 0, 0, 0, Math.PI / 2),
+  ]);
+  const housing = mergeNonIndexedGeos([
+    bakePart(new THREE.BoxGeometry(0.42, 1.18, 0.36), 2.25, 5.1, 0),
+    bakePart(new THREE.BoxGeometry(0.32, 0.92, 0.28), 0.24, 3.65, 0),
+  ]);
+  const redLens = mergeNonIndexedGeos([
+    bakePart(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 10), 2.25, 5.42, 0, Math.PI / 2, 0, 0),
+  ]);
+  const amberLens = mergeNonIndexedGeos([
+    bakePart(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 10), 2.25, 5.1, 0, Math.PI / 2, 0, 0),
+  ]);
+  const greenLens = mergeNonIndexedGeos([
+    bakePart(new THREE.CylinderGeometry(0.11, 0.11, 0.42, 10), 2.25, 4.78, 0, Math.PI / 2, 0, 0),
+  ]);
+  return { pole, housing, redLens, amberLens, greenLens };
+}
+
+/** Build crisp 3D Red Octagonal Stop Sign (Google Maps Immersive Nav 2026 signature intersection cue) */
+function buildStopSignGeos() {
+  const post = mergeNonIndexedGeos([
+    bakePart(new THREE.CylinderGeometry(0.055, 0.065, 2.7, 6), 0, 1.35, 0),
+    bakePart(new THREE.CylinderGeometry(0.58, 0.58, 0.06, 8), 0, 2.75, 0, Math.PI / 2, 0, Math.PI / 8),
+  ]);
+  const face = mergeNonIndexedGeos([
+    bakePart(new THREE.CylinderGeometry(0.49, 0.49, 0.09, 8), 0, 2.75, 0, Math.PI / 2, 0, Math.PI / 8),
+  ]);
+  return { post, face };
 }
 
 /** Exact 2D segment-segment intersection on XZ plane (returns { x, z, t, u } or null) */
@@ -648,6 +1139,8 @@ export class TileWorld {
     const lod1 = buildTreeLod1Geos();
     const shadowGeo = new THREE.PlaneGeometry(1, 1);
     shadowGeo.rotateX(-Math.PI / 2);
+    const signalGeos = buildTrafficSignalGeos();
+    const stopGeos = buildStopSignGeos();
     this.sharedTreeGeos = {
       decTrunk: dec.trunk,
       decCanopy: dec.canopy,
@@ -661,7 +1154,13 @@ export class TileWorld {
       desertCanopy: desert.canopy,
       lod1,
       shadow: shadowGeo,
-      streetLamp: buildStreetLampGeo(),
+      streetLamp: signalGeos.pole,
+      signalHousing: signalGeos.housing,
+      signalRed: signalGeos.redLens,
+      signalAmber: signalGeos.amberLens,
+      signalGreen: signalGeos.greenLens,
+      stopPost: stopGeos.post,
+      stopFace: stopGeos.face,
     };
 
     const tsc = document.createElement('canvas');
@@ -709,6 +1208,24 @@ export class TileWorld {
       }),
       streetLamp: new THREE.MeshLambertMaterial({
         color: theme.isDark ? 0x62738c : 0x6d7682,
+      }),
+      signalHousing: new THREE.MeshLambertMaterial({
+        color: theme.isDark ? 0x161d29 : 0x262d38,
+      }),
+      signalRed: new THREE.MeshBasicMaterial({ color: 0xef4444 }),
+      signalAmber: new THREE.MeshBasicMaterial({ color: 0xf59e0b }),
+      signalGreen: new THREE.MeshBasicMaterial({ color: 0x22c55e }),
+      stopPost: new THREE.MeshLambertMaterial({
+        color: theme.isDark ? 0x94a3b8 : 0xe2e8f0,
+      }),
+      stopFace: new THREE.MeshBasicMaterial({ color: 0xd93025 }),
+      medianCurb: new THREE.MeshBasicMaterial({
+        color: theme.isDark ? 0x4b5669 : 0xe5e6e8,
+        depthWrite: false,
+      }),
+      medianPlant: new THREE.MeshBasicMaterial({
+        color: theme.isDark ? 0x244c3a : 0x91c689,
+        depthWrite: false,
       }),
       nightLampPool: new THREE.MeshBasicMaterial({
         map: new THREE.CanvasTexture(lpc),
@@ -788,6 +1305,8 @@ export class TileWorld {
     this.materials.crosswalk.visible = !this.satelliteMode;
     this.materials.bridgeParapet.visible = !this.satelliteMode;
     this.materials.bridgeShadow.visible = !this.satelliteMode;
+    this.materials.medianCurb.visible = !this.satelliteMode;
+    this.materials.medianPlant.visible = !this.satelliteMode;
     this.materials.buildingShadow.visible = !this.satelliteMode;
     this.materials.buildingEdge.visible = !this.satelliteMode;
     this.materials.nightLampPool.visible = !this.satelliteMode && Boolean(this.theme.isDark);
@@ -818,6 +1337,10 @@ export class TileWorld {
     this.materials.parkPath.color.setHex(theme.parkPathColor);
     this.materials.treeTrunk.color.setHex(theme.treeTrunk);
     this.materials.streetLamp.color.setHex(theme.isDark ? 0x62738c : 0x6d7682);
+    this.materials.signalHousing.color.setHex(theme.isDark ? 0x161d29 : 0x262d38);
+    this.materials.stopPost.color.setHex(theme.isDark ? 0x94a3b8 : 0xe2e8f0);
+    this.materials.medianCurb.color.setHex(theme.isDark ? 0x4b5669 : 0xe5e6e8);
+    this.materials.medianPlant.color.setHex(theme.isDark ? 0x244c3a : 0x91c689);
     this.materials.nightLampPool.visible = !this.satelliteMode && Boolean(theme.isDark);
     this.materials.sidewalk.color.setHex(theme.sidewalkColor);
     this.materials.curb.color.setHex(theme.curbColor);
@@ -1020,7 +1543,8 @@ export class TileWorld {
 
     const activeRadius = !this.offlineOnly && camAlt > 620 ? 2 : TILE_RADIUS;
     const center = latLonToTile(lat, lon, TILE_ZOOM);
-    const centerKey = `${center.z}/${center.x}/${center.y}/r${activeRadius}`;
+    this.centerTileKey = `${center.z}/${center.x}/${center.y}`;
+    const centerKey = `${this.centerTileKey}/r${activeRadius}`;
     if (centerKey === this.lastCenterKey) return;
     this.lastCenterKey = centerKey;
 
@@ -1061,6 +1585,7 @@ export class TileWorld {
     this.tiles.clear();
     this.pendingBuilds = [];
     this.lastCenterKey = null;
+    this.centerTileKey = null;
     this._cachedRoads = [];
     this._cachedLabels = [];
     this._roadsDirty = true;
@@ -1180,6 +1705,12 @@ export class TileWorld {
     return n;
   }
 
+  isCenterTileLoaded() {
+    if (!this.centerTileKey) return false;
+    const entry = this.tiles.get(this.centerTileKey);
+    return Boolean(entry && entry.group && entry.detailBuilt);
+  }
+
   _buildTileGeometry(tile, entry, { macroOnly = false } = {}) {
     const { tx, ty, z } = entry;
     const tileGroup = new THREE.Group();
@@ -1199,6 +1730,8 @@ export class TileWorld {
     const roadRampBuilder = new MeshBuilder(true);
     const bridgeParapetBuilder = new MeshBuilder();
     const bridgeShadowBuilder = new MeshBuilder();
+    const medianCurbBuilder = new MeshBuilder();
+    const medianPlantBuilder = new MeshBuilder();
     const junctionBuilder = new MeshBuilder();
     const crosswalkBuilder = new MeshBuilder();
 
@@ -1215,7 +1748,7 @@ export class TileWorld {
     // 1. SMOOTH ORGANIC WATER (Chaikin corner-cutting coastline smoothing + seawall + soft shallow apron)
     const waterCoastSamples = [];
     const waterLayer = tile.layers.water;
-    const waterSubdiv = macroOnly ? 1 : 2;
+    const waterSubdiv = macroOnly ? 1 : 3;
     if (waterLayer) {
       for (let i = 0; i < waterLayer.length; i++) {
         const f = waterLayer.feature(i);
@@ -1380,6 +1913,9 @@ export class TileWorld {
     let polyIdCounter = 0;
 
     if (transLayer) {
+      const rawRoadItems = [];
+      const isTileEdgePt = (pt, extent) => pt.x <= 4 || pt.x >= extent - 4 || pt.y <= 4 || pt.y >= extent - 4;
+
       for (let i = 0; i < transLayer.length; i++) {
         const f = transLayer.feature(i);
         if (f.type !== 2) continue;
@@ -1396,10 +1932,21 @@ export class TileWorld {
         // Subtle Apple/Google Maps layered bridge elevation (cleanly clears lower roads, never clips route/puck!)
         const bridgeY = isBridge ? (layer >= 2 ? 0.26 : 0.16) : 0;
 
+        // Compute realistic road width (freeway ramps & 1-way roundabout rings are much sleeker than 2-way arterials)
+        let roadW = spec.width;
+        if (isRamp) {
+          roadW = cls === 'motorway' ? 7.2 : 6.6;
+        } else if (isOneway) {
+          if (cls === 'motorway') roadW = 12.6;
+          else if (cls === 'trunk') roadW = 10.2;
+          else if (cls === 'primary') roadW = 8.4;
+          else if (cls === 'secondary') roadW = 7.6;
+          else if (cls === 'tertiary') roadW = 6.8;
+        }
+
         for (const line of f.loadGeometry()) {
           if (line.length < 2) continue;
           const rawPts = line.map((p) => toXZ(p, f.extent));
-          const polyId = polyIdCounter++;
 
           // Footpaths / park paths render softly in warm stone BELOW car roads so they never cut across streets
           if (cls === 'path' || cls === 'track') {
@@ -1409,116 +1956,190 @@ export class TileWorld {
               totalLen += Math.hypot(rawPts[k + 1].x - rawPts[k].x, rawPts[k + 1].z - rawPts[k].z);
             }
             if (totalLen >= 10) {
-              addFlatCappedRibbon(parkPathBuilder, smoothRoadCurve(rawPts, 1), spec.width, 0.032);
+              addFlatCappedRibbon(parkPathBuilder, smoothRoadCurve(rawPts, { density: 1.0 }), spec.width, 0.032);
             }
             continue;
           }
 
-          // Detect curved one-way roundabout arcs so we never stamp stray crosswalks on the circular roadway
-          let isCurvedRing = false;
-          if (!macroOnly && isOneway && rawPts.length >= 3) {
-            let turnSum = 0;
-            let ringLen = 0;
-            for (let k = 0; k < rawPts.length - 1; k++) {
-              const dx = rawPts[k + 1].x - rawPts[k].x;
-              const dz = rawPts[k + 1].z - rawPts[k].z;
-              const l = Math.hypot(dx, dz);
-              ringLen += l;
-              if (k > 0 && l > 0.5) {
-                const pdx = rawPts[k].x - rawPts[k - 1].x;
-                const pdz = rawPts[k].z - rawPts[k - 1].z;
-                const pl = Math.hypot(pdx, pdz);
-                if (pl > 0.5) {
-                  const dot = Math.max(-1, Math.min(1, (dx * pdx + dz * pdz) / (l * pl)));
-                  turnSum += Math.acos(dot);
-                }
+          const startPinned = isTileEdgePt(line[0], f.extent);
+          const endPinned = isTileEdgePt(line[line.length - 1], f.extent);
+          const key = `${cls}|${spec.tier}|${isBridge ? 1 : 0}|${layer}|${isRamp ? 1 : 0}|${isOneway ? 1 : 0}|${Math.round(roadW * 2)}`;
+          rawRoadItems.push({
+            pts: rawPts,
+            key,
+            cls,
+            spec,
+            layer,
+            isBridge,
+            isRamp,
+            isOneway,
+            noFoot,
+            bridgeY,
+            roadW,
+            startPinned,
+            endPinned,
+          });
+        }
+      }
+
+      // Stitch same-class / same-width OSM way fragments (e.g. 4-arc roundabouts & split ramps) BEFORE splining!
+      const stitchedRoads = macroOnly ? rawRoadItems : stitchRoadChains(rawRoadItems);
+
+      for (const item of stitchedRoads) {
+        const { cls, spec, isBridge, isRamp, isOneway, noFoot, bridgeY, roadW, startPinned, endPinned } = item;
+        const rawPts = item.pts;
+        const polyId = polyIdCounter++;
+
+        const isClosedRing =
+          rawPts.length >= 4 &&
+          Math.hypot(rawPts[0].x - rawPts[rawPts.length - 1].x, rawPts[0].z - rawPts[rawPts.length - 1].z) < 1.6;
+
+        // Detect curved one-way roundabout arcs/rings so we never stamp stray crosswalks on the circular roadway
+        let isCurvedRing = isClosedRing;
+        if (!isCurvedRing && !macroOnly && isOneway && rawPts.length >= 3) {
+          let turnSum = 0;
+          let ringLen = 0;
+          for (let k = 0; k < rawPts.length - 1; k++) {
+            const dx = rawPts[k + 1].x - rawPts[k].x;
+            const dz = rawPts[k + 1].z - rawPts[k].z;
+            const l = Math.hypot(dx, dz);
+            ringLen += l;
+            if (k > 0 && l > 0.5) {
+              const pdx = rawPts[k].x - rawPts[k - 1].x;
+              const pdz = rawPts[k].z - rawPts[k - 1].z;
+              const pl = Math.hypot(pdx, pdz);
+              if (pl > 0.5) {
+                const dot = Math.max(-1, Math.min(1, (dx * pdx + dz * pdz) / (l * pl)));
+                turnSum += Math.acos(dot);
               }
             }
-            if (turnSum > 0.62 && ringLen < 160) isCurvedRing = true;
           }
+          if (turnSum > 0.62 && ringLen < 220) isCurvedRing = true;
+        }
 
-          // Smooth curved roundabouts, freeway ramps & bends via endpoint-preserving Chaikin subdivision
-          const pts =
-            !macroOnly && rawPts.length >= 3 ? smoothRoadCurve(rawPts, isRamp || isOneway ? 2 : 1) : rawPts;
+        // Smooth curved roundabouts, freeway ramps & bends via centripetal Catmull-Rom spline
+        const pts =
+          !macroOnly && rawPts.length >= 3
+            ? smoothRoadCurve(rawPts, {
+                closed: isClosedRing,
+                density: isClosedRing || isCurvedRing ? 1.8 : isRamp || isOneway ? 1.45 : 1.15,
+              })
+            : rawPts;
 
-          // Compute realistic road width (freeway ramps & 1-way roundabout rings are much sleeker than 2-way arterials)
-          let roadW = spec.width;
-          if (isRamp) {
-            roadW = cls === 'motorway' ? 7.2 : 6.6;
-          } else if (isOneway) {
-            if (cls === 'motorway') roadW = 12.6;
-            else if (cls === 'trunk') roadW = 10.2;
-            else if (cls === 'primary') roadW = 8.4;
-            else if (cls === 'secondary') roadW = 7.6;
-            else if (cls === 'tertiary') roadW = 6.8;
-          }
+        const hasSidewalk =
+          !macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && cls !== 'motorway' && spec.sidewalk > 0;
 
-          const hasSidewalk =
-            !macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && cls !== 'motorway' && spec.sidewalk > 0;
+        minimapRoads.push({ pts, tier: spec.tier });
+        if (!macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && roadW >= 8.2 && cls !== 'motorway') {
+          majorPolylines.push({ pts, width: roadW, polyId });
+        }
 
-          minimapRoads.push({ pts, tier: spec.tier });
-          if (!macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && roadW >= 8.2 && cls !== 'motorway') {
-            majorPolylines.push({ pts, width: roadW, polyId });
-          }
+        const capStart = !macroOnly && !isClosedRing && !startPinned;
+        const capEnd = !macroOnly && !isClosedRing && !endPinned;
 
-          let roadY = 0.09 + bridgeY;
-          if (spec.tier === 'highway' && !isRamp) {
-            roadY = 0.21 + bridgeY;
-            if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
-            if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.17 + bridgeY);
-            addTexturedRoadRibbon(isOneway ? roadOnewayBuilder : roadHighwayBuilder, pts, roadW, roadY);
-          } else if (isRamp) {
-            roadY = 0.165 + bridgeY;
-            if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + 0.9, 0.13 + bridgeY);
-            addTexturedRoadRibbon(roadRampBuilder, pts, roadW, roadY);
-          } else if (spec.tier === 'major') {
-            roadY = 0.15 + bridgeY;
-            if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
-            if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.11 + bridgeY);
-            // One-way roundabout arcs & divided arterials use clean white-marked roadRamp/roadOneway (NO double-yellow!)
-            const targetBuilder = isOneway ? (roadW >= 9.6 ? roadOnewayBuilder : roadRampBuilder) : roadMajorBuilder;
-            addTexturedRoadRibbon(targetBuilder, pts, roadW, roadY);
-          } else {
-            roadY = 0.09 + bridgeY;
-            if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.036 + bridgeY);
-            if (spec.curb > 0) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.065 + bridgeY);
-            addTexturedRoadRibbon(roadLocalBuilder, pts, roadW, roadY);
-          }
+        let baseRoadY = 0.09;
+        if (spec.tier === 'highway' && !isRamp) baseRoadY = 0.21;
+        else if (isCurvedRing) baseRoadY = 0.172;
+        else if (isRamp) baseRoadY = 0.165;
+        else if (spec.tier === 'major') baseRoadY = 0.15;
 
-          // Sculpted architectural bridge parapets + soft drop shadow over underpasses
-          if (!macroOnly && isBridge && cls !== 'service') {
-            addFlatCappedRibbon(bridgeShadowBuilder, pts, roadW + 3.4, 0.228, false);
-            addBridgeParapetRails(bridgeParapetBuilder, pts, roadW, roadY);
-          }
+        const roadY = baseRoadY + bridgeY;
+        const bridgeTaper =
+          !macroOnly && isBridge
+            ? {
+                groundY: baseRoadY,
+                bridgeDelta: bridgeY,
+                taperStart: !startPinned,
+                taperEnd: !endPinned,
+              }
+            : null;
+        const curbTaper =
+          !macroOnly && isBridge
+            ? {
+                groundY: baseRoadY - 0.04,
+                bridgeDelta: bridgeY,
+                taperStart: !startPinned,
+                taperEnd: !endPinned,
+              }
+            : null;
 
-          // Record shared vertices + segments for intersections & crosswalks (skip motorways, ramps, bridges & roundabout loops)
-          const allowCrosswalk = spec.crosswalk && !isRamp && !noFoot && !isCurvedRing;
-          if (!macroOnly && !isBridge && !isRamp && cls !== 'motorway' && cls !== 'service') {
-            for (let k = 0; k < rawPts.length - 1; k++) {
-              const a = rawPts[k];
-              const b = rawPts[k + 1];
-              const dx = b.x - a.x;
-              const dz = b.z - a.z;
-              const len = Math.hypot(dx, dz);
-              if (len < 3.0) continue;
-              const ux = dx / len;
-              const uz = dz / len;
-              recordJunctionArm(a.x, a.z, ux, uz, len, roadW, roadY, allowCrosswalk);
-              recordJunctionArm(b.x, b.z, -ux, -uz, len, roadW, roadY, allowCrosswalk);
-              roadSegments.push({
-                ax: a.x,
-                az: a.z,
-                bx: b.x,
-                bz: b.z,
-                ux,
-                uz,
-                len,
-                width: roadW,
-                y: roadY,
-                crosswalk: allowCrosswalk,
-                polyId,
-              });
-            }
+        if (spec.tier === 'highway' && !isRamp) {
+          if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
+          if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.17 + bridgeY, !isBridge, curbTaper);
+          addTexturedRoadRibbon(isOneway ? roadOnewayBuilder : roadHighwayBuilder, pts, roadW, roadY, {
+            capStart,
+            capEnd,
+            capBuilder: junctionBuilder,
+            taperOpts: bridgeTaper,
+          });
+        } else if (isRamp) {
+          if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + 0.9, 0.13 + bridgeY, !isBridge, curbTaper);
+          addTexturedRoadRibbon(roadRampBuilder, pts, roadW, roadY, {
+            capStart,
+            capEnd,
+            capBuilder: junctionBuilder,
+            taperOpts: bridgeTaper,
+          });
+        } else if (spec.tier === 'major') {
+          if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
+          if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.11 + bridgeY, !isBridge, curbTaper);
+          // One-way roundabout arcs & divided arterials use clean white-marked roadRamp/roadOneway (NO double-yellow!)
+          const targetBuilder = isOneway ? (roadW >= 9.6 ? roadOnewayBuilder : roadRampBuilder) : roadMajorBuilder;
+          addTexturedRoadRibbon(targetBuilder, pts, roadW, roadY, {
+            capStart,
+            capEnd,
+            capBuilder: junctionBuilder,
+            taperOpts: bridgeTaper,
+          });
+        } else {
+          if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.036 + bridgeY);
+          if (spec.curb > 0) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.065 + bridgeY, !isBridge, curbTaper);
+          addTexturedRoadRibbon(roadLocalBuilder, pts, roadW, roadY, {
+            capStart,
+            capEnd,
+            capBuilder: junctionBuilder,
+            taperOpts: bridgeTaper,
+          });
+        }
+
+        // Raised sculpted concrete + planted boulevard median on wide two-way arterials (inset cleanly from junctions)
+        if (!macroOnly && !isBridge && !isRamp && !isOneway && !isCurvedRing && spec.tier === 'major' && roadW >= 11.0) {
+          addBoulevardMedian(medianCurbBuilder, medianPlantBuilder, pts, roadY);
+        }
+
+        // Sculpted architectural bridge parapets (smoothly tapered at ends!) + elevated-span underpass drop shadow
+        if (!macroOnly && isBridge && cls !== 'service') {
+          addBridgeUnderpassShadow(bridgeShadowBuilder, pts, roadW, roadY, bridgeTaper);
+          addBridgeParapetRails(bridgeParapetBuilder, pts, roadW, roadY, bridgeTaper);
+        }
+
+        // Record shared vertices + segments for intersections & crosswalks (skip motorways, ramps, bridges & roundabout loops)
+        const allowCrosswalk = spec.crosswalk && !isRamp && !noFoot && !isCurvedRing;
+        if (!macroOnly && !isBridge && !isRamp && cls !== 'motorway' && cls !== 'service') {
+          for (let k = 0; k < rawPts.length - 1; k++) {
+            const a = rawPts[k];
+            const b = rawPts[k + 1];
+            const dx = b.x - a.x;
+            const dz = b.z - a.z;
+            const len = Math.hypot(dx, dz);
+            if (len < 3.0) continue;
+            const ux = dx / len;
+            const uz = dz / len;
+            recordJunctionArm(a.x, a.z, ux, uz, len, roadW, roadY, allowCrosswalk);
+            recordJunctionArm(b.x, b.z, -ux, -uz, len, roadW, roadY, allowCrosswalk);
+            roadSegments.push({
+              ax: a.x,
+              az: a.z,
+              bx: b.x,
+              bz: b.z,
+              ux,
+              uz,
+              len,
+              width: roadW,
+              y: roadY,
+              crosswalk: allowCrosswalk,
+              polyId,
+            });
           }
         }
       }
@@ -1579,16 +2200,21 @@ export class TileWorld {
       }
     }
 
-    // Build clean unmarked asphalt junction pads, zebra crosswalks, lane arrows & intersection signal/lamp spots!
+    // Build clean unmarked asphalt junction pads, rounded curb aprons, zebra crosswalks, lane arrows, 3D signals & Stop signs!
     const lampSpots = [];
+    const stopSignSpots = [];
     const lampPoolSpots = [];
     for (const j of junctions.values()) {
       if (j.arms.length < 3) continue; // True 3-way or 4-way intersection!
-      const padRadius = j.maxWidth * 0.6;
-      addRoundCap(junctionBuilder, j.x, j.z, padRadius, j.y + 0.016, 14);
+      const padRadius = j.maxWidth * 0.64;
+      // Smooth 24-segment rounded sidewalk & curb apron around intersections (eliminates sharp 90° corner steps!)
+      addRoundCap(sidewalkBuilder, j.x, j.z, padRadius + 3.4, 0.04, 24);
+      addRoundCap(curbBuilder, j.x, j.z, padRadius + 1.05, Math.max(0.065, j.y - 0.032), 24);
+      addRoundCap(junctionBuilder, j.x, j.z, padRadius, j.y + 0.016, 24);
 
-      if (j.maxWidth >= 8.4 && lampPoolSpots.length < 80) {
-        lampPoolSpots.push({ x: j.x, z: j.z, y: j.y + 0.025, radius: j.maxWidth * 2.5 });
+      const isSignalized = j.maxWidth >= 8.2 || (j.maxWidth >= 6.8 && j.arms.length >= 4);
+      if (isSignalized && lampPoolSpots.length < 90) {
+        lampPoolSpots.push({ x: j.x, z: j.z, y: j.y + 0.025, radius: j.maxWidth * 2.6 });
       }
 
       // Deduplicate approaching arms by angle bucket (~34 deg)
@@ -1620,14 +2246,20 @@ export class TileWorld {
           j.y + 0.032
         );
 
-        // Place sleek L-arm traffic signal / streetlamp poles at two opposite sidewalk corners
-        if (j.maxWidth >= 9.0 && stampedAngles.length <= 2 && lampSpots.length < 110) {
-          const perpX = -arm.dz;
-          const perpZ = arm.dx;
+        const perpX = -arm.dz;
+        const perpZ = arm.dx;
+        // Place recognizable 3D cantilevered traffic signal assemblies at major & 4-way downtown intersections
+        if (isSignalized && stampedAngles.length <= 2 && lampSpots.length < 130) {
           const poleX = j.x + arm.dx * (padRadius + 1.1) - perpX * (arm.width * 0.5 + 1.15);
           const poleZ = j.z + arm.dz * (padRadius + 1.1) - perpZ * (arm.width * 0.5 + 1.15);
           const rotY = Math.atan2(-(j.z - poleZ), j.x - poleX);
           lampSpots.push({ x: poleX, z: poleZ, rotY });
+        } else if (!isSignalized && stampedAngles.length <= 2 && stopSignSpots.length < 90) {
+          // Place crisp 3D red octagonal Stop signs at local/minor street corners
+          const signX = j.x + arm.dx * (padRadius + 3.2) - perpX * (arm.width * 0.5 + 0.85);
+          const signZ = j.z + arm.dz * (padRadius + 3.2) - perpZ * (arm.width * 0.5 + 0.85);
+          const rotY = Math.atan2(arm.dx, arm.dz);
+          stopSignSpots.push({ x: signX, z: signZ, rotY });
         }
       }
     }
@@ -2095,17 +2727,23 @@ export class TileWorld {
 
     // Near-only micro street details (hidden on surrounding/distant tiles >380m)
     addMesh(crosswalkBuilder, this.materials.crosswalk, microGroup, 1);
+    addMesh(medianCurbBuilder, this.materials.medianCurb, microGroup, 1);
+    addMesh(medianPlantBuilder, this.materials.medianPlant, microGroup, 2);
     addMesh(bridgeShadowBuilder, this.materials.bridgeShadow, microGroup, 2);
     addMesh(bridgeParapetBuilder, this.materials.bridgeParapet, microGroup, 0);
 
-    // Sleek minimal L-arm traffic signal / streetlamp poles & warm amber Night Mode intersection glow pools
+    // Recognizable 3D cantilevered traffic signal assemblies (pole + dark housing + glowing red/amber/green lenses)
     if (lampSpots.length > 0) {
-      const lampInst = new THREE.InstancedMesh(
-        this.sharedTreeGeos.streetLamp,
-        this.materials.streetLamp,
-        lampSpots.length
-      );
+      const lampInst = new THREE.InstancedMesh(this.sharedTreeGeos.streetLamp, this.materials.streetLamp, lampSpots.length);
+      const boxInst = new THREE.InstancedMesh(this.sharedTreeGeos.signalHousing, this.materials.signalHousing, lampSpots.length);
+      const redInst = new THREE.InstancedMesh(this.sharedTreeGeos.signalRed, this.materials.signalRed, lampSpots.length);
+      const ambInst = new THREE.InstancedMesh(this.sharedTreeGeos.signalAmber, this.materials.signalAmber, lampSpots.length);
+      const grnInst = new THREE.InstancedMesh(this.sharedTreeGeos.signalGreen, this.materials.signalGreen, lampSpots.length);
       lampInst.userData.sharedGeo = true;
+      boxInst.userData.sharedGeo = true;
+      redInst.userData.sharedGeo = true;
+      ambInst.userData.sharedGeo = true;
+      grnInst.userData.sharedGeo = true;
       const lDummy = new THREE.Object3D();
       for (let i = 0; i < lampSpots.length; i++) {
         lDummy.position.set(lampSpots[i].x, 0.04, lampSpots[i].z);
@@ -2113,9 +2751,37 @@ export class TileWorld {
         lDummy.scale.set(1, 1, 1);
         lDummy.updateMatrix();
         lampInst.setMatrixAt(i, lDummy.matrix);
+        boxInst.setMatrixAt(i, lDummy.matrix);
+        redInst.setMatrixAt(i, lDummy.matrix);
+        ambInst.setMatrixAt(i, lDummy.matrix);
+        grnInst.setMatrixAt(i, lDummy.matrix);
       }
       lampInst.instanceMatrix.needsUpdate = true;
-      microGroup.add(lampInst);
+      boxInst.instanceMatrix.needsUpdate = true;
+      redInst.instanceMatrix.needsUpdate = true;
+      ambInst.instanceMatrix.needsUpdate = true;
+      grnInst.instanceMatrix.needsUpdate = true;
+      microGroup.add(lampInst, boxInst, redInst, ambInst, grnInst);
+    }
+
+    // Crisp 3D red octagonal Stop signs at local/minor street intersections
+    if (stopSignSpots.length > 0) {
+      const postInst = new THREE.InstancedMesh(this.sharedTreeGeos.stopPost, this.materials.stopPost, stopSignSpots.length);
+      const faceInst = new THREE.InstancedMesh(this.sharedTreeGeos.stopFace, this.materials.stopFace, stopSignSpots.length);
+      postInst.userData.sharedGeo = true;
+      faceInst.userData.sharedGeo = true;
+      const sDummy = new THREE.Object3D();
+      for (let i = 0; i < stopSignSpots.length; i++) {
+        sDummy.position.set(stopSignSpots[i].x, 0.04, stopSignSpots[i].z);
+        sDummy.rotation.set(0, stopSignSpots[i].rotY, 0);
+        sDummy.scale.set(1, 1, 1);
+        sDummy.updateMatrix();
+        postInst.setMatrixAt(i, sDummy.matrix);
+        faceInst.setMatrixAt(i, sDummy.matrix);
+      }
+      postInst.instanceMatrix.needsUpdate = true;
+      faceInst.instanceMatrix.needsUpdate = true;
+      microGroup.add(postInst, faceInst);
     }
 
     if (lampPoolSpots.length > 0) {

@@ -207,10 +207,18 @@ export function createRoadTextures(theme) {
         ctx.fillRect(w / 2 - 2, y, 4, 44);
       }
     } else if (tier === 'major') {
-      // Crisp white outer curb edge markings
+      // Apple Maps DCE / Google 2025 subtle green-tinted bike-lane shoulders inside the curbs
+      const bikeFill = isDark ? 'rgba(42, 112, 84, 0.36)' : 'rgba(130, 198, 152, 0.46)';
+      ctx.fillStyle = bikeFill;
+      ctx.fillRect(14, 0, 18, h);
+      ctx.fillRect(w - 32, 0, 18, h);
+
+      // Crisp white outer curb edge markings + inner bike-lane buffer lines
       ctx.fillStyle = softWhite;
-      ctx.fillRect(10, 0, 4, h);
-      ctx.fillRect(w - 14, 0, 4, h);
+      ctx.fillRect(10, 0, 3.5, h);
+      ctx.fillRect(w - 13.5, 0, 3.5, h);
+      ctx.fillRect(32, 0, 2.5, h);
+      ctx.fillRect(w - 34.5, 0, 2.5, h);
 
       // Double yellow center line
       ctx.fillStyle = yellowLine;
@@ -220,8 +228,8 @@ export function createRoadTextures(theme) {
       // Subtle dashed white lane dividers
       ctx.fillStyle = softWhite;
       for (let y = 32; y < h; y += 128) {
-        ctx.fillRect(w * 0.27, y, 3, 52);
-        ctx.fillRect(w * 0.73 - 3, y, 3, 52);
+        ctx.fillRect(w * 0.31, y, 2.8, 50);
+        ctx.fillRect(w * 0.69 - 2.8, y, 2.8, 50);
       }
     } else {
       // Local street: clean subtle dashed center line + crisp side gutter

@@ -190,14 +190,20 @@ let activeThemeKey =
       ? 'night'
       : 'day';
 let activeTheme = THEMES[activeThemeKey];
-let cameraModeIdx = snapshotMode === 'interchange' ? 2 : 0;
+const urlCamParam = urlParams.get('cam');
+const urlZoomParam = parseFloat(urlParams.get('zoom') || '');
+let cameraModeIdx =
+  urlCamParam === 'drone' ? 1 : urlCamParam === 'low' ? 2 : urlCamParam === 'chase' ? 0 : snapshotMode === 'interchange' ? 2 : 0;
 let simSpeedIdx = 1;
 let avatarMode = 'puck';
 let satelliteEnabled = false;
-let userZoomScale = 1.0;
-let targetZoomScale = 1.0;
-let panOffsetX = 0;
-let panOffsetZ = 0;
+const initialZoomScale = Number.isFinite(urlZoomParam)
+  ? Math.max(MIN_ZOOM_SCALE, Math.min(MAX_ZOOM_SCALE, urlZoomParam))
+  : 1.0;
+let userZoomScale = initialZoomScale;
+let targetZoomScale = initialZoomScale;
+let panOffsetX = parseFloat(urlParams.get('panx') || '0') || 0;
+let panOffsetZ = parseFloat(urlParams.get('panz') || '0') || 0;
 let panVelX = 0;
 let panVelZ = 0;
 let userYawOffset = 0;
@@ -1600,7 +1606,7 @@ window.__setPaused = (paused) => {
 
 function scheduleNextFrame(renderDurationMs) {
   const minTiles = snapshotMode === 'interchange' ? 1 : 2;
-  if (snapshotMode && world._countLoadedTiles() >= minTiles && ++snapshotFrames >= 4) {
+  if (snapshotMode && world.isCenterTileLoaded() && world._countLoadedTiles() >= minTiles && ++snapshotFrames >= 4) {
     renderPaused = true;
     window.__snapshotReady = true;
     document.body.dataset.snapshotReady = 'true';
