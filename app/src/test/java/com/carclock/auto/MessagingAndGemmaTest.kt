@@ -158,6 +158,39 @@ class MessagingAndGemmaTest {
         assertEquals("Gemini Nano ASR (MODE_ADVANCED)", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.ADVANCED, false))
         assertEquals("On-Device ASR + Gemini Nano Cleanup", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.BASIC, true))
         assertEquals("On-Device ASR (MODE_BASIC)", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.BASIC, false))
+        assertEquals("Android On-Device + Gemini Nano Cleanup", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.ANDROID_ON_DEVICE, true))
+        assertEquals("Android On-Device Speech", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.ANDROID_ON_DEVICE, false))
+        assertEquals("Android Speech + Gemini Nano Cleanup", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.ANDROID_PLATFORM, true))
+        assertEquals("Android SpeechRecognizer", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.ANDROID_PLATFORM, false))
+    }
+
+    @Test
+    fun normalizesLocalesWithUnicodeExtensionsAndBuildsDiagnostics() {
+        val withRegionalPrefs = java.util.Locale.forLanguageTag("en-US-u-fw-mon-mu-celsius")
+        assertEquals("en-US", GeminiNanoSpeechEngine.sanitizeLocale(withRegionalPrefs).toLanguageTag())
+        assertEquals(
+            listOf("en-US"),
+            GeminiNanoSpeechEngine.resolveCandidateLocales(withRegionalPrefs).map { it.toLanguageTag() },
+        )
+
+        val enCaWithPrefs = java.util.Locale.forLanguageTag("en-CA-u-hc-h23")
+        assertEquals(
+            listOf("en-CA", "en-US"),
+            GeminiNanoSpeechEngine.resolveCandidateLocales(enCaWithPrefs).map { it.toLanguageTag() },
+        )
+
+        val diag = GeminiNanoSpeechEngine.buildDiagnosticSummary(
+            ttsVersion = 210665800L,
+            aicoreVersion = 12345L,
+            localeTag = "en-US",
+            advancedSummary = "UNAVAILABLE (en-US)",
+            basicSummary = "error: PERMISSION_DENIED",
+            promptSummary = "AVAILABLE",
+        )
+        assertTrue(diag.contains("needs >=210665810"))
+        assertTrue(diag.contains("AICore: v12345"))
+        assertTrue(diag.contains("Basic=error: PERMISSION_DENIED"))
+        assertTrue(diag.contains("Prompt=AVAILABLE"))
     }
 
     @Test
