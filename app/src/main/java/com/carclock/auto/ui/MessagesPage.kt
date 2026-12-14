@@ -276,9 +276,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
         }
         val badgeText = when (speechStatus.phase) {
             EnginePhase.READY -> speechStatus.speechMode.shortLabel
-            EnginePhase.PREPARING -> "Preparing AICore…"
-            EnginePhase.UNCHECKED -> "Checking AICore…"
-            EnginePhase.UNAVAILABLE -> "AICore Unavailable"
+            EnginePhase.PREPARING -> "Preparing Speech…"
+            EnginePhase.UNCHECKED -> "Checking Speech…"
+            EnginePhase.UNAVAILABLE -> "Speech Unavailable"
             EnginePhase.ERROR -> "ASR Error"
         }
         Text(

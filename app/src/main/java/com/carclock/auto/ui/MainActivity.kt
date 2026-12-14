@@ -878,7 +878,7 @@ private fun CompanionScreen(
         // SMS & WhatsApp + ML Kit GenAI (Gemini Nano via Android AICore) Card
         SectionCard(title = "SMS & WhatsApp (ML Kit GenAI — Gemini Nano)") {
             Text(
-                "Reads incoming text messages & WhatsApp notifications aloud over car audio and transcribes your spoken replies locally via Android AICore: ML Kit GenAI Speech Recognition (MODE_ADVANCED with MODE_BASIC fallback) + Gemini Nano Prompt API to strip filler words and fix punctuation — zero bundled model weights.",
+                "Reads incoming text messages & WhatsApp notifications aloud over car audio and transcribes your spoken replies locally via Google Speech Recognition & Synthesis (ML Kit MODE_ADVANCED / MODE_BASIC, with automatic Android SpeechRecognizer fallback) + Gemini Nano Prompt API on Android AICore to strip filler words and fix punctuation.",
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
             )
@@ -898,6 +898,14 @@ private fun CompanionScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            if (speechStatus.diagnostic.isNotBlank()) {
+                Text(
+                    text = speechStatus.diagnostic,
+                    color = Color(0xFF94A3B8),
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
             if (speechStatus.phase == GeminiNanoSpeechEngine.EnginePhase.PREPARING) {
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
