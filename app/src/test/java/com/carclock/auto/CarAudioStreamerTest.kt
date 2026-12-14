@@ -417,7 +417,10 @@ class CarAudioStreamerTest {
             streamer.start()
 
             val tone = generateToneChunk(cfg.samplingRate, cfg.numberOfChannels, chunkSize)
-            repeat(10) { queue.add(tone) }
+            repeat(15) {
+                queue.add(tone)
+                Thread.sleep(15)
+            }
 
             assertTrue("Head unit should receive audioStart", huAudioStartLatch.await(5, TimeUnit.SECONDS))
             assertEquals(48_000, huAudioRate.get())

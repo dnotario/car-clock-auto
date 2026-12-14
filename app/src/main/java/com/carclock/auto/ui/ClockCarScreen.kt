@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.carclock.auto.car.CarUiState
 import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.launcher.WebAppStore.WebApp
+import com.carclock.auto.messaging.CarMessageStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -65,10 +66,10 @@ private enum class ClockStyle { DIGITAL, ANALOG }
 /**
  * The custom UI projected to the car's screen over the Android Auto protocol.
  *
- * - When parked (`!state.drivingRestricted`): renders a 3-page swipeable experience:
- *   Page 0 = Clock (Digital/Analog), Page 1 = First-class Web Apps / PWAs (embedded WebView
- *   running natively inside the car VirtualDisplay), Page 2 = Media Apps & Controls (discovered
- *   via Android's `MediaBrowserService` / `MediaLibraryService` and `MediaSessionManager`).
+ * - When parked (`!state.drivingRestricted`): renders a 4-page swipeable experience:
+ *   Page 0 = Clock (Digital/Analog), Page 1 = First-class Web Apps / PWAs,
+ *   Page 2 = Media Apps & Controls (`MediaBrowserService` + `MediaSessionManager`),
+ *   Page 3 = SMS & WhatsApp Messages with local Gemma speech recognition voice replies.
  * - When driving (`state.drivingRestricted`): closes/pauses active web media and locks to a
  *   distraction-free notice until parked.
  */
@@ -82,6 +83,7 @@ fun ClockCarScreen(
     var showSeconds by remember { mutableStateOf(true) }
     var style by remember { mutableStateOf(ClockStyle.DIGITAL) }
     val activeWebApp by WebAppStore.activeCarWebApp.collectAsState()
+    val unreadMessages by CarMessageStore.conversations.collectAsState()
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -143,6 +145,7 @@ fun ClockCarScreen(
                         ParkedClockView(
                             now = now,
                             state = state,
+                            unreadCount = unreadMessages.size,
                             palette = palette,
                             compact = compact,
                             style = style,
@@ -167,6 +170,7 @@ fun ClockCarScreen(
 private fun ParkedClockView(
     now: ZonedDateTime,
     state: CarUiState,
+    unreadCount: Int,
     palette: ClockPalette,
     compact: Boolean,
     style: ClockStyle,
@@ -178,14 +182,14 @@ private fun ParkedClockView(
     onToggleSeconds: () -> Unit,
     onExitToCar: (() -> Unit)?,
 ) {
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 4 })
     val scope = rememberCoroutineScope()
 
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Unified top bar: status badges, 3-page switcher (Clock | Web | Media), and Exit button
+        // Unified top bar: status badges, 4-page switcher (Clock | Web | Media | Msgs), and Exit button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -215,6 +219,7 @@ private fun ParkedClockView(
 
             CarPageSwitcher(
                 currentPage = pagerState.currentPage,
+                unreadCount = unreadCount,
                 palette = palette,
                 compact = compact,
                 onSelectPage = { target ->
@@ -234,7 +239,7 @@ private fun ParkedClockView(
             }
         }
 
-        // Swipeable main area: Page 0 = Clock, Page 1 = Web Apps (PWAs), Page 2 = Media Apps
+        // Swipeable main area: Page 0 = Clock, Page 1 = Web Apps, Page 2 = Media, Page 3 = Messages
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
@@ -311,7 +316,13 @@ private fun ParkedClockView(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                else -> MediaAppsPage(
+                2 -> MediaAppsPage(
+                    palette = palette,
+                    compact = compact,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                else -> MessagesPage(
                     palette = palette,
                     compact = compact,
                     modifier = Modifier.fillMaxSize(),
@@ -327,7 +338,7 @@ private fun ParkedClockView(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            repeat(3) { idx ->
+            repeat(4) { idx ->
                 val active = pagerState.currentPage == idx
                 Box(
                     modifier = Modifier
@@ -339,9 +350,10 @@ private fun ParkedClockView(
             Spacer(Modifier.width(6.dp))
             Text(
                 text = when (pagerState.currentPage) {
-                    0 -> "Swipe left for Web Apps & Media"
-                    1 -> "Swipe for Clock or Media Apps"
-                    else -> "Swipe right for Web Apps & Clock"
+                    0 -> "Swipe left for Web, Media & Messages"
+                    1 -> "Swipe for Clock, Media or Messages"
+                    2 -> "Swipe for Web Apps or Messages"
+                    else -> "SMS & WhatsApp with Local Gemma ASR"
                 },
                 color = palette.secondaryText,
                 fontSize = 12.sp,
@@ -354,6 +366,7 @@ private fun ParkedClockView(
 @Composable
 private fun CarPageSwitcher(
     currentPage: Int,
+    unreadCount: Int,
     palette: ClockPalette,
     compact: Boolean,
     onSelectPage: (Int) -> Unit,
@@ -364,7 +377,7 @@ private fun CarPageSwitcher(
             .background(palette.chipBg)
             .border(1.25.dp, palette.border, CircleShape)
             .padding(if (compact) 3.dp else 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CarPageTab(
@@ -390,6 +403,14 @@ private fun CarPageSwitcher(
             palette = palette,
             compact = compact,
             onClick = { onSelectPage(2) },
+        )
+        CarPageTab(
+            label = if (unreadCount > 0) "Msgs ($unreadCount)" else "Msgs",
+            icon = CarIcons.Chat,
+            selected = currentPage == 3,
+            palette = palette,
+            compact = compact,
+            onClick = { onSelectPage(3) },
         )
     }
 }

@@ -35,6 +35,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -73,7 +74,11 @@ import com.carclock.auto.cert.CertificateUrlImporter
 import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.media.CarMediaNotificationListener
+import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.service.ProjectionService
+import com.carclock.auto.speech.GemmaModelManager
+import com.carclock.auto.speech.GemmaSpeechRecognizer
+import com.carclock.auto.speech.VoiceRecorder
 import com.carclock.auto.transport.HeadUnitServer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -81,7 +86,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Phone companion UI for managing the AAP head-unit server, TLS certificate, car speaker audio,
- * media apps & session access, web apps / PWAs, live sensor status, and protocol logs.
+ * media apps & session access, SMS/WhatsApp local Gemma voice recognition, web apps / PWAs,
+ * live sensor status, and protocol logs.
  */
 class MainActivity : ComponentActivity() {
 
@@ -156,6 +162,11 @@ private fun CompanionScreen(
     val serviceState by ProjectionService.state.collectAsState()
     val mediaApps by CarMediaHub.mediaApps.collectAsState()
     val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
+    val unreadThreads by CarMessageStore.conversations.collectAsState()
+    val gemmaModels by GemmaModelManager.models.collectAsState()
+    val selectedGemma by GemmaModelManager.selected.collectAsState()
+    val gemmaTransfer by GemmaModelManager.transfer.collectAsState()
+    val gemmaStatus by GemmaSpeechRecognizer.status.collectAsState()
     val webApps by WebAppStore.apps.collectAsState()
     val installedPwas by WebAppStore.installedPwas.collectAsState()
     val activeCarWebApp by WebAppStore.activeCarWebApp.collectAsState()
@@ -175,8 +186,10 @@ private fun CompanionScreen(
         withContext(Dispatchers.IO) {
             WebAppStore.ensureLoaded(context)
             WebAppStore.discoverInstalledPwas(context)
+            GemmaModelManager.scan(context)
         }
         CarMediaHub.refresh(context)
+        GemmaSpeechRecognizer.ensureLoadedAsync(context)
     }
 
     var recordAudioGranted by remember {
@@ -205,6 +218,23 @@ private fun CompanionScreen(
             ProjectionService.setAudioCapture(context, result.resultCode, data)
         } else {
             AppLog.i("Media capture permission canceled")
+        }
+    }
+
+    var gemmaMessage by remember { mutableStateOf<String?>(null) }
+    val gemmaFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        gemmaMessage = "Importing Gemma .litertlm model…"
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) { GemmaModelManager.importFromDocument(context, uri) }
+            }.onSuccess { installed ->
+                gemmaMessage = "Imported ${installed.name} (${installed.sizeMb} MB). Loading engine…"
+                GemmaSpeechRecognizer.loadModelAsync(context, installed.file, forceReload = true)
+            }.onFailure { e ->
+                gemmaMessage = "Import failed: ${e.message}"
+                AppLog.w("Gemma model import failed", e)
+            }
         }
     }
 
@@ -540,7 +570,7 @@ private fun CompanionScreen(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Standalone Android Auto Protocol (AAP) app with Parked Clock, in-display Web Apps / PWAs, and Android Media Browser & Media Control Hub.",
+            text = "Standalone Android Auto Protocol (AAP) app with Parked Clock, in-display Web Apps / PWAs, Android Media Hub, and SMS/WhatsApp local Gemma voice messaging.",
             color = Color(0xFF94A3B8),
             fontSize = 14.sp,
         )
@@ -578,7 +608,234 @@ private fun CompanionScreen(
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = onOpenPreview, modifier = Modifier.fillMaxWidth()) {
-                Text("Preview Car Clock, Web Apps & Media")
+                Text("Preview Car Clock, Web, Media & Messages")
+            }
+        }
+
+        // SMS & WhatsApp + Local Gemma Speech Recognition Card
+        SectionCard(title = "SMS & WhatsApp (Local Gemma Speech Recognition)") {
+            Text(
+                "Reads incoming text messages & WhatsApp notifications aloud over car audio and transcribes your spoken replies locally on-device using Gemma (.litertlm via LiteRT-LM) — zero cloud audio.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+
+            val gemmaColor = when (gemmaStatus.phase) {
+                GemmaSpeechRecognizer.EnginePhase.READY -> Color(0xFF4ADE80)
+                GemmaSpeechRecognizer.EnginePhase.LOADING -> Color(0xFF38BDF8)
+                GemmaSpeechRecognizer.EnginePhase.NO_MODEL -> Color(0xFFFBBF24)
+                GemmaSpeechRecognizer.EnginePhase.ERROR -> Color(0xFFF87171)
+            }
+            Text(
+                text = "Gemma ASR: ${gemmaStatus.detail}",
+                color = gemmaColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Active SMS / WhatsApp threads: ${unreadThreads.size} (uses Notification Access below)",
+                color = Color(0xFFCBD5E1),
+                fontSize = 12.sp,
+            )
+
+            var customModelUrl by remember { mutableStateOf(GemmaModelManager.CATALOG.first().defaultUrl) }
+            var hfTokenInput by remember { mutableStateOf("") }
+            var showDownloadDialog by remember { mutableStateOf(false) }
+
+            val testRecorder = remember { VoiceRecorder() }
+            var testingMic by remember { mutableStateOf(false) }
+            var testTranscript by remember { mutableStateOf<String?>(null) }
+
+            DisposableEffect(Unit) {
+                onDispose { testRecorder.cancel() }
+            }
+
+            if (showDownloadDialog) {
+                AlertDialog(
+                    onDismissRequest = { if (!gemmaTransfer.active) showDownloadDialog = false },
+                    title = { Text("Download Local Gemma Audio Model") },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                "Pick a Gemma 4 multimodal .litertlm bundle or enter any HTTPS URL. Stored outside the APK in app external storage.",
+                                fontSize = 12.sp,
+                                color = Color(0xFF94A3B8),
+                            )
+                            GemmaModelManager.CATALOG.forEach { preset ->
+                                OutlinedButton(
+                                    onClick = { customModelUrl = preset.defaultUrl },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("${preset.displayName} (${preset.approxSize})", fontSize = 12.sp)
+                                }
+                            }
+                            OutlinedTextField(
+                                value = customModelUrl,
+                                onValueChange = { customModelUrl = it },
+                                label = { Text(".litertlm HTTPS URL") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            OutlinedTextField(
+                                value = hfTokenInput,
+                                onValueChange = { hfTokenInput = it },
+                                label = { Text("Hugging Face Token (optional, for gated models)") },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            enabled = customModelUrl.isNotBlank() && !gemmaTransfer.active,
+                            onClick = {
+                                val url = customModelUrl
+                                val tok = hfTokenInput
+                                showDownloadDialog = false
+                                gemmaMessage = null
+                                scope.launch {
+                                    runCatching {
+                                        withContext(Dispatchers.IO) {
+                                            GemmaModelManager.download(context, url, token = tok)
+                                        }
+                                    }.onSuccess { installed ->
+                                        gemmaMessage = "Downloaded ${installed.name} (${installed.sizeMb} MB). Loading engine…"
+                                        GemmaSpeechRecognizer.loadModelAsync(context, installed.file, forceReload = true)
+                                    }.onFailure { e ->
+                                        gemmaMessage = e.message ?: "Download failed"
+                                    }
+                                }
+                            },
+                        ) {
+                            Text("Download")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showDownloadDialog = false }) { Text("Cancel") }
+                    },
+                )
+            }
+
+            if (gemmaTransfer.active) {
+                Spacer(Modifier.height(8.dp))
+                val recvMb = gemmaTransfer.bytesReceived / (1024L * 1024L)
+                val totalMb = if (gemmaTransfer.totalBytes > 0L) gemmaTransfer.totalBytes / (1024L * 1024L) else -1L
+                val pctText = if (totalMb > 0L) "$recvMb / $totalMb MB" else "$recvMb MB"
+                Text(
+                    text = "Downloading ${gemmaTransfer.fileName}: $pctText",
+                    color = Color(0xFF38BDF8),
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(4.dp))
+                val p = gemmaTransfer.progress
+                if (p != null) {
+                    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+                } else {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                TextButton(onClick = { GemmaModelManager.cancelDownload() }) {
+                    Text("Cancel Download")
+                }
+            }
+
+            if (gemmaModels.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                gemmaModels.forEach { model ->
+                    val isSelected = selectedGemma?.file?.absolutePath == model.file.absolutePath
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = (if (isSelected) "● " else "○ ") + "${model.name} (${model.sizeMb} MB)",
+                            color = if (isSelected) Color(0xFF4ADE80) else Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!isSelected) {
+                            TextButton(
+                                onClick = {
+                                    GemmaModelManager.select(context, model)
+                                    GemmaSpeechRecognizer.loadModelAsync(context, model.file, forceReload = true)
+                                },
+                            ) { Text("Use", fontSize = 12.sp) }
+                        }
+                        TextButton(
+                            onClick = {
+                                if (isSelected) GemmaSpeechRecognizer.unloadAsync()
+                                GemmaModelManager.remove(context, model)
+                            },
+                        ) { Text("Delete", fontSize = 12.sp) }
+                    }
+                }
+            }
+
+            gemmaMessage?.let {
+                Text(it, color = Color(0xFF38BDF8), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+            testTranscript?.let {
+                Text(it, color = Color(0xFF4ADE80), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    enabled = !gemmaTransfer.active,
+                    onClick = { showDownloadDialog = true },
+                ) {
+                    Text("Download Gemma 4 Model")
+                }
+                OutlinedButton(
+                    enabled = !gemmaTransfer.active,
+                    onClick = { gemmaFilePicker.launch(arrayOf("*/*")) },
+                ) {
+                    Text("Import .litertlm File")
+                }
+                OutlinedButton(
+                    enabled = gemmaStatus.phase == GemmaSpeechRecognizer.EnginePhase.READY,
+                    onClick = {
+                        if (testingMic) {
+                            testRecorder.finishEarly()
+                            testingMic = false
+                        } else {
+                            testingMic = true
+                            testTranscript = "Listening… tap again when finished speaking"
+                            testRecorder.start(
+                                context = context,
+                                onLevel = {},
+                                onStarted = {},
+                                onComplete = { capture ->
+                                    testingMic = false
+                                    testTranscript = "Transcribing with local Gemma…"
+                                    GemmaSpeechRecognizer.transcribeWavAsync(
+                                        context = context,
+                                        wavBytes = capture.wavBytes,
+                                        onResult = { res ->
+                                            testTranscript = "Gemma heard (${res.latencyMs}ms): \"${res.text}\""
+                                        },
+                                        onFailure = { err ->
+                                            testTranscript = "Error: $err"
+                                        },
+                                    )
+                                },
+                                onError = { err ->
+                                    testingMic = false
+                                    testTranscript = "Mic error: $err"
+                                },
+                            )
+                        }
+                    },
+                ) {
+                    Text(if (testingMic) "Stop & Transcribe" else "Test Gemma Voice")
+                }
             }
         }
 

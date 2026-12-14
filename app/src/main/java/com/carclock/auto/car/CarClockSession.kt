@@ -37,6 +37,8 @@ import com.carclock.auto.audio.CarAudioStreamer
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.audio.PlaybackCapturePcmSource
 import com.carclock.auto.media.CarMediaHub
+import com.carclock.auto.speech.CarMicBridge
+import com.carclock.auto.speech.WavEncoder
 import com.carclock.auto.ui.ClockCarScreen
 import com.carclock.auto.video.ProjectionDisplay
 import com.carclock.auto.video.VideoEncoder
@@ -48,17 +50,19 @@ import net.prototux.aare.aap.SessionOptions
 import net.prototux.aare.aap.Transport
 import net.prototux.aare.aap.channels.AudioChannel
 import net.prototux.aare.aap.channels.InputChannel
+import net.prototux.aare.aap.channels.MicrophoneChannel
 import net.prototux.aare.aap.channels.SensorChannel
 import net.prototux.aare.aap.channels.VideoChannel
 import kotlin.math.roundToInt
 
 /**
- * One Android Auto Projection (AAP) session wired to our custom Parked Clock, Web Apps, and Media Hub UI.
+ * One Android Auto Projection (AAP) session wired to our custom Parked Clock, Web Apps, Media Hub, and Messaging UI.
  *
- * Reuses `:aap`'s [AapSession], [VideoChannel], [AudioChannel], [InputChannel], and [SensorChannel],
- * renders [ClockCarScreen] onto a private [ProjectionDisplay], encodes H.264 with
- * [VideoEncoder], streams phone/WebView media audio through the car speakers via
- * [CarAudioStreamer], forwards steering-wheel media keys to [CarMediaHub], and gates parked-only
+ * Reuses `:aap`'s [AapSession], [VideoChannel], [AudioChannel], [MicrophoneChannel], [InputChannel],
+ * and [SensorChannel], renders [ClockCarScreen] onto a private [ProjectionDisplay], encodes H.264
+ * with [VideoEncoder], streams phone/WebView media audio through the car speakers via
+ * [CarAudioStreamer], bridges the car's microphone into [CarMicBridge] for local Gemma speech
+ * recognition, forwards steering-wheel media keys to [CarMediaHub], and gates parked-only
  * views on the car's driving status sensor.
  */
 class CarClockSession(
@@ -116,6 +120,10 @@ class CarClockSession(
     private var videoConfig: VideoConfiguration? = null
     private var mediaAudio: AudioChannel? = null
     private var mediaAudioConfig: AudioConfiguration? = null
+    private var microphone: MicrophoneChannel? = null
+    private var micProvider: CarMicBridge.CarMicProvider? = null
+    @Volatile private var micOpenedCb: ((Boolean) -> Unit)? = null
+    @Volatile private var micDataCb: ((ByteArray, Int, Int) -> Unit)? = null
     private var audioStreamer: CarAudioStreamer? = null
     @Volatile private var offeredVideo: List<VideoConfiguration> = emptyList()
     @Volatile private var touchSize: Pair<Int, Int>? = null
@@ -208,6 +216,13 @@ class CarClockSession(
                 service.hasSensorSourceService() -> {
                     channels += SensorChannel(service, sensorListener)
                 }
+
+                service.hasMediaSourceService() && microphone == null -> {
+                    val mic = MicrophoneChannel(service, micListener)
+                    microphone = mic
+                    channels += mic
+                    AppLog.i("Opening car microphone channel #${service.id}")
+                }
             }
         }
 
@@ -250,6 +265,37 @@ class CarClockSession(
         main.post {
             teardown()
             listener.onEnded(reason, error)
+        }
+    }
+
+    private val micListener = object : MicrophoneChannel.Listener {
+        override fun onMicReady(config: AudioConfiguration?) {
+            val channel = microphone ?: return
+            val hz = config?.samplingRate?.takeIf { it > 0 } ?: WavEncoder.TARGET_SAMPLE_RATE
+            val bridge = object : CarMicBridge.CarMicProvider {
+                override val sampleRate: Int = hz
+                override fun openMic(onOpened: (Boolean) -> Unit, onData: (ByteArray, Int, Int) -> Unit) {
+                    micOpenedCb = onOpened
+                    micDataCb = onData
+                    channel.openMic()
+                }
+                override fun closeMic() {
+                    micOpenedCb = null
+                    micDataCb = null
+                    runCatching { channel.closeMic() }
+                }
+            }
+            micProvider = bridge
+            CarMicBridge.attach(bridge)
+            AppLog.i("Car mic attached ($hz Hz)")
+        }
+
+        override fun onMicOpened(ok: Boolean) {
+            micOpenedCb?.invoke(ok)
+        }
+
+        override fun onMicData(data: ByteArray, offset: Int, length: Int, timestampUs: Long) {
+            micDataCb?.invoke(data, offset, length)
         }
     }
 
@@ -529,6 +575,11 @@ class CarClockSession(
 
     private fun teardown() {
         closed = true
+        micProvider?.let(CarMicBridge::detach)
+        micProvider = null
+        micOpenedCb = null
+        micDataCb = null
+        microphone = null
         stopAudioStreamer()
         audioFocus.close()
         mediaAudio = null
