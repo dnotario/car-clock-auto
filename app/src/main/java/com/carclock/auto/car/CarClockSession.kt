@@ -31,15 +31,14 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.core.content.ContextCompat
 import com.carclock.auto.AppLog
 import com.carclock.auto.audio.AudioChannelSink
+import com.carclock.auto.audio.AudioProjectionHolder
 import com.carclock.auto.audio.CarAudioFocus
 import com.carclock.auto.audio.CarAudioStreamer
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.audio.PlaybackCapturePcmSource
-import com.carclock.auto.launcher.AppLauncherRepository
-import com.carclock.auto.launcher.CarTouchAccessibilityService
+import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.ui.ClockCarScreen
 import com.carclock.auto.video.ProjectionDisplay
-import com.carclock.auto.video.ScreenMirrorController
 import com.carclock.auto.video.VideoEncoder
 import net.prototux.aare.aap.AapSession
 import net.prototux.aare.aap.PhoneDescription
@@ -54,27 +53,25 @@ import net.prototux.aare.aap.channels.VideoChannel
 import kotlin.math.roundToInt
 
 /**
- * One Android Auto Projection (AAP) session wired to our custom Parked Clock & App Launcher UI.
+ * One Android Auto Projection (AAP) session wired to our custom Parked Clock, Web Apps, and Media Hub UI.
  *
  * Reuses `:aap`'s [AapSession], [VideoChannel], [AudioChannel], [InputChannel], and [SensorChannel],
  * renders [ClockCarScreen] onto a private [ProjectionDisplay], encodes H.264 with
  * [VideoEncoder], streams phone/WebView media audio through the car speakers via
- * [CarAudioStreamer], optionally switches the encoder input surface to [ScreenMirrorController]
- * when launching an Android app on the car screen, and gates everything on the car's
- * parked/driving status sensor.
+ * [CarAudioStreamer], forwards steering-wheel media keys to [CarMediaHub], and gates parked-only
+ * views on the car's driving status sensor.
  */
 class CarClockSession(
     private val context: Context,
     private val transport: Transport,
     identity: PhoneIdentity,
-    private val screenMirror: ScreenMirrorController,
+    private val audioProjection: AudioProjectionHolder,
     private val listener: Listener,
 ) : AapSession.Callbacks {
 
     interface Listener {
         fun onStatus(status: String)
         fun onUiStateChanged(state: CarUiState)
-        fun onMirroringChanged(appLabel: String?)
         fun onAudioStatusChanged(status: String) {}
         fun onEnded(reason: String, error: Throwable?)
     }
@@ -82,7 +79,6 @@ class CarClockSession(
     private val main = Handler(Looper.getMainLooper())
     private val uiState = mutableStateOf(CarUiState())
     private val projectionLayout = mutableStateOf<ProjectionLayout?>(null)
-    private val mirrorAuthorizedState = mutableStateOf(screenMirror.isAuthorized)
 
     private val aap = AapSession(
         transport = transport,
@@ -128,15 +124,11 @@ class CarClockSession(
     @Volatile private var touch: TouchMapper? = null
     @Volatile private var closed = false
     @Volatile private var lastFrameAtMs = 0L
-    @Volatile private var mirroringApp: String? = null
-    @Volatile private var surfaceWidth = 0
-    @Volatile private var surfaceHeight = 0
-    @Volatile private var surfaceDpi = 0
 
     private val redrawWatchdog = object : Runnable {
         override fun run() {
             if (closed || display == null) return
-            if (mirroringApp == null && video?.focused == true && SystemClock.elapsedRealtime() - lastFrameAtMs >= 1_000L) {
+            if (video?.focused == true && SystemClock.elapsedRealtime() - lastFrameAtMs >= 1_000L) {
                 display?.invalidate()
             }
             main.postDelayed(this, 1_000L)
@@ -152,13 +144,9 @@ class CarClockSession(
         aap.stop()
     }
 
-    fun onMirrorAuthorizationChanged(authorized: Boolean) {
+    fun onAudioCaptureAuthorizationChanged(authorized: Boolean) {
         main.post {
             if (closed) return@post
-            mirrorAuthorizedState.value = authorized
-            if (!authorized && mirroringApp != null) {
-                returnToCarClock("capture stopped")
-            }
             if (!authorized) {
                 stopAudioStreamer()
             }
@@ -171,54 +159,6 @@ class CarClockSession(
         main.post {
             if (closed) return@post
             syncAudioCapture()
-        }
-    }
-
-    /**
-     * Launches [app] and, when parked with Screen Capture authorized, switches the car's H.264
-     * projection surface directly to [ScreenMirrorController] so the app renders on the car screen.
-     */
-    fun launchAppOnCarScreen(app: AppLauncherRepository.LaunchableApp): AppLauncherRepository.LaunchResult {
-        val result = AppLauncherRepository.launchOnHomeDisplay(context, app)
-        if (result is AppLauncherRepository.LaunchResult.Launched &&
-            !uiState.value.drivingRestricted &&
-            screenMirror.isAuthorized
-        ) {
-            main.post {
-                if (closed || uiState.value.drivingRestricted) return@post
-                val enc = encoder ?: return@post
-                val pd = display ?: return@post
-                pd.detachSurface()
-                val ok = screenMirror.attachSurface(enc.inputSurface, surfaceWidth, surfaceHeight, surfaceDpi)
-                if (ok) {
-                    mirroringApp = app.label
-                    enc.requestKeyFrame()
-                    listener.onMirroringChanged(app.label)
-                    AppLog.i("Mirroring ${app.label} on car screen (2-finger tap or HOME to return)")
-                } else {
-                    pd.attachSurface(enc.inputSurface)
-                    enc.requestKeyFrame()
-                }
-            }
-        }
-        return result
-    }
-
-    /** Stops screen mirroring and returns the car screen to CarClock's Clock & App Launcher UI. */
-    fun returnToCarClock(reason: String = "user") {
-        main.post {
-            if (mirroringApp == null && !screenMirror.isMirroring) return@post
-            mirroringApp = null
-            screenMirror.detachSurface()
-            if (!closed) {
-                val enc = encoder
-                if (enc != null) {
-                    display?.attachSurface(enc.inputSurface)
-                    enc.requestKeyFrame()
-                }
-            }
-            listener.onMirroringChanged(null)
-            AppLog.i("Returned car screen to Clock & Launcher ($reason)")
         }
     }
 
@@ -345,9 +285,9 @@ class CarClockSession(
             listener.onAudioStatusChanged("Grant Car Audio permission in app")
             return
         }
-        val projection = screenMirror.currentProjection()
+        val projection = audioProjection.currentProjection()
         if (projection == null) {
-            listener.onAudioStatusChanged("Grant Screen Capture in app for car audio")
+            listener.onAudioStatusChanged("Grant Media Capture in app for car audio")
             return
         }
 
@@ -447,9 +387,6 @@ class CarClockSession(
 
         AppLog.i("Starting projection: $info")
         updateUiState { it.copy(videoInfo = info) }
-        surfaceWidth = w
-        surfaceHeight = h
-        surfaceDpi = dpi
 
         val ch = video ?: return
         lateinit var enc: VideoEncoder
@@ -496,8 +433,6 @@ class CarClockSession(
                     ) {
                         ClockCarScreen(
                             state = uiState.value,
-                            mirrorAuthorized = mirrorAuthorizedState.value,
-                            onLaunchPhoneApp = ::launchAppOnCarScreen,
                             onExitToCar = ::exitToCar,
                         )
                     }
@@ -528,30 +463,16 @@ class CarClockSession(
 
     private val inputListener = object : InputChannel.Listener {
         override fun onInput(report: InputReport) {
-            val isMirroring = mirroringApp != null
             if (report.hasTouchEvent()) {
                 val ev = touch?.map(report.touchEvent) ?: return
-                if (isMirroring) {
-                    CarTouchAccessibilityService.dispatchCarTouch(
-                        event = ev,
-                        carW = surfaceWidth,
-                        carH = surfaceHeight,
-                        onTwoFingerExit = { returnToCarClock("2-finger tap") },
-                    )
-                    ev.recycle()
-                } else {
-                    display?.dispatchTouch(ev)
-                }
+                display?.dispatchTouch(ev)
             }
             if (report.hasKeyEvent()) {
                 for (k in report.keyEvent.keysList) {
-                    if (isMirroring) {
-                        if (k.keycode == KeyEvent.KEYCODE_HOME && !k.down) {
-                            if (k.longpress) exitToCar() else returnToCarClock("HOME key")
-                        } else if (k.keycode == KeyEvent.KEYCODE_BACK && !k.down) {
-                            CarTouchAccessibilityService.performBack()
-                        }
-                    } else if (k.keycode == KeyEvent.KEYCODE_HOME && k.longpress && !k.down) {
+                    if (!k.down && CarMediaHub.handleMediaKey(k.keycode)) {
+                        continue
+                    }
+                    if (k.keycode == KeyEvent.KEYCODE_HOME && k.longpress && !k.down) {
                         exitToCar()
                     } else {
                         val t = SystemClock.uptimeMillis()
@@ -593,9 +514,6 @@ class CarClockSession(
             val next = transform(uiState.value)
             if (next != uiState.value) {
                 uiState.value = next
-                if (next.drivingRestricted && (mirroringApp != null || screenMirror.isMirroring)) {
-                    returnToCarClock("driving")
-                }
                 listener.onUiStateChanged(next)
             }
         }
@@ -603,8 +521,6 @@ class CarClockSession(
 
     private fun teardownVideo() {
         main.removeCallbacks(redrawWatchdog)
-        mirroringApp = null
-        screenMirror.detachSurface()
         display?.release()
         display = null
         encoder?.stop()

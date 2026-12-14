@@ -70,8 +70,9 @@ import com.carclock.auto.BuildConfig
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.cert.CertificateStore
 import com.carclock.auto.cert.CertificateUrlImporter
-import com.carclock.auto.launcher.CarTouchAccessibilityService
 import com.carclock.auto.launcher.WebAppStore
+import com.carclock.auto.media.CarMediaHub
+import com.carclock.auto.media.CarMediaNotificationListener
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.transport.HeadUnitServer
 import kotlinx.coroutines.Dispatchers
@@ -79,8 +80,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Phone companion UI for managing the AAP head-unit server, TLS certificate, live sensor status,
- * protocol logs, and launching the on-phone preview of [ClockCarScreen].
+ * Phone companion UI for managing the AAP head-unit server, TLS certificate, car speaker audio,
+ * media apps & session access, web apps / PWAs, live sensor status, and protocol logs.
  */
 class MainActivity : ComponentActivity() {
 
@@ -153,7 +154,8 @@ private fun CompanionScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val serviceState by ProjectionService.state.collectAsState()
-    val touchEnabled by CarTouchAccessibilityService.enabled.collectAsState()
+    val mediaApps by CarMediaHub.mediaApps.collectAsState()
+    val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
     val webApps by WebAppStore.apps.collectAsState()
     val installedPwas by WebAppStore.installedPwas.collectAsState()
     val activeCarWebApp by WebAppStore.activeCarWebApp.collectAsState()
@@ -174,6 +176,7 @@ private fun CompanionScreen(
             WebAppStore.ensureLoaded(context)
             WebAppStore.discoverInstalledPwas(context)
         }
+        CarMediaHub.refresh(context)
     }
 
     var recordAudioGranted by remember {
@@ -194,14 +197,14 @@ private fun CompanionScreen(
         }
     }
 
-    val screenCaptureLauncher = rememberLauncherForActivityResult(
+    val audioCaptureLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) { result ->
         val data = result.data
         if (result.resultCode == Activity.RESULT_OK && data != null) {
-            ProjectionService.setScreenCapture(context, result.resultCode, data)
+            ProjectionService.setAudioCapture(context, result.resultCode, data)
         } else {
-            AppLog.i("Screen capture permission canceled")
+            AppLog.i("Media capture permission canceled")
         }
     }
 
@@ -537,7 +540,7 @@ private fun CompanionScreen(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Standalone Android Auto Protocol (AAP) app with Parked Clock, in-display Web Apps / PWAs, and Car-Screen Phone App Mirroring.",
+            text = "Standalone Android Auto Protocol (AAP) app with Parked Clock, in-display Web Apps / PWAs, and Android Media Browser & Media Control Hub.",
             color = Color(0xFF94A3B8),
             fontSize = 14.sp,
         )
@@ -568,22 +571,6 @@ private fun CompanionScreen(
                     },
                     fontSize = 13.sp,
                 )
-                if (serviceState.mirroringApp != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Mirroring on car screen: ${serviceState.mirroringApp}",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Button(
-                        onClick = { ProjectionService.returnToClock(context) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Return Car Screen to Clock & Launcher")
-                    }
-                }
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(onClick = { ProjectionService.disconnect(context) }) {
                     Text("Disconnect")
@@ -591,14 +578,98 @@ private fun CompanionScreen(
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = onOpenPreview, modifier = Modifier.fillMaxWidth()) {
-                Text("Preview Car Clock, Web Apps & Launcher")
+                Text("Preview Car Clock, Web Apps & Media")
             }
         }
 
-        // Car Audio Card (streams Web App & mirrored app media audio through car speakers over AAP)
+        // Media Apps & Controls Card (MediaBrowserService / MediaLibraryService + MediaSessionManager)
+        SectionCard(title = "Media Apps & Controls (Car Media Tab)") {
+            Text(
+                "Lists apps that expose Android's MediaBrowserService / MediaLibraryService (library browsing) or active MediaSession controls—never launching apps on your phone screen.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(10.dp))
+
+            val lifecycleOwner = LocalLifecycleOwner.current
+            var sessionAccessEnabled by remember { mutableStateOf(CarMediaNotificationListener.isEnabled(context)) }
+            DisposableEffect(lifecycleOwner) {
+                val obs = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) {
+                        val enabledNow = CarMediaNotificationListener.isEnabled(context)
+                        sessionAccessEnabled = enabledNow
+                        CarMediaHub.refresh(context)
+                        val grantedNow = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (grantedNow && !recordAudioGranted) {
+                            ProjectionService.refreshAudioCapture(context)
+                        }
+                        recordAudioGranted = grantedNow
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(obs)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+            }
+
+            if (sessionAccessEnabled || listenerConnected) {
+                Text(
+                    "Active Media Session Access: Enabled (all active players controllable)",
+                    color = Color(0xFF4ADE80),
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+            } else {
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Enable Active Media Session Access (Notification Access)")
+                }
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "Discovered Media Apps (${mediaApps.size}):",
+                color = Color(0xFFCBD5E1),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            if (mediaApps.isEmpty()) {
+                Text(
+                    text = "No MediaBrowser apps or active sessions found yet.",
+                    color = Color(0xFF64748B),
+                    fontSize = 12.sp,
+                )
+            } else {
+                mediaApps.take(8).forEach { app ->
+                    val caps = listOfNotNull(
+                        "Browse".takeIf { app.canBrowse },
+                        "Playing".takeIf { app.isPlaying } ?: "Session".takeIf { app.hasActiveSession },
+                    ).joinToString(" • ")
+                    Text(
+                        text = "• ${app.label} ($caps)",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (mediaApps.size > 8) {
+                    Text(
+                        text = "…and ${mediaApps.size - 8} more in the car Media tab",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+
+        // Car Audio Card (streams Media & Web App audio through car speakers over AAP)
         SectionCard(title = "Car Audio (Play Through Car Speakers)") {
             Text(
-                "Streams media audio from in-display Web Apps and mirrored apps to your car's speakers over the Android Auto audio channel (48 kHz PCM). Phone speaker volume is muted automatically while connected and restored on disconnect.",
+                "Streams media audio from Media apps and in-display Web Apps to your car's speakers over the Android Auto audio channel (48 kHz PCM). Phone speaker volume is muted automatically while connected and restored on disconnect.",
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
             )
@@ -621,127 +692,39 @@ private fun CompanionScreen(
             }
 
             Spacer(Modifier.height(8.dp))
-            if (serviceState.mirrorAuthorized) {
+            if (serviceState.audioCaptureAuthorized) {
                 Text(
-                    "2. Media Capture (Screen Capture): Authorized",
+                    "2. Media Capture (AudioPlaybackCapture): Authorized",
                     color = Color(0xFF4ADE80),
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Medium,
                 )
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { ProjectionService.clearAudioCapture(context) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Revoke Media Capture")
+                }
             } else {
                 Button(
                     onClick = {
                         val mpm = context.getSystemService(MediaProjectionManager::class.java)
-                        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+                        audioCaptureLauncher.launch(mpm.createScreenCaptureIntent())
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("2. Grant Screen Capture (Required for Car Audio)")
+                    Text("2. Grant Media Capture (Required for Car Audio)")
                 }
             }
 
-            if (recordAudioGranted && serviceState.mirrorAuthorized) {
+            if (recordAudioGranted && serviceState.audioCaptureAuthorized) {
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = if (serviceState.connected) "Status: ${serviceState.audioStatus}" else "Ready — audio will route through car speakers as soon as you connect.",
                     color = Color(0xFFCBD5E1),
                     fontSize = 12.sp,
                 )
-            }
-        }
-
-        // Car-Screen App Mirroring Card (for native Android apps on unrooted Pixel)
-        SectionCard(title = "Car-Screen Phone App Mirroring") {
-            Text(
-                "Shows launched Android apps directly on the car screen via Screen Capture (MediaProjection) with optional Accessibility touch control. Automatically returns to Parked-Only Pause when driving.",
-                color = Color(0xFF94A3B8),
-                fontSize = 12.sp,
-            )
-            Spacer(Modifier.height(10.dp))
-
-            if (serviceState.mirrorAuthorized) {
-                Text(
-                    "1. Screen Capture: Authorized (shared with Car Audio & App Mirroring)",
-                    color = Color(0xFF4ADE80),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = { ProjectionService.clearScreenCapture(context) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Revoke Screen Capture")
-                }
-            } else {
-                Button(
-                    onClick = {
-                        val mpm = context.getSystemService(MediaProjectionManager::class.java)
-                        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("1. Grant Screen Capture for Car Audio & Mirroring")
-                }
-            }
-
-            Spacer(Modifier.height(8.dp))
-            if (touchEnabled) {
-                Text(
-                    "2. Car Touch Control: Enabled (taps & swipes control mirrored apps)",
-                    color = Color(0xFF4ADE80),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            } else {
-                OutlinedButton(
-                    onClick = {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("2. Enable Car Touch Control (Accessibility)")
-                }
-            }
-
-            val lifecycleOwner = LocalLifecycleOwner.current
-            var canDrawOverlays by remember { mutableStateOf(Settings.canDrawOverlays(context)) }
-            DisposableEffect(lifecycleOwner) {
-                val obs = LifecycleEventObserver { _, event ->
-                    if (event == Lifecycle.Event.ON_RESUME) {
-                        canDrawOverlays = Settings.canDrawOverlays(context)
-                        val grantedNow = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-                            PackageManager.PERMISSION_GRANTED
-                        if (grantedNow && !recordAudioGranted) {
-                            ProjectionService.refreshAudioCapture(context)
-                        }
-                        recordAudioGranted = grantedNow
-                    }
-                }
-                lifecycleOwner.lifecycle.addObserver(obs)
-                onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
-            }
-            Spacer(Modifier.height(8.dp))
-            if (canDrawOverlays) {
-                Text(
-                    "3. Background App Launches: Allowed",
-                    color = Color(0xFF4ADE80),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            } else {
-                OutlinedButton(
-                    onClick = {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            Uri.parse("package:${context.packageName}"),
-                        )
-                        runCatching { context.startActivity(intent) }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("3. Allow Background App Launches (Overlay)")
-                }
             }
         }
 

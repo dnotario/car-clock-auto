@@ -103,6 +103,55 @@ internal object CarIcons {
         )
     }
 
+    val MusicNote: ImageVector by lazy {
+        vector(
+            name = "MusicNote",
+            pathData = "M12,3v10.55c-0.59,-0.34 -1.27,-0.55 -2,-0.55 -2.21,0 -4,1.79 -4,4s1.79,4 4,4 4,-1.79 4,-4V7h4V3h-6z",
+        )
+    }
+
+    val PlayArrow: ImageVector by lazy {
+        vector(
+            name = "PlayArrow",
+            pathData = "M8,5v14l11,-7z",
+        )
+    }
+
+    val Pause: ImageVector by lazy {
+        vector(
+            name = "Pause",
+            pathData = "M6,19h4V5H6v14zm8,-14v14h4V5h-4z",
+        )
+    }
+
+    val SkipNext: ImageVector by lazy {
+        vector(
+            name = "SkipNext",
+            pathData = "M6,18l8.5,-6L6,6v12zM16,6v12h2V6h-2z",
+        )
+    }
+
+    val SkipPrevious: ImageVector by lazy {
+        vector(
+            name = "SkipPrevious",
+            pathData = "M6,6h2v12H6zm3.5,6l8.5,6V6z",
+        )
+    }
+
+    val Folder: ImageVector by lazy {
+        vector(
+            name = "Folder",
+            pathData = "M10,4H4c-1.1,0 -1.99,0.9 -1.99,2L2,18c0,1.1 0.9,2 2,2h16c1.1,0 2,-0.9 2,-2V8c0,-1.1 -0.9,-2 -2,-2h-8l-2,-2z",
+        )
+    }
+
+    val ChevronRight: ImageVector by lazy {
+        vector(
+            name = "ChevronRight",
+            pathData = "M10,6L8.59,7.41 13.17,12l-4.58,4.59L10,18l6,-6z",
+        )
+    }
+
     private fun vector(name: String, pathData: String): ImageVector =
         ImageVector.Builder(
             name = name,

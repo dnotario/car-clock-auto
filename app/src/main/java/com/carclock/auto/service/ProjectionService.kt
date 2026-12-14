@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.carclock.auto.AppLog
 import com.carclock.auto.R
+import com.carclock.auto.audio.AudioProjectionHolder
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarClockSession
 import com.carclock.auto.car.CarUiState
@@ -27,7 +28,6 @@ import com.carclock.auto.cert.CertificateStore
 import com.carclock.auto.transport.HeadUnitServer
 import com.carclock.auto.transport.UsbAccessoryTransport
 import com.carclock.auto.ui.MainActivity
-import com.carclock.auto.video.ScreenMirrorController
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -35,7 +35,7 @@ import net.prototux.aare.aap.Transport
 
 /**
  * Foreground service owning the active [CarClockSession], optional [HeadUnitServer],
- * and optional user-authorized [ScreenMirrorController] (`MediaProjection`).
+ * and optional user-authorized [AudioProjectionHolder] (`MediaProjection` for car speaker audio).
  */
 class ProjectionService : Service() {
 
@@ -44,14 +44,13 @@ class ProjectionService : Service() {
         val connected: Boolean = false,
         val serverRunning: Boolean = false,
         val serverLan: Boolean = false,
-        val mirrorAuthorized: Boolean = false,
-        val mirroringApp: String? = null,
+        val audioCaptureAuthorized: Boolean = false,
         val audioStatus: String = "Not connected",
         val carUi: CarUiState = CarUiState(),
     )
 
     private lateinit var certs: CertificateStore
-    private val screenMirror = ScreenMirrorController()
+    private val audioProjection = AudioProjectionHolder()
     private var server: HeadUnitServer? = null
     private var session: CarClockSession? = null
     private var activeUsbAccessory: UsbAccessory? = null
@@ -108,21 +107,17 @@ class ProjectionService : Service() {
                 maybeStopSelf()
             }
 
-            ACTION_SET_SCREEN_CAPTURE -> {
+            ACTION_SET_AUDIO_CAPTURE -> {
                 val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, 0)
                 val data = IntentCompat.getParcelableExtra(intent, EXTRA_PROJECTION_DATA, Intent::class.java)
                 if (data != null) {
-                    enableScreenCapture(resultCode, data)
+                    enableAudioCapture(resultCode, data)
                 }
             }
 
-            ACTION_CLEAR_SCREEN_CAPTURE -> {
-                disableScreenCapture()
+            ACTION_CLEAR_AUDIO_CAPTURE -> {
+                disableAudioCapture()
                 maybeStopSelf()
-            }
-
-            ACTION_RETURN_TO_CLOCK -> {
-                session?.returnToCarClock("notification/phone")
             }
 
             ACTION_REFRESH_AUDIO -> {
@@ -133,7 +128,7 @@ class ProjectionService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun enableScreenCapture(resultCode: Int, data: Intent) {
+    private fun enableAudioCapture(resultCode: Int, data: Intent) {
         try {
             // Android 14+ requires promoting the foreground service to MEDIA_PROJECTION
             // *before* calling MediaProjectionManager.getMediaProjection().
@@ -149,28 +144,28 @@ class ProjectionService : Service() {
                 return
             }
 
-            screenMirror.setProjection(mp) {
+            audioProjection.setProjection(mp) {
                 hasMediaProjectionFgs = false
-                session?.onMirrorAuthorizationChanged(false)
-                updateState { it.copy(mirrorAuthorized = false, mirroringApp = null) }
+                session?.onAudioCaptureAuthorizationChanged(false)
+                updateState { it.copy(audioCaptureAuthorized = false) }
                 startForegroundWithText(_state.value.status)
                 maybeStopSelf()
             }
-            session?.onMirrorAuthorizationChanged(true)
-            updateState { it.copy(mirrorAuthorized = true) }
+            session?.onAudioCaptureAuthorizationChanged(true)
+            updateState { it.copy(audioCaptureAuthorized = true) }
         } catch (e: Exception) {
-            AppLog.e("Failed to enable screen capture", e)
+            AppLog.e("Failed to enable audio capture projection", e)
             hasMediaProjectionFgs = false
             startForegroundWithText(_state.value.status)
-            updateState { it.copy(mirrorAuthorized = false, mirroringApp = null) }
+            updateState { it.copy(audioCaptureAuthorized = false) }
         }
     }
 
-    private fun disableScreenCapture() {
-        session?.onMirrorAuthorizationChanged(false)
-        screenMirror.release()
+    private fun disableAudioCapture() {
+        session?.onAudioCaptureAuthorizationChanged(false)
+        audioProjection.release()
         hasMediaProjectionFgs = false
-        updateState { it.copy(mirrorAuthorized = false, mirroringApp = null) }
+        updateState { it.copy(audioCaptureAuthorized = false) }
         startForegroundWithText(_state.value.status)
     }
 
@@ -237,7 +232,7 @@ class ProjectionService : Service() {
             context = this,
             transport = transport,
             identity = identity,
-            screenMirror = screenMirror,
+            audioProjection = audioProjection,
             listener = object : CarClockSession.Listener {
                 override fun onStatus(status: String) {
                     updateState { it.copy(status = status, connected = true) }
@@ -245,10 +240,6 @@ class ProjectionService : Service() {
 
                 override fun onUiStateChanged(state: CarUiState) {
                     updateState { it.copy(carUi = state) }
-                }
-
-                override fun onMirroringChanged(appLabel: String?) {
-                    updateState { it.copy(mirroringApp = appLabel) }
                 }
 
                 override fun onAudioStatusChanged(status: String) {
@@ -270,7 +261,6 @@ class ProjectionService : Service() {
                         it.copy(
                             status = nextStatus,
                             connected = false,
-                            mirroringApp = null,
                             audioStatus = "Not connected",
                             carUi = CarUiState(),
                         )
@@ -290,7 +280,6 @@ class ProjectionService : Service() {
         updateState {
             it.copy(
                 connected = false,
-                mirroringApp = null,
                 audioStatus = "Not connected",
                 status = if (server != null) "Waiting for head unit" else "Idle",
                 carUi = CarUiState(),
@@ -299,7 +288,7 @@ class ProjectionService : Service() {
     }
 
     private fun maybeStopSelf() {
-        if (session == null && server == null && !screenMirror.isAuthorized) {
+        if (session == null && server == null && !audioProjection.isAuthorized) {
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
         }
@@ -340,34 +329,22 @@ class ProjectionService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val mirroring = _state.value.mirroringApp
-        val contentText = if (mirroring != null) "Mirroring $mirroring on car screen" else status
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(getString(R.string.app_name))
-            .setContentText(contentText)
+            .setContentText(status)
             .setOngoing(true)
             .setContentIntent(openIntent)
-
-        if (mirroring != null) {
-            val returnPi = PendingIntent.getService(
-                this,
-                1,
-                Intent(this, ProjectionService::class.java).setAction(ACTION_RETURN_TO_CLOCK),
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-            )
-            builder.addAction(0, "Return to Clock", returnPi)
-        }
-        return builder.build()
+            .build()
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(usbDetachReceiver) }
         stopSession()
         stopServer()
-        screenMirror.release()
+        audioProjection.release()
         hasMediaProjectionFgs = false
-        _state.value = _state.value.copy(mirrorAuthorized = false, mirroringApp = null)
+        _state.value = _state.value.copy(audioCaptureAuthorized = false)
         super.onDestroy()
     }
 
@@ -379,9 +356,8 @@ class ProjectionService : Service() {
         private const val ACTION_START_SERVER = "com.carclock.auto.START_SERVER"
         private const val ACTION_STOP_SERVER = "com.carclock.auto.STOP_SERVER"
         private const val ACTION_DISCONNECT = "com.carclock.auto.DISCONNECT"
-        private const val ACTION_SET_SCREEN_CAPTURE = "com.carclock.auto.SET_SCREEN_CAPTURE"
-        private const val ACTION_CLEAR_SCREEN_CAPTURE = "com.carclock.auto.CLEAR_SCREEN_CAPTURE"
-        private const val ACTION_RETURN_TO_CLOCK = "com.carclock.auto.RETURN_TO_CLOCK"
+        private const val ACTION_SET_AUDIO_CAPTURE = "com.carclock.auto.SET_AUDIO_CAPTURE"
+        private const val ACTION_CLEAR_AUDIO_CAPTURE = "com.carclock.auto.CLEAR_AUDIO_CAPTURE"
         private const val ACTION_REFRESH_AUDIO = "com.carclock.auto.REFRESH_AUDIO"
         private const val EXTRA_ACCESSORY = "accessory"
         private const val EXTRA_LAN = "lan"
@@ -413,20 +389,16 @@ class ProjectionService : Service() {
             context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_DISCONNECT))
         }
 
-        fun setScreenCapture(context: Context, resultCode: Int, data: Intent) {
+        fun setAudioCapture(context: Context, resultCode: Int, data: Intent) {
             val i = Intent(context, ProjectionService::class.java)
-                .setAction(ACTION_SET_SCREEN_CAPTURE)
+                .setAction(ACTION_SET_AUDIO_CAPTURE)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_PROJECTION_DATA, data)
             context.startService(i)
         }
 
-        fun clearScreenCapture(context: Context) {
-            context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_CLEAR_SCREEN_CAPTURE))
-        }
-
-        fun returnToClock(context: Context) {
-            context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_RETURN_TO_CLOCK))
+        fun clearAudioCapture(context: Context) {
+            context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_CLEAR_AUDIO_CAPTURE))
         }
 
         fun refreshAudioCapture(context: Context) {

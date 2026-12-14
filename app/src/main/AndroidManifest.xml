@@ -11,15 +11,20 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <uses-feature android:name="android.hardware.usb.accessory" android:required="false" />
 
-    <!-- Required on Android 11+ (API 30+) to list launchable apps installed on the phone's home screen. -->
+    <!-- Required on Android 11+ (API 30+) to discover installed WebAPKs and MediaBrowserService / MediaLibraryService apps. -->
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.media.browse.MediaBrowserService" />
+        </intent>
+        <intent>
+            <action android:name="androidx.media3.session.MediaLibraryService" />
         </intent>
     </queries>
 
@@ -74,17 +79,15 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice|mediaProjection" />
 
+        <!-- Optional notification listener enabling MediaSessionManager active-session controls on the car screen. -->
         <service
-            android:name=".launcher.CarTouchAccessibilityService"
-            android:exported="false"
-            android:label="@string/car_touch_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:name=".media.CarMediaNotificationListener"
+            android:exported="true"
+            android:label="@string/car_media_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
+                <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice.accessibilityservice"
-                android:resource="@xml/car_touch_accessibility" />
         </service>
     </application>
 </manifest>

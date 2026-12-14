@@ -47,7 +47,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.car.CarUiState
-import com.carclock.auto.launcher.AppLauncherRepository
 import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.launcher.WebAppStore.WebApp
 import kotlinx.coroutines.delay
@@ -68,16 +67,14 @@ private enum class ClockStyle { DIGITAL, ANALOG }
  *
  * - When parked (`!state.drivingRestricted`): renders a 3-page swipeable experience:
  *   Page 0 = Clock (Digital/Analog), Page 1 = First-class Web Apps / PWAs (embedded WebView
- *   running natively inside the car VirtualDisplay), Page 2 = Phone App Launcher (mirroring onto
- *   the car screen when Screen Capture is authorized).
+ *   running natively inside the car VirtualDisplay), Page 2 = Media Apps & Controls (discovered
+ *   via Android's `MediaBrowserService` / `MediaLibraryService` and `MediaSessionManager`).
  * - When driving (`state.drivingRestricted`): closes/pauses active web media and locks to a
  *   distraction-free notice until parked.
  */
 @Composable
 fun ClockCarScreen(
     state: CarUiState,
-    mirrorAuthorized: Boolean = false,
-    onLaunchPhoneApp: ((AppLauncherRepository.LaunchableApp) -> AppLauncherRepository.LaunchResult)? = null,
     onExitToCar: (() -> Unit)? = null,
 ) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -151,8 +148,6 @@ fun ClockCarScreen(
                             style = style,
                             use24Hour = use24Hour,
                             showSeconds = showSeconds,
-                            mirrorAuthorized = mirrorAuthorized,
-                            onLaunchPhoneApp = onLaunchPhoneApp,
                             onOpenWebApp = { WebAppStore.openOnCarScreen(it) },
                             onToggleStyle = {
                                 style = if (style == ClockStyle.DIGITAL) ClockStyle.ANALOG else ClockStyle.DIGITAL
@@ -177,8 +172,6 @@ private fun ParkedClockView(
     style: ClockStyle,
     use24Hour: Boolean,
     showSeconds: Boolean,
-    mirrorAuthorized: Boolean,
-    onLaunchPhoneApp: ((AppLauncherRepository.LaunchableApp) -> AppLauncherRepository.LaunchResult)?,
     onOpenWebApp: (WebApp) -> Unit,
     onToggleStyle: () -> Unit,
     onToggle24Hour: () -> Unit,
@@ -192,7 +185,7 @@ private fun ParkedClockView(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Unified top bar: status badges, 3-page switcher (Clock | Web | Apps), and Exit button
+        // Unified top bar: status badges, 3-page switcher (Clock | Web | Media), and Exit button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -241,7 +234,7 @@ private fun ParkedClockView(
             }
         }
 
-        // Swipeable main area: Page 0 = Clock, Page 1 = Web Apps (PWAs), Page 2 = Phone Apps
+        // Swipeable main area: Page 0 = Clock, Page 1 = Web Apps (PWAs), Page 2 = Media Apps
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
@@ -318,12 +311,9 @@ private fun ParkedClockView(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                else -> AppLauncherPage(
+                else -> MediaAppsPage(
                     palette = palette,
                     compact = compact,
-                    mirrorAuthorized = mirrorAuthorized,
-                    onLaunchPhoneApp = onLaunchPhoneApp,
-                    onOpenWebApp = onOpenWebApp,
                     modifier = Modifier.fillMaxSize(),
                 )
             }
@@ -349,8 +339,8 @@ private fun ParkedClockView(
             Spacer(Modifier.width(6.dp))
             Text(
                 text = when (pagerState.currentPage) {
-                    0 -> "Swipe left for Web Apps & Phone Apps"
-                    1 -> "Swipe for Clock or Phone Apps"
+                    0 -> "Swipe left for Web Apps & Media"
+                    1 -> "Swipe for Clock or Media Apps"
                     else -> "Swipe right for Web Apps & Clock"
                 },
                 color = palette.secondaryText,
@@ -394,8 +384,8 @@ private fun CarPageSwitcher(
             onClick = { onSelectPage(1) },
         )
         CarPageTab(
-            label = "Apps",
-            icon = CarIcons.Apps,
+            label = "Media",
+            icon = CarIcons.MusicNote,
             selected = currentPage == 2,
             palette = palette,
             compact = compact,
