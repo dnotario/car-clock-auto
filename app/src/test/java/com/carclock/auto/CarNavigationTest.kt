@@ -89,4 +89,13 @@ class CarNavigationTest {
             CarNavHub.toBridgeScript(coordReq),
         )
     }
+
+    @Test
+    fun navHubExtractsCleanDestinationFromVoiceTranscripts() {
+        assertEquals("Pike Place Market", CarNavHub.extractDestinationQuery("Navigate to Pike Place Market."))
+        assertEquals("nearest Starbucks", CarNavHub.extractDestinationQuery("Please take me to nearest Starbucks?"))
+        assertEquals("Golden Gate Bridge", CarNavHub.extractDestinationQuery("Hey car, drive me to Golden Gate Bridge!"))
+        assertEquals("Space Needle", CarNavHub.extractDestinationQuery("Find Space Needle"))
+        assertEquals("123 Main Street", CarNavHub.extractDestinationQuery("  123   Main Street. "))
+    }
 }

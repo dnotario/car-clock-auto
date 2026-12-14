@@ -628,14 +628,14 @@ private fun CompanionScreen(
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = onOpenPreview, modifier = Modifier.fillMaxWidth()) {
-                Text("Preview Car Clock, Nav, Web, Media & Messages")
+                Text("Open Car UI / 3D Navigation Preview")
             }
         }
 
-        // 3D Navigation (Car Nav Tab) Card
-        SectionCard(title = "3D Navigation (Car Nav Tab)") {
+        // 3D Navigation (Default Car Tab) Card
+        SectionCard(title = "3D Navigation (Default Car Tab)") {
             Text(
-                "Projects the bundled Drive3D Three.js map directly onto the car screen (Nav tab, stays active while driving) with live phone GPS, Day/Night sync, and Satellite Hybrid mode.",
+                "Opens directly on Drive3D Three.js maps (stays live while driving) with live phone GPS, Day/Night sync, Satellite Hybrid mode, and hands-free Car Mic + Gemini Nano voice destination search.",
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
             )
