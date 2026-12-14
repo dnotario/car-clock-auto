@@ -288,8 +288,8 @@ function addTexturedRoadRibbon(builder, pts, width, y) {
   }
 }
 
-/** Stamp a crisp Apple Maps DCE zebra crosswalk + stop bar across an intersection arm (upward CCW winding) */
-function addZebraCrosswalk(builder, jx, jz, dirX, dirZ, roadWidth, setbackDist, y) {
+/** Stamp a crisp Apple Maps DCE zebra crosswalk, stop bar & approaching lane arrow (exact upward CCW winding) */
+function addZebraCrosswalk(builder, jx, jz, dirX, dirZ, roadWidth, setbackDist, armLen, y) {
   const perpX = -dirZ;
   const perpZ = dirX;
   const usableW = roadWidth * 0.8;
@@ -301,7 +301,7 @@ function addZebraCrosswalk(builder, jx, jz, dirX, dirZ, roadWidth, setbackDist, 
   const cx = jx + dirX * setbackDist;
   const cz = jz + dirZ * setbackDist;
 
-  // Upward CCW quad helper: (a, d, c, b) since perp x dir = +Y in right-handed XZ
+  // Upward CCW quad helper (since perp x dir = +Y in right-handed XZ)
   const pushUpQuad = (px, pz, hw, hl) => {
     const ax = px - perpX * hw - dirX * hl;
     const az = pz - perpZ * hw - dirZ * hl;
@@ -320,10 +320,76 @@ function addZebraCrosswalk(builder, jx, jz, dirX, dirZ, roadWidth, setbackDist, 
     pushUpQuad(cx + perpX * off, cz + perpZ * off, stripeW * 0.5, stripeLen * 0.5);
   }
 
-  // Crisp white stop bar on the right-hand approaching lane just behind the crosswalk
-  const stopX = jx + dirX * (setbackDist + stripeLen * 0.5 + 1.15) + perpX * (roadWidth * 0.21);
-  const stopZ = jz + dirZ * (setbackDist + stripeLen * 0.5 + 1.15) + perpZ * (roadWidth * 0.21);
+  // Right-hand approaching lane offset (-perp is right-hand side when traveling along -dir toward junction)
+  const laneOff = -roadWidth * 0.22;
+
+  // Crisp white stop bar just behind the crosswalk
+  const stopDist = setbackDist + stripeLen * 0.5 + 1.15;
+  const stopX = jx + dirX * stopDist + perpX * laneOff;
+  const stopZ = jz + dirZ * stopDist + perpZ * laneOff;
   pushUpQuad(stopX, stopZ, roadWidth * 0.21, 0.26);
+
+  // Apple Maps DCE road-painted approaching lane arrow (pointing toward junction along -dir)
+  if (roadWidth >= 8.2 && armLen >= stopDist + 7.2) {
+    const arrDist = stopDist + 4.4;
+    const ax = jx + dirX * arrDist + perpX * laneOff;
+    const az = jz + dirZ * arrDist + perpZ * laneOff;
+    // Arrow shaft
+    pushUpQuad(ax + dirX * 0.55, az + dirZ * 0.55, 0.22, 1.05);
+    // Arrowhead pointing along -dir (tip -> wingL -> wingR has exact +Y normal)
+    const tipX = ax - dirX * 1.55;
+    const tipZ = az - dirZ * 1.55;
+    const wingBaseX = ax - dirX * 0.35;
+    const wingBaseZ = az - dirZ * 0.35;
+    const wingW = 0.68;
+    builder.addTri(
+      tipX, y, tipZ,
+      wingBaseX + perpX * wingW, y, wingBaseZ + perpZ * wingW,
+      wingBaseX - perpX * wingW, y, wingBaseZ - perpZ * wingW,
+      0, 1, 0
+    );
+  }
+}
+
+/** Build sleek minimal architectural L-arm traffic signal / streetlamp pole geometry */
+function buildStreetLampGeo() {
+  const parts = [];
+  const pushPart = (geo, tx, ty, tz, rx = 0, rz = 0) => {
+    const g = geo.index ? geo.toNonIndexed() : geo;
+    const m = new THREE.Matrix4().compose(
+      new THREE.Vector3(tx, ty, tz),
+      new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, 0, rz)),
+      new THREE.Vector3(1, 1, 1)
+    );
+    g.applyMatrix4(m);
+    g.computeVertexNormals();
+    parts.push(g);
+  };
+  // Tapered vertical mast (5.8m tall)
+  pushPart(new THREE.CylinderGeometry(0.08, 0.14, 5.8, 6), 0, 2.9, 0);
+  // Base pedestal collar
+  pushPart(new THREE.CylinderGeometry(0.22, 0.26, 0.45, 6), 0, 0.22, 0);
+  // Horizontal cantilever arm reaching over lane
+  pushPart(new THREE.CylinderGeometry(0.06, 0.08, 2.4, 6), 1.15, 5.65, 0, 0, Math.PI / 2);
+  // Sleek luminaire / signal housing head
+  pushPart(new THREE.BoxGeometry(0.65, 0.18, 0.32), 2.15, 5.56, 0);
+
+  let total = 0;
+  for (const g of parts) total += g.getAttribute('position').count;
+  const pos = new Float32Array(total * 3);
+  const norm = new Float32Array(total * 3);
+  let off = 0;
+  for (const g of parts) {
+    pos.set(g.getAttribute('position').array, off * 3);
+    norm.set(g.getAttribute('normal').array, off * 3);
+    off += g.getAttribute('position').count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.computeBoundingSphere();
+  return out;
 }
 
 /** Exact 2D segment-segment intersection on XZ plane (returns { x, z, t, u } or null) */
@@ -404,6 +470,7 @@ export class TileWorld {
       palmTrunk: palm.trunk,
       palmCanopy: palm.canopy,
       shadow: shadowGeo,
+      streetLamp: buildStreetLampGeo(),
     };
 
     const tsc = document.createElement('canvas');
@@ -416,6 +483,18 @@ export class TileWorld {
     tg.addColorStop(1, 'rgba(15, 25, 20, 0)');
     tctx.fillStyle = tg;
     tctx.fillRect(0, 0, 64, 64);
+
+    // Warm golden-amber radial streetlight pool texture for Night Mode intersections
+    const lpc = document.createElement('canvas');
+    lpc.width = 128;
+    lpc.height = 128;
+    const lpctx = lpc.getContext('2d');
+    const lpg = lpctx.createRadialGradient(64, 64, 4, 64, 64, 60);
+    lpg.addColorStop(0, 'rgba(255, 205, 118, 0.42)');
+    lpg.addColorStop(0.45, 'rgba(255, 182, 82, 0.16)');
+    lpg.addColorStop(1, 'rgba(255, 160, 60, 0)');
+    lpctx.fillStyle = lpg;
+    lpctx.fillRect(0, 0, 128, 128);
 
     this.materials = {
       ground: new THREE.MeshBasicMaterial({ color: theme.groundColor }),
@@ -433,6 +512,16 @@ export class TileWorld {
         map: new THREE.CanvasTexture(tsc),
         transparent: true,
         depthWrite: false,
+      }),
+      streetLamp: new THREE.MeshLambertMaterial({
+        color: theme.isDark ? 0x62738c : 0x6d7682,
+      }),
+      nightLampPool: new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(lpc),
+        transparent: true,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        visible: Boolean(theme.isDark),
       }),
       sidewalk: new THREE.MeshBasicMaterial({ color: theme.sidewalkColor }),
       curb: new THREE.MeshBasicMaterial({ color: theme.curbColor }),
@@ -482,6 +571,7 @@ export class TileWorld {
     this.materials.roadJunction.visible = !this.satelliteMode;
     this.materials.crosswalk.visible = !this.satelliteMode;
     this.materials.buildingShadow.visible = !this.satelliteMode;
+    this.materials.nightLampPool.visible = !this.satelliteMode && Boolean(this.theme.isDark);
 
     // Make 3D buildings softly translucent architectural silhouettes in Satellite Hybrid mode
     const op = this.satelliteMode ? 0.48 : 1.0;
@@ -503,6 +593,8 @@ export class TileWorld {
     this.parkMat.uniforms.uFogFar.value = theme.fogFar;
     this.materials.parkPath.color.setHex(theme.parkPathColor);
     this.materials.treeTrunk.color.setHex(theme.treeTrunk);
+    this.materials.streetLamp.color.setHex(theme.isDark ? 0x62738c : 0x6d7682);
+    this.materials.nightLampPool.visible = !this.satelliteMode && Boolean(theme.isDark);
     this.materials.sidewalk.color.setHex(theme.sidewalkColor);
     this.materials.curb.color.setHex(theme.curbColor);
     this.materials.roadJunction.color.setHex(theme.roadJunctionAsphalt);
@@ -896,6 +988,7 @@ export class TileWorld {
 
     // Collect car road segments for exact 2D segment-segment street crossing detection
     const roadSegments = [];
+    const majorPolylines = [];
     let polyIdCounter = 0;
 
     if (transLayer) {
@@ -927,6 +1020,9 @@ export class TileWorld {
           }
 
           minimapRoads.push({ pts, tier: spec.tier });
+          if (!isBridge && spec.width >= 8.4 && cls !== 'motorway') {
+            majorPolylines.push({ pts, width: spec.width, polyId });
+          }
 
           let roadY = 0.09 + bridgeY;
           if (spec.tier === 'highway') {
@@ -1033,11 +1129,17 @@ export class TileWorld {
       }
     }
 
-    // Build clean unmarked asphalt junction pads & Apple Maps DCE zebra crosswalks!
+    // Build clean unmarked asphalt junction pads, zebra crosswalks, lane arrows & intersection signal/lamp spots!
+    const lampSpots = [];
+    const lampPoolSpots = [];
     for (const j of junctions.values()) {
       if (j.arms.length < 3) continue; // True 3-way or 4-way intersection!
       const padRadius = j.maxWidth * 0.6;
       addRoundCap(junctionBuilder, j.x, j.z, padRadius, j.y + 0.016, 14);
+
+      if (j.maxWidth >= 8.4 && lampPoolSpots.length < 80) {
+        lampPoolSpots.push({ x: j.x, z: j.z, y: j.y + 0.025, radius: j.maxWidth * 2.5 });
+      }
 
       // Deduplicate approaching arms by angle bucket (~34 deg)
       const stampedAngles = [];
@@ -1064,8 +1166,19 @@ export class TileWorld {
           arm.dz,
           arm.width,
           padRadius + 1.5,
+          arm.len,
           j.y + 0.032
         );
+
+        // Place sleek L-arm traffic signal / streetlamp poles at two opposite sidewalk corners
+        if (j.maxWidth >= 9.0 && stampedAngles.length <= 2 && lampSpots.length < 110) {
+          const perpX = -arm.dz;
+          const perpZ = arm.dx;
+          const poleX = j.x + arm.dx * (padRadius + 1.1) - perpX * (arm.width * 0.5 + 1.15);
+          const poleZ = j.z + arm.dz * (padRadius + 1.1) - perpZ * (arm.width * 0.5 + 1.15);
+          const rotY = Math.atan2(-(j.z - poleZ), j.x - poleX);
+          lampSpots.push({ x: poleX, z: poleZ, rotY });
+        }
       }
     }
 
@@ -1206,8 +1319,8 @@ export class TileWorld {
       }
     }
 
-    // 4b. APPLE MAPS BOULEVARD SIDEWALK TREES & WATERFRONT PALMS (collision-checked against buildings & roads)
-    const MAX_STREET_TREES = 95;
+    // 4b. APPLE MAPS BOULEVARD SIDEWALK TREES & WATERFRONT PALMS (walks full curved polylines cleanly)
+    const MAX_STREET_TREES = 240;
     let streetTreesAdded = 0;
     const junctionList = Array.from(junctions.values()).filter((j) => j.arms.length >= 3);
     const pointHitsBuilding = (px, pz) => {
@@ -1224,65 +1337,81 @@ export class TileWorld {
         const t = Math.max(0, Math.min(1, ((px - s.ax) * s.ux + (pz - s.az) * s.uz) / s.len));
         const cx = s.ax + s.ux * s.len * t;
         const cz = s.az + s.uz * s.len * t;
-        const clearance = s.width * 0.5 + 1.4;
+        const clearance = s.width * 0.5 + 1.3;
         if ((px - cx) * (px - cx) + (pz - cz) * (pz - cz) < clearance * clearance) return true;
       }
       return false;
     };
 
-    for (let i = 0; i < roadSegments.length && streetTreesAdded < MAX_STREET_TREES; i++) {
-      const s = roadSegments[i];
-      if (s.width < 8.4 || s.len < 22) continue; // Only major avenues & waterfront boulevards
-      const perpX = -s.uz;
-      const perpZ = s.ux;
-      const sideOffset = s.width * 0.5 + 2.05;
+    // Prioritize wider boulevards (trunk / primary like The Embarcadero & Market St) first!
+    majorPolylines.sort((a, b) => b.width - a.width);
+    const TREE_STEP = 25;
 
-      for (let d = 14; d < s.len - 14 && streetTreesAdded < MAX_STREET_TREES; d += 26) {
-        const bx = s.ax + s.ux * d;
-        const bz = s.az + s.uz * d;
-        for (const side of [-1, 1]) {
-          if (streetTreesAdded >= MAX_STREET_TREES) break;
-          const px = bx + perpX * sideOffset * side;
-          const pz = bz + perpZ * sideOffset * side;
+    for (let pIdx = 0; pIdx < majorPolylines.length && streetTreesAdded < MAX_STREET_TREES; pIdx++) {
+      const poly = majorPolylines[pIdx];
+      const sideOffset = poly.width * 0.5 + 2.15;
+      let accum = 12;
 
-          // Keep intersections & crosswalks clear
-          let nearJunc = false;
-          for (let j = 0; j < junctionList.length; j++) {
-            const dx = junctionList[j].x - px;
-            const dz = junctionList[j].z - pz;
-            if (dx * dx + dz * dz < 14 * 14) {
-              nearJunc = true;
-              break;
+      for (let k = 0; k < poly.pts.length - 1 && streetTreesAdded < MAX_STREET_TREES; k++) {
+        const a = poly.pts[k];
+        const b = poly.pts[k + 1];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const segLen = Math.hypot(dx, dz);
+        if (segLen < 0.5) continue;
+        const ux = dx / segLen;
+        const uz = dz / segLen;
+        const perpX = -uz;
+        const perpZ = ux;
+
+        while (accum <= segLen && streetTreesAdded < MAX_STREET_TREES) {
+          const bx = a.x + ux * accum;
+          const bz = a.z + uz * accum;
+
+          for (const side of [-1, 1]) {
+            if (streetTreesAdded >= MAX_STREET_TREES) break;
+            const px = bx + perpX * sideOffset * side;
+            const pz = bz + perpZ * sideOffset * side;
+
+            let nearJunc = false;
+            for (let j = 0; j < junctionList.length; j++) {
+              const jdx = junctionList[j].x - px;
+              const jdz = junctionList[j].z - pz;
+              if (jdx * jdx + jdz * jdz < 13.5 * 13.5) {
+                nearJunc = true;
+                break;
+              }
             }
-          }
-          if (nearJunc) continue;
-          if (pointHitsBuilding(px, pz)) continue;
-          if (pointHitsRoad(px, pz, s.polyId)) continue;
+            if (nearJunc) continue;
+            if (pointHitsBuilding(px, pz)) continue;
+            if (pointHitsRoad(px, pz, poly.polyId)) continue;
 
-          // Ensure comfortable spacing from any park or street tree
-          let tooClose = false;
-          for (let t = 0; t < treeSpots.length; t++) {
-            const dx = treeSpots[t].x - px;
-            const dz = treeSpots[t].z - pz;
-            if (dx * dx + dz * dz < 12 * 12) {
-              tooClose = true;
-              break;
+            let tooClose = false;
+            for (let t = 0; t < treeSpots.length; t++) {
+              const tdx = treeSpots[t].x - px;
+              const tdz = treeSpots[t].z - pz;
+              if (tdx * tdx + tdz * tdz < 11.5 * 11.5) {
+                tooClose = true;
+                break;
+              }
             }
-          }
-          if (tooClose) continue;
+            if (tooClose) continue;
 
-          const h = coordHash(px * 1.3, pz * 1.7);
-          const coastal = isNearCoast(px, pz, 135);
-          const species = coastal ? 'palm' : 'deciduous';
-          treeSpots.push({
-            x: px,
-            z: pz,
-            scale: species === 'palm' ? 0.92 + h * 0.25 : 0.66 + h * 0.20,
-            seed: h,
-            species,
-          });
-          streetTreesAdded++;
+            const h = coordHash(px * 1.3, pz * 1.7);
+            const coastal = isNearCoast(px, pz, 145);
+            const species = coastal ? 'palm' : 'deciduous';
+            treeSpots.push({
+              x: px,
+              z: pz,
+              scale: species === 'palm' ? 0.96 + h * 0.28 : 0.68 + h * 0.22,
+              seed: h,
+              species,
+            });
+            streetTreesAdded++;
+          }
+          accum += TREE_STEP;
         }
+        accum -= segLen;
       }
     }
 
@@ -1467,6 +1596,47 @@ export class TileWorld {
     addMesh(roadHighwayBuilder, this.materials.roadHighway);
     addMesh(junctionBuilder, this.materials.roadJunction);
     addMesh(crosswalkBuilder, this.materials.crosswalk);
+
+    // Sleek minimal L-arm traffic signal / streetlamp poles & warm amber Night Mode intersection glow pools
+    if (lampSpots.length > 0) {
+      const lampInst = new THREE.InstancedMesh(
+        this.sharedTreeGeos.streetLamp,
+        this.materials.streetLamp,
+        lampSpots.length
+      );
+      lampInst.userData.sharedGeo = true;
+      const lDummy = new THREE.Object3D();
+      for (let i = 0; i < lampSpots.length; i++) {
+        lDummy.position.set(lampSpots[i].x, 0.04, lampSpots[i].z);
+        lDummy.rotation.set(0, lampSpots[i].rotY, 0);
+        lDummy.scale.set(1, 1, 1);
+        lDummy.updateMatrix();
+        lampInst.setMatrixAt(i, lDummy.matrix);
+      }
+      lampInst.instanceMatrix.needsUpdate = true;
+      tileGroup.add(lampInst);
+    }
+
+    if (lampPoolSpots.length > 0) {
+      const poolInst = new THREE.InstancedMesh(
+        this.sharedTreeGeos.shadow,
+        this.materials.nightLampPool,
+        lampPoolSpots.length
+      );
+      poolInst.userData.sharedGeo = true;
+      poolInst.renderOrder = 4;
+      const pDummy = new THREE.Object3D();
+      for (let i = 0; i < lampPoolSpots.length; i++) {
+        const s = lampPoolSpots[i];
+        pDummy.position.set(s.x, s.y + 0.015, s.z);
+        pDummy.rotation.set(0, 0, 0);
+        pDummy.scale.set(s.radius, 1, s.radius);
+        pDummy.updateMatrix();
+        poolInst.setMatrixAt(i, pDummy.matrix);
+      }
+      poolInst.instanceMatrix.needsUpdate = true;
+      tileGroup.add(poolInst);
+    }
 
     const bShadowMesh = addMesh(buildingShadowBuilder, this.materials.buildingShadow);
     if (bShadowMesh) bShadowMesh.renderOrder = 3;
