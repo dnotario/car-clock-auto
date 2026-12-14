@@ -12,7 +12,15 @@ import {
   createTreeCanopyMaterial,
   createWaterMaterial,
 } from './themes.js';
-import { buildConiferTreeGeos, buildDeciduousTreeGeos, buildPalmTreeGeos } from './trees.js';
+import {
+  buildConiferTreeGeos,
+  buildDeciduousTreeGeos,
+  buildDesertTreeGeos,
+  buildPalmTreeGeos,
+  buildPnwFirTreeGeos,
+  getRegionalBiome,
+  pickBiomeSpecies,
+} from './trees.js';
 
 const TILE_ZOOM = 14;
 const TILE_RADIUS = 1; // 3x3 z14 grid (~2.5km x 2.5km)
@@ -630,19 +638,25 @@ export class TileWorld {
     this.parkMat = createParkMaterial(theme);
     this.roadTextures = createRoadTextures(theme);
 
-    // Sculpted botanical tree geometries (6-lobe deciduous + 4-tier conifer + California waterfront palm)
+    // 5 sculpted regional botanical tree geometries (PNW Fir, Broadleaf Deciduous, Cypress, Coastal Palm, Desert Mesquite)
     const dec = buildDeciduousTreeGeos();
+    const fir = buildPnwFirTreeGeos();
     const con = buildConiferTreeGeos();
     const palm = buildPalmTreeGeos();
+    const desert = buildDesertTreeGeos();
     const shadowGeo = new THREE.PlaneGeometry(1, 1);
     shadowGeo.rotateX(-Math.PI / 2);
     this.sharedTreeGeos = {
       decTrunk: dec.trunk,
       decCanopy: dec.canopy,
+      firTrunk: fir.trunk,
+      firCanopy: fir.canopy,
       conTrunk: con.trunk,
       conCanopy: con.canopy,
       palmTrunk: palm.trunk,
       palmCanopy: palm.canopy,
+      desertTrunk: desert.trunk,
+      desertCanopy: desert.canopy,
       shadow: shadowGeo,
       streetLamp: buildStreetLampGeo(),
     };
@@ -850,10 +864,13 @@ export class TileWorld {
     tu.uFogNear.value = theme.fogNear;
     tu.uFogFar.value = theme.fogFar;
 
-    // Retint instanced tree colors for new theme palette
-    const treeColors = theme.treePalette.map((h) => new THREE.Color(h));
+    // Retint instanced tree colors using each tile's authentic regional biome Day/Night palette
     for (const entry of this.tiles.values()) {
       if (!entry.treeInsts) continue;
+      const hexList = entry.biome
+        ? (theme.isDark ? entry.biome.nightPalette : entry.biome.dayPalette)
+        : theme.treePalette;
+      const treeColors = hexList.map((h) => new THREE.Color(h));
       for (const inst of entry.treeInsts) {
         for (let i = 0; i < inst.count; i++) {
           inst.setColorAt(i, treeColors[i % treeColors.length]);
@@ -1141,7 +1158,11 @@ export class TileWorld {
       }
     }
 
-    // 2. LUSH APPLE MAPS PARKS & SCULPTED BOTANICAL TREE GROVES (strictly point-in-polygon verified)
+    // 2. LUSH APPLE MAPS PARKS & REGIONAL BIOME BOTANICAL TREE GROVES (strictly point-in-polygon verified)
+    const tileCenter = tilePointToLatLon(tx, ty, z, 0.5, 0.5, 1);
+    const biome = getRegionalBiome(tileCenter.lat, tileCenter.lon);
+    entry.biome = biome;
+
     const treeSpots = [];
     const MAX_PARK_TREES = 280;
     const pointInPoly = (px, pz, ring) => {
@@ -1198,11 +1219,12 @@ export class TileWorld {
                 }
                 if (tooClose) continue;
                 const coastal = isNearCoast(px, pz, 130);
-                const species = coastal && h2 > 0.72 ? 'palm' : h2 > 0.74 ? 'conifer' : 'deciduous';
+                const species = pickBiomeSpecies(biome, 'park', h2, coastal);
+                const baseScale = species === 'palm' ? 0.92 + h1 * 0.32 : 0.96 + h1 * 0.56;
                 treeSpots.push({
                   x: px,
                   z: pz,
-                  scale: species === 'palm' ? 0.92 + h1 * 0.32 : 1.0 + h1 * 0.62,
+                  scale: baseScale * biome.parkScaleMult,
                   seed: h2,
                   species,
                 });
@@ -1709,11 +1731,17 @@ export class TileWorld {
 
             const h = coordHash(px * 1.3, pz * 1.7);
             const coastal = isNearCoast(px, pz, 145);
-            const species = coastal ? 'palm' : 'deciduous';
+            const species = pickBiomeSpecies(biome, 'street', h, coastal);
+            const baseScale =
+              species === 'palm'
+                ? 0.96 + h * 0.28
+                : species === 'pnwFir'
+                  ? 0.82 + h * 0.30
+                  : 0.68 + h * 0.22;
             treeSpots.push({
               x: px,
               z: pz,
-              scale: species === 'palm' ? 0.96 + h * 0.28 : 0.68 + h * 0.22,
+              scale: baseScale * biome.streetScaleMult,
               seed: h,
               species,
             });
@@ -1851,12 +1879,15 @@ export class TileWorld {
     addMesh(parkBuilder, this.materials.park);
     addMesh(parkPathBuilder, this.materials.parkPath);
 
-    // Instantiate Sculpted Deciduous, Conifer & Waterfront Palm Botanical Trees
+    // Instantiate All 5 Sculpted Regional Botanical Tree Species with Authentic Biome Foliage Palette
     if (treeSpots.length > 0) {
-      const decSpots = treeSpots.filter((t) => t.species === 'deciduous' || (!t.species && !t.isConifer));
-      const conSpots = treeSpots.filter((t) => t.species === 'conifer' || t.isConifer);
+      const decSpots = treeSpots.filter((t) => t.species === 'deciduous');
+      const firSpots = treeSpots.filter((t) => t.species === 'pnwFir');
+      const conSpots = treeSpots.filter((t) => t.species === 'cypress' || t.species === 'conifer');
       const palmSpots = treeSpots.filter((t) => t.species === 'palm');
-      const palette = this.theme.treePalette.map((h) => new THREE.Color(h));
+      const desertSpots = treeSpots.filter((t) => t.species === 'desert');
+      const hexPalette = this.theme.isDark ? biome.nightPalette : biome.dayPalette;
+      const palette = hexPalette.map((h) => new THREE.Color(h));
       const dummy = new THREE.Object3D();
 
       const buildTreeGroup = (spots, trunkGeo, canopyGeo, shadowScale = 6.4) => {
@@ -1896,8 +1927,10 @@ export class TileWorld {
       };
 
       buildTreeGroup(decSpots, this.sharedTreeGeos.decTrunk, this.sharedTreeGeos.decCanopy, 6.4);
-      buildTreeGroup(conSpots, this.sharedTreeGeos.conTrunk, this.sharedTreeGeos.conCanopy, 5.2);
+      buildTreeGroup(firSpots, this.sharedTreeGeos.firTrunk, this.sharedTreeGeos.firCanopy, 5.4);
+      buildTreeGroup(conSpots, this.sharedTreeGeos.conTrunk, this.sharedTreeGeos.conCanopy, 5.0);
       buildTreeGroup(palmSpots, this.sharedTreeGeos.palmTrunk, this.sharedTreeGeos.palmCanopy, 5.6);
+      buildTreeGroup(desertSpots, this.sharedTreeGeos.desertTrunk, this.sharedTreeGeos.desertCanopy, 6.2);
     }
 
     addMesh(sidewalkBuilder, this.materials.sidewalk);

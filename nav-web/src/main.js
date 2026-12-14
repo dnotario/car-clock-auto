@@ -184,7 +184,11 @@ let activeDest = null; // { lat, lon, name, subtitle }
 let activeAlongCat = null;
 
 let activeThemeKey =
-  snapshotMode === 'night' || snapshotMode === 'interchange' ? 'night' : 'day';
+  urlParams.get('theme') === 'day'
+    ? 'day'
+    : urlParams.get('theme') === 'night' || snapshotMode === 'night' || snapshotMode === 'interchange'
+      ? 'night'
+      : 'day';
 let activeTheme = THEMES[activeThemeKey];
 let cameraModeIdx = snapshotMode === 'interchange' ? 2 : 0;
 let simSpeedIdx = 1;
