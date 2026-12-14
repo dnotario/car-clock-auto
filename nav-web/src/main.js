@@ -1,36 +1,37 @@
 import './style.css';
 import * as THREE from 'three';
-import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
-import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { LocalProjection, formatDistance, formatDuration } from './geo.js';
 import { THEMES, createSkyDome } from './themes.js';
 import { TileWorld } from './tileWorld.js';
 import { HeroVehicle } from './vehicle.js';
 import { RouteRenderer } from './routeRenderer.js';
-import { TrafficManager } from './traffic.js';
 import { NavEngine } from './navEngine.js';
 import { TacticalMinimap } from './minimap.js';
 
 const PRESET_CITIES = {
-  miami: { lat: 25.7781, lon: -80.1304, label: 'Ocean Drive, Miami', destLat: 25.7907, destLon: -80.1300, destName: 'Lincoln Road' },
-  sf: { lat: 37.7897, lon: -122.4014, label: 'San Francisco, CA', destLat: 37.8024, destLon: -122.4058, destName: 'Coit Tower' },
-  nyc: { lat: 40.7580, lon: -73.9855, label: 'Manhattan, NYC', destLat: 40.7484, destLon: -73.9857, destName: 'Empire State Bldg' },
+  sf: { lat: 37.7897, lon: -122.4014, label: 'San Francisco', destLat: 37.8024, destLon: -122.4058, destName: 'Coit Tower' },
+  nyc: { lat: 40.7580, lon: -73.9855, label: 'Manhattan', destLat: 40.7484, destLon: -73.9857, destName: 'Empire State Bldg' },
+  miami: { lat: 25.7781, lon: -80.1304, label: 'Miami Beach', destLat: 25.7907, destLon: -80.1300, destName: 'Lincoln Road' },
   tokyo: { lat: 35.6595, lon: 139.7004, label: 'Shibuya, Tokyo', destLat: 35.6762, destLon: 139.6993, destName: 'Meiji Jingu' },
-  paris: { lat: 48.8738, lon: 2.2950, label: 'Arc de Triomphe, Paris', destLat: 48.8584, destLon: 2.2945, destName: 'Eiffel Tower' },
+  paris: { lat: 48.8738, lon: 2.2950, label: 'Paris', destLat: 48.8584, destLon: 2.2945, destName: 'Eiffel Tower' },
 };
 
-const THEME_ORDER = ['sunset', 'night', 'day'];
-const CAMERA_MODES = ['chase', 'hood', 'drone'];
+const CAMERA_MODES = [
+  { id: 'chase', label: '3D' },
+  { id: 'drone', label: 'Top' },
+  { id: 'low', label: 'Low' },
+];
 const SIM_SPEEDS = [1.0, 1.5, 2.5, 4.0];
 
 // ---------- DOM References ----------
 const viewport = document.getElementById('viewport');
-const maneuverCard = document.getElementById('maneuver-card');
+const navBannerWrap = document.getElementById('nav-banner-wrap');
 const maneuverIcon = document.getElementById('maneuver-icon');
 const maneuverDist = document.getElementById('maneuver-dist');
-const maneuverText = document.getElementById('maneuver-text');
+const maneuverRoad = document.getElementById('maneuver-road');
+const maneuverSub = document.getElementById('maneuver-sub');
+const thenPill = document.getElementById('then-pill');
+const thenIcon = document.getElementById('then-icon');
 const btnClearRoute = document.getElementById('btn-clear-route');
 const searchInput = document.getElementById('search-input');
 const searchResults = document.getElementById('search-results');
@@ -43,65 +44,65 @@ const fpsBadge = document.getElementById('fps-badge');
 const citySelect = document.getElementById('city-select');
 const toastEl = document.getElementById('toast');
 const minimapCanvas = document.getElementById('minimap-canvas');
-const radarSpeedBar = document.getElementById('radar-speed-bar');
-const radarProgressBar = document.getElementById('radar-progress-bar');
-const streetBanner = document.getElementById('street-banner');
-const streetDistrict = document.getElementById('street-district');
-const streetName = document.getElementById('street-name');
-const tripCard = document.getElementById('trip-card');
+const tripEtaGroup = document.getElementById('trip-eta-group');
+const tripDivider = document.getElementById('trip-divider');
 const etaValue = document.getElementById('eta-value');
 const remDistValue = document.getElementById('rem-dist-value');
+const arrivalClock = document.getElementById('arrival-clock');
 const speedValue = document.getElementById('speed-value');
-const modeButtons = document.querySelectorAll('.seg-btn[data-mode]');
+const modeButtons = document.querySelectorAll('.mode-btn[data-mode]');
 const btnSimSpeed = document.getElementById('btn-sim-speed');
 const btnCamera = document.getElementById('btn-camera');
 const btnTheme = document.getElementById('btn-theme');
-const btnBloom = document.getElementById('btn-bloom');
+const themeIconMoon = document.getElementById('theme-icon-moon');
+const themeIconSun = document.getElementById('theme-icon-sun');
+const btnAvatar = document.getElementById('btn-avatar');
+const avatarIconPuck = document.getElementById('avatar-icon-puck');
+const avatarIconCar = document.getElementById('avatar-icon-car');
 const btnVoice = document.getElementById('btn-voice');
 const voiceIconOff = document.getElementById('voice-icon-off');
 const voiceIconOn = document.getElementById('voice-icon-on');
 const wasdHint = document.getElementById('wasd-hint');
 
 let toastTimer = null;
-function showToast(msg, durationMs = 3200) {
+function showToast(msg, durationMs = 2800) {
   toastEl.textContent = msg;
   toastEl.classList.remove('hidden');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.add('hidden'), durationMs);
 }
 
-// ---------- Three.js Scene + Selective UnrealBloom Composer ----------
-let activeThemeKey = 'sunset';
+// ---------- Three.js Clean Cartographic Renderer ----------
+let activeThemeKey = 'day';
 let activeTheme = THEMES[activeThemeKey];
 let cameraModeIdx = 0;
 let simSpeedIdx = 1;
-let bloomEnabled = true;
+let avatarMode = 'puck';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.06;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 viewport.appendChild(renderer.domElement);
+
+// Detect software WebGL (e.g., headless SwiftShader) to apply compositor-friendly frame pacing
+let isSoftwareGl = false;
+try {
+  const gl = renderer.getContext();
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  if (dbg) {
+    const ren = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
+    isSoftwareGl = /swiftshader|llvmpipe|software|mesa/i.test(ren);
+  }
+} catch {
+  isSoftwareGl = false;
+}
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(activeTheme.fogColor, activeTheme.fogNear, activeTheme.fogFar);
 
-const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.5, 2400);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2200);
 
-// Selective HDR Post-Processing (UnrealBloomPass)
-const composer = new EffectComposer(renderer);
-composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(
-  new THREE.Vector2(Math.floor(window.innerWidth * 0.5), Math.floor(window.innerHeight * 0.5)),
-  activeTheme.bloomStrength,
-  0.48,
-  activeTheme.bloomThreshold
-);
-composer.addPass(bloomPass);
-composer.addPass(new OutputPass());
-
-// Sky dome & Lighting
 const skyDome = createSkyDome(activeTheme);
 scene.add(skyDome);
 
@@ -116,45 +117,34 @@ sunLight.position.set(...activeTheme.sunPos);
 scene.add(sunLight);
 scene.add(sunLight.target);
 
-// Subtle warm/cool rim backlight for metallic supercar highlights
-const rimLight = new THREE.DirectionalLight(0x00e5ff, 0.45);
-rimLight.position.set(160, 90, 220);
-scene.add(rimLight);
-scene.add(rimLight.target);
-
-// ---------- World, Supercar, Traffic, Route & Nav Engine ----------
+// ---------- World, Navigation Puck, Route & Engine ----------
 const projection = new LocalProjection(PRESET_CITIES.sf.lat, PRESET_CITIES.sf.lon);
 const nav = new NavEngine(projection);
 const world = new TileWorld(scene, projection, activeTheme);
 const vehicle = new HeroVehicle(scene);
-const traffic = new TrafficManager(scene, 20);
 const routeRenderer = new RouteRenderer(scene, activeTheme);
-vehicle.setHeadlights(activeTheme.headlightsOn, activeTheme.underglowOn);
 
 const minimap = new TacticalMinimap(minimapCanvas, (wx, wz) => {
   const { lat, lon } = projection.xzToLatLon(wx, wz);
-  navigateTo(lat, lon, 'Radar Waypoint');
+  navigateTo(lat, lon, 'Dropped Pin');
 });
 
-// ---------- Theme Switching ----------
+// ---------- Theme Switching (Day / Dark) ----------
 function setTheme(themeKey) {
   if (!THEMES[themeKey]) return;
   activeThemeKey = themeKey;
   activeTheme = THEMES[themeKey];
   document.documentElement.setAttribute('data-theme', themeKey);
-  btnTheme.textContent = activeTheme.label;
+
+  themeIconMoon.classList.toggle('hidden', themeKey === 'night');
+  themeIconSun.classList.toggle('hidden', themeKey === 'day');
 
   scene.fog.color.setHex(activeTheme.fogColor);
   scene.fog.near = activeTheme.fogNear;
   scene.fog.far = activeTheme.fogFar;
 
-  const su = skyDome.material.uniforms;
-  su.uZenith.value.setHex(activeTheme.skyZenith);
-  su.uMid.value.setHex(activeTheme.skyMid);
-  su.uHorizon.value.setHex(activeTheme.skyHorizon);
-  su.uSunColor.value.setHex(activeTheme.skySun);
-  su.uSunDir.value.set(...activeTheme.sunDir).normalize();
-  su.uStars.value = activeTheme.starsOpacity;
+  skyDome.material.uniforms.uTopColor.value.setHex(activeTheme.skyTop);
+  skyDome.material.uniforms.uHorizonColor.value.setHex(activeTheme.skyHorizon);
 
   ambientLight.color.setHex(activeTheme.ambientColor);
   ambientLight.intensity = activeTheme.ambientIntensity;
@@ -164,51 +154,42 @@ function setTheme(themeKey) {
   sunLight.color.setHex(activeTheme.sunColor);
   sunLight.intensity = activeTheme.sunIntensity;
 
-  bloomPass.strength = activeTheme.bloomStrength;
-  bloomPass.threshold = activeTheme.bloomThreshold;
-
   world.applyTheme(activeTheme);
   routeRenderer.applyTheme(activeTheme);
-  vehicle.setHeadlights(activeTheme.headlightsOn, activeTheme.underglowOn);
 }
 
 // ---------- Navigation & Location Helpers ----------
 async function navigateTo(destLat, destLon, label = 'Destination') {
-  showToast(`Setting GPS waypoint: ${label}...`, 2200);
   try {
     const route = await nav.computeRoute(destLat, destLon, label);
     routeRenderer.setRoute(route.points, route.steps);
-    showToast(`GPS locked · ${formatDistance(route.totalDist)} (${formatDuration(route.totalDuration)})`);
+    showToast(`${label} · ${formatDistance(route.totalDist)} (${formatDuration(route.totalDuration)})`, 2600);
   } catch (err) {
-    showToast(err.message || 'Could not compute route', 3600);
+    showToast(err.message || 'Could not find a route', 3200);
   }
 }
 
 async function teleportTo(lat, lon, label, isLiveGps = false) {
   nav.clearRoute();
   routeRenderer.clear();
-  traffic.reset();
   nav.setPosition(lat, lon, 0, true);
   world.reset();
   world.updateAround(lat, lon, nav.x, nav.z);
   locationLabel.textContent = label;
-  streetDistrict.textContent = label.toUpperCase();
   gpsDot.classList.toggle('live', isLiveGps);
 }
 
 async function useMyCurrentLocation(silent = false) {
-  if (!silent) showToast('Locking onto your real GPS...', 2500);
+  if (!silent) showToast('Getting current GPS location...', 2200);
   try {
     const fix = await nav.locateOnce();
     const label = `${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
     await teleportTo(fix.lat, fix.lon, `GPS · ${label}`, true);
     if (fix.heading !== null) nav.heading = fix.heading;
-    showToast('GPS locked! Search anywhere or tap Quick Drive.', 3500);
+    showToast('Centered on your GPS location', 2800);
     return true;
   } catch {
-    if (!silent) {
-      showToast('Browser GPS unavailable — cruising Vice City mode', 3600);
-    }
+    if (!silent) showToast('GPS unavailable in this browser', 3000);
     return false;
   }
 }
@@ -219,10 +200,10 @@ async function startQuickDriveNearby() {
   const dLat = (Math.cos(angle) * distKm) / 111.32;
   const dLon = (Math.sin(angle) * distKm) / (111.32 * Math.cos((nav.lat * Math.PI) / 180));
   if (nav.driveMode !== 'auto') setDriveMode('auto');
-  await navigateTo(nav.lat + dLat, nav.lon + dLon, 'Vice Cruise Point');
+  await navigateTo(nav.lat + dLat, nav.lon + dLon, 'Nearby Destination');
 }
 
-// ---------- Drive Modes ----------
+// ---------- Drive Modes & Avatar ----------
 function setDriveMode(mode) {
   nav.driveMode = mode;
   modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
@@ -235,39 +216,41 @@ function setDriveMode(mode) {
         gpsDot.classList.add('live');
         locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
       },
-      () => showToast('Live GPS unavailable in this browser; try Auto or WASD', 3600)
+      () => showToast('Live GPS unavailable; switch to Auto or Drive', 3200)
     );
-    showToast('Live GPS tracking active', 2400);
   } else {
     nav.stopGpsWatch();
-    if (mode === 'manual') {
-      showToast('Free Drive active — hit W/A/S/D or Arrows!', 2400);
-    }
   }
 }
 
-function toggleBloom() {
-  bloomEnabled = !bloomEnabled;
-  btnBloom.classList.toggle('active-toggle', bloomEnabled);
-  btnBloom.textContent = bloomEnabled ? 'Bloom' : 'Flat';
+function toggleAvatar() {
+  avatarMode = avatarMode === 'puck' ? 'car' : 'puck';
+  vehicle.setAvatarMode(avatarMode);
+  avatarIconPuck.classList.toggle('hidden', avatarMode === 'car');
+  avatarIconCar.classList.toggle('hidden', avatarMode === 'puck');
 }
 
-// ---------- Maneuver SVG Icon Builder ----------
-function maneuverSvg(type, modifier) {
+// ---------- Clean Material 3 Maneuver Icons ----------
+function maneuverSvg(type, modifier, size = 30) {
   const m = (modifier || '').toLowerCase();
   if (type === 'arrive') {
-    return `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>`;
   }
   if (m.includes('uturn')) {
-    return `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
   }
   if (m.includes('left')) {
-    return `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M9 14 4 9l5-5"/><path d="M16 20V9H4"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M16 20V9H4"/></svg>`;
   }
   if (m.includes('right')) {
-    return `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="m15 14 5-5-5-5"/><path d="M8 20V9h12"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M8 20V9h12"/></svg>`;
   }
-  return `<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`;
+}
+
+function formatArrivalClock(remainingSec) {
+  const arrival = new Date(Date.now() + remainingSec * 1000);
+  return arrival.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
 // ---------- Search Autocomplete ----------
@@ -311,9 +294,9 @@ searchInput.addEventListener('input', () => {
       }
       searchResults.classList.remove('hidden');
     } catch {
-      // Ignore transient search errors
+      // Ignore transient errors
     }
-  }, 340);
+  }, 320);
 });
 
 searchInput.addEventListener('keydown', (e) => {
@@ -330,7 +313,7 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('.search-wrap')) searchResults.classList.add('hidden');
 });
 
-// ---------- HUD Button Listeners ----------
+// ---------- HUD Controls ----------
 btnLocate.addEventListener('click', () => useMyCurrentLocation(false));
 btnUseGps.addEventListener('click', async () => {
   const ok = await useMyCurrentLocation(false);
@@ -340,7 +323,6 @@ btnQuickRoute.addEventListener('click', () => startQuickDriveNearby());
 btnClearRoute.addEventListener('click', () => {
   nav.clearRoute();
   routeRenderer.clear();
-  showToast('GPS waypoint cleared', 1800);
 });
 
 citySelect.addEventListener('change', async () => {
@@ -370,23 +352,21 @@ btnSimSpeed.addEventListener('click', () => {
 
 function cycleCamera() {
   cameraModeIdx = (cameraModeIdx + 1) % CAMERA_MODES.length;
-  const mode = CAMERA_MODES[cameraModeIdx];
-  btnCamera.textContent = mode[0].toUpperCase() + mode.slice(1);
+  btnCamera.textContent = CAMERA_MODES[cameraModeIdx].label;
 }
 btnCamera.addEventListener('click', cycleCamera);
 
 btnTheme.addEventListener('click', () => {
-  const idx = (THEME_ORDER.indexOf(activeThemeKey) + 1) % THEME_ORDER.length;
-  setTheme(THEME_ORDER[idx]);
+  setTheme(activeThemeKey === 'day' ? 'night' : 'day');
 });
 
-btnBloom.addEventListener('click', toggleBloom);
+btnAvatar.addEventListener('click', toggleAvatar);
 
 btnVoice.addEventListener('click', () => {
   nav.voiceEnabled = !nav.voiceEnabled;
   voiceIconOff.classList.toggle('hidden', nav.voiceEnabled);
   voiceIconOn.classList.toggle('hidden', !nav.voiceEnabled);
-  showToast(nav.voiceEnabled ? 'Voice guidance on' : 'Voice guidance muted', 1800);
+  showToast(nav.voiceEnabled ? 'Voice guidance on' : 'Voice muted', 1600);
 });
 
 // ---------- Keyboard Driving & Shortcuts ----------
@@ -410,10 +390,9 @@ window.addEventListener('keydown', (e) => {
   } else if (k === 'c') {
     cycleCamera();
   } else if (k === 't') {
-    const idx = (THEME_ORDER.indexOf(activeThemeKey) + 1) % THEME_ORDER.length;
-    setTheme(THEME_ORDER[idx]);
-  } else if (k === 'b') {
-    toggleBloom();
+    setTheme(activeThemeKey === 'day' ? 'night' : 'day');
+  } else if (k === 'v') {
+    toggleAvatar();
   }
 });
 
@@ -426,7 +405,7 @@ window.addEventListener('keyup', (e) => {
   else if (e.key === ' ') nav.keys.brake = false;
 });
 
-// ---------- Mouse Drag Camera Orbit + Click 3D World to Route ----------
+// ---------- Mouse Drag Orbit + Click Map to Drop Pin ----------
 let isDragging = false;
 let dragMoved = 0;
 let lastPtrX = 0;
@@ -452,7 +431,7 @@ window.addEventListener('pointermove', (e) => {
   lastPtrY = e.clientY;
   dragMoved += Math.hypot(dx, dy);
   userYawOffset -= dx * 0.0055;
-  userPitchOffset = Math.max(-0.18, Math.min(0.62, userPitchOffset + dy * 0.004));
+  userPitchOffset = Math.max(-0.2, Math.min(0.65, userPitchOffset + dy * 0.004));
 });
 
 window.addEventListener('pointerup', (e) => {
@@ -470,60 +449,63 @@ window.addEventListener('pointerup', (e) => {
       const dist = Math.hypot(hit.x - nav.x, hit.z - nav.z);
       if (dist > 25 && dist < 3500) {
         const { lat, lon } = projection.xzToLatLon(hit.x, hit.z);
-        navigateTo(lat, lon, 'Pinned Waypoint');
+        navigateTo(lat, lon, 'Dropped Pin');
       }
     }
   }
 });
 
-// ---------- Cinematic GTA Low-Slung Chase Camera ----------
-const camPos = new THREE.Vector3(0, 10, 18);
-const camLook = new THREE.Vector3(0, 2.5, -24);
+// ---------- Google Maps 3D Navigation Camera (~55 deg Tilted Perspective) ----------
+const camPos = new THREE.Vector3(0, 38, 44);
+const camLook = new THREE.Vector3(0, 0, -45);
 
-function updateCamera(dt) {
-  if (!isDragging && Math.abs(nav.speedMps) > 1.2) {
+function updateCamera(dt, snap = false) {
+  if (!isDragging && Math.abs(nav.speedMps) > 1.0) {
     userYawOffset *= Math.pow(0.22, dt);
     userPitchOffset *= Math.pow(0.22, dt);
   }
 
-  const mode = CAMERA_MODES[cameraModeIdx];
-  // Subtle dynamic look-into-turn swing like GTA V / GTA VI chase cam
-  const turnLead = nav.steer * 0.14;
-  const heading = nav.heading + userYawOffset + turnLead;
+  const mode = CAMERA_MODES[cameraModeIdx].id;
+  const heading = nav.heading + userYawOffset;
   const fwdX = Math.sin(heading);
   const fwdZ = -Math.cos(heading);
 
   const desiredPos = new THREE.Vector3();
   const desiredLook = new THREE.Vector3();
-  let targetFov = 62;
+  let targetFov = 50;
 
   if (mode === 'chase') {
-    const speedBoost = Math.min(nav.speedMps / 28, 1);
-    const backDist = 11.4 + speedBoost * 3.4;
-    const height = 4.6 + userPitchOffset * 18 + speedBoost * 0.85;
+    // Classic Google Maps 3D navigation tilt: clear multi-block forward visibility
+    const speedZoom = Math.min(nav.speedMps / 28, 1);
+    const backDist = 36 + speedZoom * 10;
+    const height = 34 + userPitchOffset * 34 + speedZoom * 8;
     desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * 28, 2.8, nav.z + fwdZ * 28);
-    targetFov = 60 + speedBoost * 13;
-  } else if (mode === 'hood') {
-    desiredPos.set(nav.x + fwdX * 0.45, 2.05, nav.z + fwdZ * 0.45);
-    desiredLook.set(nav.x + fwdX * 45, 1.9, nav.z + fwdZ * 45);
-    targetFov = 70;
+    desiredLook.set(nav.x + fwdX * 48, 0, nav.z + fwdZ * 48);
+    targetFov = 50 + speedZoom * 4;
+  } else if (mode === 'drone') {
+    // Elevated top-down overview
+    const backDist = 28;
+    const height = 115 + userPitchOffset * 45;
+    desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
+    desiredLook.set(nav.x + fwdX * 26, 0, nav.z + fwdZ * 26);
+    targetFov = 46;
   } else {
-    const backDist = 48;
-    const height = 64 + userPitchOffset * 38;
+    // Closer low-angle 3D perspective
+    const backDist = 18;
+    const height = 12 + userPitchOffset * 18;
     desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * 18, 0, nav.z + fwdZ * 18);
-    targetFov = 52;
+    desiredLook.set(nav.x + fwdX * 36, 2, nav.z + fwdZ * 36);
+    targetFov = 56;
   }
 
-  const lerpFactor = mode === 'hood' ? 1 : Math.min(1, dt * 7.0);
+  const lerpFactor = snap ? 1 : Math.min(1, dt * 6.0);
   camPos.lerp(desiredPos, lerpFactor);
-  camLook.lerp(desiredLook, Math.min(1, dt * 9.0));
+  camLook.lerp(desiredLook, snap ? 1 : Math.min(1, dt * 8.0));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 
   if (Math.abs(camera.fov - targetFov) > 0.05) {
-    camera.fov += (targetFov - camera.fov) * Math.min(1, dt * 5.5);
+    camera.fov += (targetFov - camera.fov) * (snap ? 1 : Math.min(1, dt * 5));
     camera.updateProjectionMatrix();
   }
 }
@@ -535,7 +517,6 @@ window.NavBridge = {
     const res = nav.ingestGpsFix(fix);
     if (res?.jumped) {
       world.reset();
-      traffic.reset();
       nav.reprojectRoute();
       if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps);
     }
@@ -543,46 +524,53 @@ window.NavBridge = {
     locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
   },
   setTheme(themeKey) {
-    setTheme(themeKey);
+    setTheme(themeKey === 'night' || themeKey === 'dark' ? 'night' : 'day');
   },
   setDestination(lat, lon, label) {
     return navigateTo(lat, lon, label || 'Destination');
   },
   setCamera(modeName) {
-    const idx = CAMERA_MODES.indexOf(modeName);
+    const idx = CAMERA_MODES.findIndex((m) => m.id === modeName);
     if (idx >= 0) {
       cameraModeIdx = idx;
-      btnCamera.textContent = modeName[0].toUpperCase() + modeName.slice(1);
+      btnCamera.textContent = CAMERA_MODES[idx].label;
     }
   },
   setDriveMode(mode) {
     setDriveMode(mode);
   },
-  setBloom(enabled) {
-    bloomEnabled = Boolean(enabled);
-    btnBloom.classList.toggle('active-toggle', bloomEnabled);
-    btnBloom.textContent = bloomEnabled ? 'Bloom' : 'Flat';
+  setAvatar(mode) {
+    avatarMode = mode === 'car' ? 'car' : 'puck';
+    vehicle.setAvatarMode(avatarMode);
   },
 };
 
-// ---------- Resize ----------
 window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
-  composer.setSize(window.innerWidth, window.innerHeight);
-  bloomPass.setSize(Math.floor(window.innerWidth * 0.5), Math.floor(window.innerHeight * 0.5));
 });
 
-// ---------- Main Animation Loop ----------
+// ---------- Adaptive Frame-Paced Render Loop ----------
 let lastTime = performance.now();
 let minimapAccum = 0;
 let fpsFrames = 0;
 let fpsAccum = 0;
+let firstCameraSnap = true;
+
+function scheduleNextFrame(renderDurationMs) {
+  // Yield cleanly to compositor on software WebGL so UI & screenshots stay responsive,
+  // while keeping full 60-120 FPS rAF on real desktop & mobile GPUs.
+  if (isSoftwareGl || renderDurationMs > 55) {
+    setTimeout(() => requestAnimationFrame(animate), 65);
+  } else {
+    requestAnimationFrame(animate);
+  }
+}
 
 function animate(now) {
-  requestAnimationFrame(animate);
-  const rawDt = (now - lastTime) / 1000;
+  const frameStart = performance.now();
+  const rawDt = Math.max(0.001, (now - lastTime) / 1000);
   const dt = Math.min(rawDt, 0.1);
   lastTime = now;
   const elapsedSec = now * 0.001;
@@ -590,16 +578,14 @@ function animate(now) {
   fpsFrames++;
   fpsAccum += rawDt;
   if (fpsAccum >= 0.5) {
-    fpsBadge.textContent = `${Math.round(fpsFrames / fpsAccum)} FPS`;
+    fpsBadge.textContent = `${Math.round(fpsFrames / fpsAccum)} fps`;
     fpsFrames = 0;
     fpsAccum = 0;
   }
 
   const hud = nav.update(dt);
 
-  // Animate sky clouds, shimmering tropical water & directional lighting
   skyDome.position.set(nav.x, 0, nav.z);
-  skyDome.material.uniforms.uTime.value = elapsedSec;
   world.update(elapsedSec);
 
   sunLight.position.set(
@@ -608,51 +594,47 @@ function animate(now) {
     nav.z + activeTheme.sunPos[2]
   );
   sunLight.target.position.set(nav.x, 0, nav.z);
-  rimLight.position.set(nav.x + 160, 90, nav.z + 220);
-  rimLight.target.position.set(nav.x, 0, nav.z);
 
-  // Stream real OSM z14 tiles & update living AI traffic
   world.updateAround(nav.lat, nav.lon, nav.x, nav.z);
   const roads = world.getMinimapRoads();
-  traffic.update(dt, nav.x, nav.z, roads);
 
-  // Update supercar, holographic route & GTA camera
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
   routeRenderer.update(elapsedSec);
-  updateCamera(dt);
+  updateCamera(dt, firstCameraSnap);
+  firstCameraSnap = false;
 
-  if (bloomEnabled) {
-    composer.render();
-  } else {
-    renderer.render(scene, camera);
-  }
+  renderer.render(scene, camera);
 
-  // Update HUD telemetry & GTA radar bars
+  // Update Material 3 HUD readouts
   const mph = Math.round(hud.speedMps * 2.23694);
   speedValue.textContent = String(mph);
-  radarSpeedBar.style.width = `${Math.min(100, (mph / 85) * 100)}%`;
 
   if (hud.hasRoute) {
-    maneuverCard.classList.remove('hidden');
-    tripCard.classList.remove('hidden');
-    maneuverDist.textContent = hud.arrived ? 'ARRIVED' : formatDistance(hud.distToTurn);
-    maneuverText.textContent = hud.instruction;
-    maneuverIcon.innerHTML = maneuverSvg(hud.maneuverType, hud.maneuverModifier);
+    navBannerWrap.classList.remove('hidden');
+    tripEtaGroup.classList.remove('hidden');
+    tripDivider.classList.remove('hidden');
+    btnClearRoute.classList.remove('hidden');
+
+    maneuverDist.textContent = hud.arrived ? 'Arrived' : formatDistance(hud.distToTurn);
+    maneuverRoad.textContent = hud.roadName || hud.destLabel;
+    maneuverSub.textContent = hud.instruction;
+    maneuverIcon.innerHTML = maneuverSvg(hud.maneuverType, hud.maneuverModifier, 34);
+
+    if (hud.thenType && !hud.arrived) {
+      thenPill.classList.remove('hidden');
+      thenIcon.innerHTML = maneuverSvg(hud.thenType, hud.thenModifier, 16);
+    } else {
+      thenPill.classList.add('hidden');
+    }
+
     etaValue.textContent = hud.arrived ? '0 min' : formatDuration(hud.remainingSec);
     remDistValue.textContent = hud.arrived ? '0 ft' : formatDistance(hud.remainingDist);
-
-    const pct = nav.route?.totalDist > 0 ? Math.min(100, (nav.routeProgressDist / nav.route.totalDist) * 100) : 0;
-    radarProgressBar.style.width = `${pct}%`;
-
-    if (hud.roadName) {
-      streetBanner.classList.remove('hidden');
-      streetName.textContent = hud.roadName;
-    }
+    arrivalClock.textContent = formatArrivalClock(hud.remainingSec);
   } else {
-    maneuverCard.classList.add('hidden');
-    tripCard.classList.add('hidden');
-    streetBanner.classList.add('hidden');
-    radarProgressBar.style.width = '0%';
+    navBannerWrap.classList.add('hidden');
+    tripEtaGroup.classList.add('hidden');
+    tripDivider.classList.add('hidden');
+    btnClearRoute.classList.add('hidden');
   }
 
   minimapAccum += dt;
@@ -660,6 +642,9 @@ function animate(now) {
     minimapAccum = 0;
     minimap.render(nav.x, nav.z, nav.heading, roads, nav.route, activeTheme);
   }
+
+  const renderMs = performance.now() - frameStart;
+  scheduleNextFrame(renderMs);
 }
 
 // ---------- Boot Sequence ----------
@@ -683,6 +668,7 @@ async function boot() {
     if (gotGps) return;
   }
   await navigateTo(sf.destLat, sf.destLon, sf.destName);
+  firstCameraSnap = true;
 }
 
 boot();

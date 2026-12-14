@@ -3,22 +3,24 @@ import { VectorTile } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import earcut from 'earcut';
 import { latLonToTile, tilePointToLatLon } from './geo.js';
-import { createAsphaltTexture, createFacadeAtlas, createWaterMaterial } from './themes.js';
+import { createBuildingMaterial, createWaterMaterial } from './themes.js';
 
 const TILE_ZOOM = 14;
-const TILE_RADIUS = 1; // 3x3 grid of z14 tiles (~2.5km x 2.5km)
+const TILE_RADIUS = 1; // 3x3 z14 grid (~2.5km x 2.5km)
 
 const ROAD_SPECS = {
-  motorway: { width: 15.8, y: 0.30, tier: 'highway', centerLine: true, lamps: true, palms: false },
-  trunk: { width: 13.4, y: 0.26, tier: 'highway', centerLine: true, lamps: true, palms: true },
-  primary: { width: 11.4, y: 0.22, tier: 'major', centerLine: true, lamps: true, palms: true },
-  secondary: { width: 9.6, y: 0.18, tier: 'major', centerLine: true, lamps: true, palms: true },
-  tertiary: { width: 8.0, y: 0.15, tier: 'major', centerLine: true, lamps: false, palms: false },
-  minor: { width: 6.4, y: 0.12, tier: 'minor', centerLine: false, lamps: false, palms: false },
-  service: { width: 4.5, y: 0.09, tier: 'minor', centerLine: false, lamps: false, palms: false },
-  track: { width: 3.0, y: 0.07, tier: 'minor', centerLine: false, lamps: false, palms: false },
-  path: { width: 2.0, y: 0.06, tier: 'minor', centerLine: false, lamps: false, palms: false },
+  motorway: { width: 14.5, casing: 2.2, tier: 'highway', centerLine: true },
+  trunk: { width: 12.6, casing: 2.0, tier: 'highway', centerLine: true },
+  primary: { width: 10.8, casing: 1.7, tier: 'major', centerLine: true },
+  secondary: { width: 9.2, casing: 1.5, tier: 'major', centerLine: true },
+  tertiary: { width: 7.8, casing: 1.3, tier: 'major', centerLine: false },
+  minor: { width: 6.2, casing: 1.1, tier: 'local', centerLine: false },
+  service: { width: 4.4, casing: 0.9, tier: 'local', centerLine: false },
+  track: { width: 3.0, casing: 0.0, tier: 'local', centerLine: false },
+  path: { width: 2.0, casing: 0.0, tier: 'local', centerLine: false },
 };
+
+const LABEL_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 
 function coordHash(x, z) {
   const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
@@ -51,54 +53,19 @@ function classifyRings(rings) {
 }
 
 class MeshBuilder {
-  constructor(hasUV = false, hasColor = false) {
+  constructor() {
     this.pos = [];
     this.norm = [];
-    this.uv = hasUV ? [] : null;
-    this.col = hasColor ? [] : null;
   }
 
-  addTri(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, color = null, uvs = null) {
+  addTri(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz) {
     this.pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
     this.norm.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
-    if (this.uv) {
-      if (uvs) this.uv.push(...uvs);
-      else this.uv.push(0, 0, 1, 0, 1, 1);
-    }
-    if (this.col && color) {
-      this.col.push(color.r, color.g, color.b, color.r, color.g, color.b, color.r, color.g, color.b);
-    }
   }
 
-  addQuad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz, color = null, uvs = null) {
-    if (uvs) {
-      this.addTri(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, color, [
-        uvs[0], uvs[1], uvs[2], uvs[3], uvs[4], uvs[5],
-      ]);
-      this.addTri(ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz, color, [
-        uvs[0], uvs[1], uvs[4], uvs[5], uvs[6], uvs[7],
-      ]);
-    } else {
-      this.addTri(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz, color);
-      this.addTri(ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz, color);
-    }
-  }
-
-  addBox(cx, baseY, cz, sx, sy, sz, color = null) {
-    const hx = sx * 0.5;
-    const hz = sz * 0.5;
-    const y0 = baseY;
-    const y1 = baseY + sy;
-    // +Z
-    this.addQuad(cx - hx, y0, cz + hz, cx + hx, y0, cz + hz, cx + hx, y1, cz + hz, cx - hx, y1, cz + hz, 0, 0, 1, color);
-    // -Z
-    this.addQuad(cx + hx, y0, cz - hz, cx - hx, y0, cz - hz, cx - hx, y1, cz - hz, cx + hx, y1, cz - hz, 0, 0, -1, color);
-    // +X
-    this.addQuad(cx + hx, y0, cz + hz, cx + hx, y0, cz - hz, cx + hx, y1, cz - hz, cx + hx, y1, cz + hz, 1, 0, 0, color);
-    // -X
-    this.addQuad(cx - hx, y0, cz - hz, cx - hx, y0, cz + hz, cx - hx, y1, cz + hz, cx - hx, y1, cz - hz, -1, 0, 0, color);
-    // +Y top
-    this.addQuad(cx - hx, y1, cz + hz, cx + hx, y1, cz + hz, cx + hx, y1, cz - hz, cx - hx, y1, cz - hz, 0, 1, 0, color);
+  addQuad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, nx, ny, nz) {
+    this.addTri(ax, ay, az, bx, by, bz, cx, cy, cz, nx, ny, nz);
+    this.addTri(ax, ay, az, cx, cy, cz, dx, dy, dz, nx, ny, nz);
   }
 
   build() {
@@ -106,14 +73,55 @@ class MeshBuilder {
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
     geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.norm, 3));
-    if (this.uv) geo.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    if (this.col) geo.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     geo.computeBoundingSphere();
     return geo;
   }
 }
 
-function addFlatPolygon(builder, ringsXZ, y, color = null) {
+/** Specialized builder for Google Maps vertical-AO minimalist 3D building walls */
+class BuildingWallBuilder {
+  constructor() {
+    this.pos = [];
+    this.norm = [];
+    this.heightRatio = [];
+    this.tint = [];
+  }
+
+  addWallQuad(ax, ay0, az, bx, by0, bz, topY, nx, nz, tint) {
+    // 2 triangles: (a0, b0, b1) and (a0, b1, a1)
+    this.pos.push(
+      ax, ay0, az,
+      bx, by0, bz,
+      bx, topY, bz,
+      ax, ay0, az,
+      bx, topY, bz,
+      ax, topY, az
+    );
+    this.norm.push(
+      nx, 0, nz,
+      nx, 0, nz,
+      nx, 0, nz,
+      nx, 0, nz,
+      nx, 0, nz,
+      nx, 0, nz
+    );
+    this.heightRatio.push(0, 0, 1, 0, 1, 1);
+    this.tint.push(tint, tint, tint, tint, tint, tint);
+  }
+
+  build() {
+    if (this.pos.length === 0) return null;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(this.norm, 3));
+    geo.setAttribute('aHeightRatio', new THREE.Float32BufferAttribute(this.heightRatio, 1));
+    geo.setAttribute('aTint', new THREE.Float32BufferAttribute(this.tint, 1));
+    geo.computeBoundingSphere();
+    return geo;
+  }
+}
+
+function addFlatPolygon(builder, ringsXZ, y) {
   const flat = [];
   const holes = [];
   for (let r = 0; r < ringsXZ.length; r++) {
@@ -133,18 +141,32 @@ function addFlatPolygon(builder, ringsXZ, y, color = null) {
     const cx = flat[i2], cz = flat[i2 + 1];
     const crossY = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
     if (crossY >= 0) {
-      builder.addTri(ax, y, az, bx, y, bz, cx, y, cz, 0, 1, 0, color);
+      builder.addTri(ax, y, az, bx, y, bz, cx, y, cz, 0, 1, 0);
     } else {
-      builder.addTri(ax, y, az, cx, y, cz, bx, y, bz, 0, 1, 0, color);
+      builder.addTri(ax, y, az, cx, y, cz, bx, y, bz, 0, 1, 0);
     }
   }
 }
 
-/** Textured asphalt road ribbon with clean UVs along road length & width */
-function addRoadRibbon(builder, pts, width, y, withUV = false) {
+/** Add an 8-segment round disc cap at a road vertex so corners & junctions are seamless */
+function addRoundCap(builder, cx, cz, radius, y) {
+  const segs = 8;
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = ((i + 1) / segs) * Math.PI * 2;
+    builder.addTri(
+      cx, y, cz,
+      cx + Math.cos(a1) * radius, y, cz + Math.sin(a1) * radius,
+      cx + Math.cos(a0) * radius, y, cz + Math.sin(a0) * radius,
+      0, 1, 0
+    );
+  }
+}
+
+/** Crisp cartographic road ribbon with round joint caps at every vertex */
+function addCappedRoadRibbon(builder, pts, width, y) {
   if (pts.length < 2) return;
   const half = width * 0.5;
-  let dist = 0;
 
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i];
@@ -155,32 +177,22 @@ function addRoadRibbon(builder, pts, width, y, withUV = false) {
     if (len < 0.05) continue;
     const nx = (-dz / len) * half;
     const nz = (dx / len) * half;
-    const ex = (dx / len) * (half * 0.32);
-    const ez = (dz / len) * (half * 0.32);
-
-    const a1x = a.x - ex + nx, a1z = a.z - ez + nz;
-    const a2x = a.x - ex - nx, a2z = a.z - ez - nz;
-    const b1x = b.x + ex + nx, b1z = b.z + ez + nz;
-    const b2x = b.x + ex - nx, b2z = b.z + ez - nz;
-
-    const v0 = dist / 14;
-    const v1 = (dist + len) / 14;
-    dist += len;
 
     builder.addQuad(
-      a1x, y, a1z,
-      b1x, y, b1z,
-      b2x, y, b2z,
-      a2x, y, a2z,
-      0, 1, 0,
-      null,
-      withUV ? [0, v0, 0, v1, 1, v1, 1, v0] : null
+      a.x + nx, y, a.z + nz,
+      b.x + nx, y, b.z + nz,
+      b.x - nx, y, b.z - nz,
+      a.x - nx, y, a.z - nz,
+      0, 1, 0
     );
+    addRoundCap(builder, a.x, a.z, half, y);
   }
+  const last = pts[pts.length - 1];
+  addRoundCap(builder, last.x, last.z, half, y);
 }
 
-/** Dashed lane center markings with safe loop step */
-function addDashedCenterLine(builder, pts, y, dashLen = 4.2, gapLen = 5.5, width = 0.24) {
+/** Subtle dashed centerline markings */
+function addDashedCenterLine(builder, pts, y, dashLen = 4.0, gapLen = 6.0, width = 0.22) {
   if (pts.length < 2) return;
   const half = width * 0.5;
   let accum = 0;
@@ -191,7 +203,7 @@ function addDashedCenterLine(builder, pts, y, dashLen = 4.2, gapLen = 5.5, width
     const dx = b.x - a.x;
     const dz = b.z - a.z;
     const segLen = Math.hypot(dx, dz);
-    if (segLen < 1.0) continue;
+    if (segLen < 1.2) continue;
     const ux = dx / segLen;
     const uz = dz / segLen;
     const nx = -uz * half;
@@ -205,7 +217,7 @@ function addDashedCenterLine(builder, pts, y, dashLen = 4.2, gapLen = 5.5, width
       const phase = ((accum + d) % period + period) % period;
       if (phase < dashLen - 0.05) {
         const remDash = Math.min(dashLen - phase, segLen - d);
-        if (remDash > 0.6) {
+        if (remDash > 0.7) {
           const sx = a.x + ux * d;
           const sz = a.z + uz * d;
           const ex = a.x + ux * (d + remDash);
@@ -220,107 +232,127 @@ function addDashedCenterLine(builder, pts, y, dashLen = 4.2, gapLen = 5.5, width
         }
         d += Math.max(0.25, remDash);
       } else {
-        const remGap = Math.min(period - phase, segLen - d);
-        d += Math.max(0.25, remGap);
+        d += Math.max(0.25, Math.min(period - phase, segLen - d));
       }
     }
     accum += segLen;
   }
 }
 
-/**
- * Iconic Vice City tropical Palm Tree: gently curving slender 3-segment trunk
- * with 7 arching layered palm fronds!
- */
-function addPalmTree(trunkBuilder, frondBuilder, x, z, scale = 1, seed = 0.5) {
-  const leanAngle = seed * Math.PI * 2;
-  const leanX = Math.cos(leanAngle) * 1.15 * scale;
-  const leanZ = Math.sin(leanAngle) * 1.15 * scale;
-  const totalH = 9.5 * scale;
-
-  // 3-segment curved trunk
-  const segs = 3;
-  let px = x, py = 0, pz = z;
-  let pr = 0.28 * scale;
-  for (let s = 1; s <= segs; s++) {
-    const t = s / segs;
-    const nx = x + leanX * t * t;
-    const ny = totalH * t;
-    const nz = z + leanZ * t * t;
-    const nr = (0.28 - 0.11 * t) * scale;
-
-    for (let k = 0; k < 4; k++) {
-      const a0 = (k / 4) * Math.PI * 2;
-      const a1 = ((k + 1) / 4) * Math.PI * 2;
-      const c0 = Math.cos(a0), s0 = Math.sin(a0);
-      const c1 = Math.cos(a1), s1 = Math.sin(a1);
-      const midA = (a0 + a1) * 0.5;
-      trunkBuilder.addQuad(
-        px + c0 * pr, py, pz + s0 * pr,
-        px + c1 * pr, py, pz + s1 * pr,
-        nx + c1 * nr, ny, nz + s1 * nr,
-        nx + c0 * nr, ny, nz + s0 * nr,
-        Math.cos(midA), 0.1, Math.sin(midA)
-      );
-    }
-    px = nx;
-    py = ny;
-    pz = nz;
-    pr = nr;
+/** Soft modern rounded Google Maps park tree (octahedral rounded sphere canopy + subtle trunk) */
+function addModernParkTree(trunkBuilder, canopyBuilder, x, z, scale = 1) {
+  const th = 2.0 * scale;
+  const tr = 0.22 * scale;
+  // 4-sided trunk
+  const tPts = [
+    [x - tr, z - tr],
+    [x + tr, z - tr],
+    [x + tr, z + tr],
+    [x - tr, z + tr],
+  ];
+  for (let i = 0; i < 4; i++) {
+    const [x0, z0] = tPts[i];
+    const [x1, z1] = tPts[(i + 1) % 4];
+    const mx = (x0 + x1) * 0.5 - x;
+    const mz = (z0 + z1) * 0.5 - z;
+    const ml = Math.hypot(mx, mz) || 1;
+    trunkBuilder.addQuad(x0, 0, z0, x1, 0, z1, x1, th, z1, x0, th, z0, mx / ml, 0, mz / ml);
   }
 
-  // 7 arching tropical palm fronds radiating from crown (px, py, pz)
-  const fronds = 7;
-  for (let i = 0; i < fronds; i++) {
-    const ang = (i / fronds) * Math.PI * 2 + seed * 3.1;
-    const dirX = Math.cos(ang);
-    const dirZ = Math.sin(ang);
-    const sideX = -dirZ;
-    const sideZ = dirX;
-
-    const len1 = 2.0 * scale;
-    const len2 = 4.1 * scale;
-    const wMid = 0.55 * scale;
-
-    // Mid arching point (rises slightly)
-    const mx = px + dirX * len1;
-    const my = py + 0.65 * scale;
-    const mz = pz + dirZ * len1;
-
-    // Drooping tip
-    const tx = px + dirX * len2;
-    const ty = py - 1.15 * scale;
-    const tz = pz + dirZ * len2;
-
-    // Double-sided angled frond leaflets
-    frondBuilder.addTri(
-      px, py + 0.1, pz,
-      mx + sideX * wMid, my, mz + sideZ * wMid,
-      mx - sideX * wMid, my, mz - sideZ * wMid,
+  // Soft rounded 6-sided double-dome canopy (clean modern cartographic look)
+  const cy = th + 1.9 * scale;
+  const rx = 2.2 * scale;
+  const ry = 2.0 * scale;
+  const segs = 6;
+  const rings = [
+    { y: cy - ry * 0.85, r: rx * 0.55 },
+    { y: cy, r: rx },
+    { y: cy + ry * 0.72, r: rx * 0.52 },
+  ];
+  for (let r = 0; r < rings.length - 1; r++) {
+    const r0 = rings[r];
+    const r1 = rings[r + 1];
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      const midA = (a0 + a1) * 0.5;
+      canopyBuilder.addQuad(
+        x + Math.cos(a0) * r0.r, r0.y, z + Math.sin(a0) * r0.r,
+        x + Math.cos(a1) * r0.r, r0.y, z + Math.sin(a1) * r0.r,
+        x + Math.cos(a1) * r1.r, r1.y, z + Math.sin(a1) * r1.r,
+        x + Math.cos(a0) * r1.r, r1.y, z + Math.sin(a0) * r1.r,
+        Math.cos(midA) * 0.85, 0.5, Math.sin(midA) * 0.85
+      );
+    }
+  }
+  // Top cap
+  const topR = rings[rings.length - 1];
+  for (let i = 0; i < segs; i++) {
+    const a0 = (i / segs) * Math.PI * 2;
+    const a1 = ((i + 1) / segs) * Math.PI * 2;
+    canopyBuilder.addTri(
+      x + Math.cos(a0) * topR.r, topR.y, z + Math.sin(a0) * topR.r,
+      x + Math.cos(a1) * topR.r, topR.y, z + Math.sin(a1) * topR.r,
+      x, cy + ry, z,
       0, 1, 0
-    );
-    frondBuilder.addTri(
-      mx + sideX * wMid, my, mz + sideZ * wMid,
-      tx, ty, tz,
-      mx - sideX * wMid, my, mz - sideZ * wMid,
-      dirX * 0.4, 0.85, dirZ * 0.4
     );
   }
 }
 
-/** Stylized Vice City boulevard streetlamp with curved arm and glowing HDR bulb */
-function addStreetLamp(poleBuilder, bulbBuilder, x, z, inwardX, inwardZ, height = 7.4) {
-  // Slender pole
-  poleBuilder.addBox(x, 0, z, 0.24, height, 0.24);
-  // Overhang arm reaching toward road
-  const armLen = 2.4;
-  const ax = x + inwardX * armLen * 0.5;
-  const az = z + inwardZ * armLen * 0.5;
-  poleBuilder.addBox(ax, height - 0.18, az, Math.abs(inwardX) * armLen + 0.24, 0.18, Math.abs(inwardZ) * armLen + 0.24);
-  // Glowing HDR lamp head
-  const bx = x + inwardX * armLen;
-  const bz = z + inwardZ * armLen;
-  bulbBuilder.addBox(bx, height - 0.42, bz, 0.65, 0.26, 0.65);
+/** Create a crisp high-DPI Google Maps-style floating street label sprite */
+function createStreetLabelSprite(text, theme) {
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  const fontSize = 26;
+  ctx.font = `600 ${fontSize}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
+  const textW = Math.ceil(ctx.measureText(text).width);
+  const padX = 18;
+  const w = Math.min(460, textW + padX * 2);
+  const h = 44;
+
+  canvas.width = w;
+  canvas.height = h;
+  ctx.font = `600 ${fontSize}px system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif`;
+
+  // Crisp rounded pill
+  const r = h / 2;
+  ctx.beginPath();
+  ctx.moveTo(r, 2);
+  ctx.lineTo(w - r, 2);
+  ctx.quadraticCurveTo(w - 2, 2, w - 2, r);
+  ctx.quadraticCurveTo(w - 2, h - 2, w - r, h - 2);
+  ctx.lineTo(r, h - 2);
+  ctx.quadraticCurveTo(2, h - 2, 2, r);
+  ctx.quadraticCurveTo(2, 2, r, 2);
+  ctx.closePath();
+
+  ctx.fillStyle = theme.labelBg;
+  ctx.fill();
+  ctx.strokeStyle = theme.labelBorder;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = theme.labelText;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, w / 2, h / 2 + 1, w - padX * 1.4);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.minFilter = THREE.LinearFilter;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  const sprite = new THREE.Sprite(mat);
+  const worldH = 5.4;
+  const worldW = (w / h) * worldH;
+  sprite.scale.set(worldW, worldH, 1);
+  sprite.renderOrder = 12;
+  sprite.userData = { labelText: text };
+  return sprite;
 }
 
 export class TileWorld {
@@ -357,80 +389,38 @@ export class TileWorld {
         if (json?.tiles?.[0]) this.tileTemplate = json.tiles[0];
       }
     } catch {
-      // Fallback template + offline fallback already configured
+      // Offline fallback active
     }
   }
 
   _createSharedMaterials(theme) {
-    this.facadeSets = createFacadeAtlas(theme.facadeMode);
-    this.asphaltTex = createAsphaltTexture();
+    this.buildingWallMat = createBuildingMaterial(theme);
     this.waterMat = createWaterMaterial(theme);
 
-    const makeWallMat = (set, roughness, metalness) =>
-      new THREE.MeshStandardMaterial({
-        color: 0xffffff,
-        vertexColors: true,
-        map: set.map,
-        emissive: new THREE.Color(0xffffff),
-        emissiveMap: set.emissiveMap,
-        emissiveIntensity: theme.windowGlow,
-        roughness,
-        metalness,
-      });
-
     this.materials = {
-      ground: new THREE.MeshStandardMaterial({ color: theme.groundColor, roughness: 0.94, metalness: 0.04 }),
+      ground: new THREE.MeshBasicMaterial({ color: theme.groundColor }),
       water: this.waterMat,
-      park: new THREE.MeshStandardMaterial({ color: theme.parkColor, roughness: 0.9, metalness: 0.0 }),
-      palmTrunk: new THREE.MeshStandardMaterial({ color: theme.palmTrunk, roughness: 0.9, flatShading: true }),
-      palmFrond: new THREE.MeshStandardMaterial({
-        color: theme.palmFrond,
-        roughness: 0.72,
-        side: THREE.DoubleSide,
-        flatShading: true,
-      }),
-      sidewalk: new THREE.MeshStandardMaterial({
-        color: theme.roadSidewalk,
-        roughness: 0.85,
-        polygonOffset: true,
-        polygonOffsetFactor: 2,
-      }),
-      roadMinor: new THREE.MeshStandardMaterial({
-        color: theme.roadMinor,
-        map: this.asphaltTex,
-        roughness: 0.62,
-        metalness: 0.14,
-        polygonOffset: true,
-        polygonOffsetFactor: 1,
-      }),
-      roadMajor: new THREE.MeshStandardMaterial({
-        color: theme.roadAsphalt,
-        map: this.asphaltTex,
-        roughness: 0.48,
-        metalness: 0.22,
-      }),
-      roadHighway: new THREE.MeshStandardMaterial({
-        color: theme.roadHighway,
-        map: this.asphaltTex,
-        roughness: 0.44,
-        metalness: 0.25,
-      }),
+      park: new THREE.MeshBasicMaterial({ color: theme.parkColor }),
+      treeTrunk: new THREE.MeshLambertMaterial({ color: theme.treeTrunk }),
+      treeCanopy: new THREE.MeshLambertMaterial({ color: theme.treeCanopy }),
+      roadLocalCasing: new THREE.MeshBasicMaterial({ color: theme.roadLocalCasing }),
+      roadLocal: new THREE.MeshBasicMaterial({ color: theme.roadLocal }),
+      roadMajorCasing: new THREE.MeshBasicMaterial({ color: theme.roadMajorCasing }),
+      roadMajor: new THREE.MeshBasicMaterial({ color: theme.roadMajor }),
+      roadHighwayCasing: new THREE.MeshBasicMaterial({ color: theme.roadHighwayCasing }),
+      roadHighway: new THREE.MeshBasicMaterial({ color: theme.roadHighway }),
       laneLine: new THREE.MeshBasicMaterial({ color: theme.laneLine }),
       laneLineHighway: new THREE.MeshBasicMaterial({ color: theme.laneLineHighway }),
-      lampPole: new THREE.MeshStandardMaterial({ color: 0x262c38, roughness: 0.5, metalness: 0.7 }),
-      lampBulb: new THREE.MeshBasicMaterial({
-        color: new THREE.Color(theme.lampGlow).multiplyScalar(theme.lampIntensity),
-        toneMapped: false,
+      buildingWall: this.buildingWallMat,
+      buildingRoof: new THREE.MeshLambertMaterial({
+        color: theme.buildingRoof,
+        transparent: true,
+        opacity: 0.94,
       }),
-      wallGlass: makeWallMat(this.facadeSets.glass, 0.22, 0.58),
-      wallDeco: makeWallMat(this.facadeSets.deco, 0.72, 0.08),
-      wallCommercial: makeWallMat(this.facadeSets.commercial, 0.42, 0.35),
-      wallUrban: makeWallMat(this.facadeSets.urban, 0.78, 0.06),
-      buildingRoof: new THREE.MeshStandardMaterial({ color: theme.buildingRoof, roughness: 0.82, metalness: 0.12 }),
-      neonTrim: new THREE.MeshBasicMaterial({
-        color: 0xffffff,
-        vertexColors: true,
-        toneMapped: false,
+      buildingEdge: new THREE.LineBasicMaterial({
+        color: theme.buildingEdge,
+        transparent: true,
+        opacity: 0.72,
       }),
     };
   }
@@ -439,7 +429,7 @@ export class TileWorld {
     const geo = new THREE.PlaneGeometry(5400, 5400);
     geo.rotateX(-Math.PI / 2);
     this.groundMesh = new THREE.Mesh(geo, this.materials.ground);
-    this.groundMesh.position.y = -0.35;
+    this.groundMesh.position.y = -0.25;
     this.groundMesh.name = 'ground';
     this.scene.add(this.groundMesh);
   }
@@ -448,75 +438,51 @@ export class TileWorld {
     this.theme = theme;
     this.materials.ground.color.setHex(theme.groundColor);
     this.materials.park.color.setHex(theme.parkColor);
-    this.materials.palmTrunk.color.setHex(theme.palmTrunk);
-    this.materials.palmFrond.color.setHex(theme.palmFrond);
-    this.materials.sidewalk.color.setHex(theme.roadSidewalk);
-    this.materials.roadMinor.color.setHex(theme.roadMinor);
-    this.materials.roadMajor.color.setHex(theme.roadAsphalt);
+    this.materials.treeTrunk.color.setHex(theme.treeTrunk);
+    this.materials.treeCanopy.color.setHex(theme.treeCanopy);
+    this.materials.roadLocalCasing.color.setHex(theme.roadLocalCasing);
+    this.materials.roadLocal.color.setHex(theme.roadLocal);
+    this.materials.roadMajorCasing.color.setHex(theme.roadMajorCasing);
+    this.materials.roadMajor.color.setHex(theme.roadMajor);
+    this.materials.roadHighwayCasing.color.setHex(theme.roadHighwayCasing);
     this.materials.roadHighway.color.setHex(theme.roadHighway);
     this.materials.laneLine.color.setHex(theme.laneLine);
     this.materials.laneLineHighway.color.setHex(theme.laneLineHighway);
     this.materials.buildingRoof.color.setHex(theme.buildingRoof);
-    this.materials.lampBulb.color.setHex(theme.lampGlow).multiplyScalar(theme.lampIntensity);
+    this.materials.buildingEdge.color.setHex(theme.buildingEdge);
 
-    // Update animated water shader uniforms
+    // Update architectural building AO shader
+    const bu = this.buildingWallMat.uniforms;
+    bu.uBaseColor.value.setHex(theme.buildingBase);
+    bu.uTopColor.value.setHex(theme.buildingTop);
+    bu.uSunDir.value.set(...theme.sunPos).normalize();
+    bu.uFogColor.value.setHex(theme.fogColor);
+    bu.uFogNear.value = theme.fogNear;
+    bu.uFogFar.value = theme.fogFar;
+
+    // Update water shader
     const wu = this.waterMat.uniforms;
-    wu.uDeep.value.setHex(theme.waterDeep);
-    wu.uShallow.value.setHex(theme.waterShallow);
-    wu.uReflect.value.setHex(theme.waterReflect);
-    wu.uSunColor.value.setHex(theme.skySun);
-    wu.uSunDir.value.set(...theme.sunDir).normalize();
+    wu.uWaterColor.value.setHex(theme.waterColor);
+    wu.uShoreColor.value.setHex(theme.waterShore);
     wu.uFogColor.value.setHex(theme.fogColor);
     wu.uFogNear.value = theme.fogNear;
     wu.uFogFar.value = theme.fogFar;
 
-    // Swap 4 facade texture sets
-    if (this.facadeSets) {
-      for (const s of Object.values(this.facadeSets)) {
-        s.map.dispose();
-        s.emissiveMap.dispose();
-      }
-    }
-    this.facadeSets = createFacadeAtlas(theme.facadeMode);
-    const pairs = [
-      ['wallGlass', 'glass'],
-      ['wallDeco', 'deco'],
-      ['wallCommercial', 'commercial'],
-      ['wallUrban', 'urban'],
-    ];
-    for (const [matKey, setKey] of pairs) {
-      const m = this.materials[matKey];
-      m.map = this.facadeSets[setKey].map;
-      m.emissiveMap = this.facadeSets[setKey].emissiveMap;
-      m.emissiveIntensity = theme.windowGlow;
-      m.needsUpdate = true;
-    }
-
-    // Retint existing building vertex colors + neon roof accents
-    const palette = theme.buildingPalette.map((hex) => new THREE.Color(hex));
-    const neons = theme.neonColors.map((hex) => new THREE.Color(hex).multiplyScalar(theme.neonIntensity));
+    // Rebuild street label sprites cleanly for the new theme
     for (const entry of this.tiles.values()) {
-      if (entry.wallMetas) {
-        for (const meta of entry.wallMetas) {
-          const { colorAttr, ranges } = meta;
-          for (const item of ranges) {
-            const c = palette[item.paletteIndex % palette.length];
-            for (let v = item.start; v < item.end; v++) {
-              colorAttr.setXYZ(v, c.r, c.g, c.b);
-            }
-          }
-          colorAttr.needsUpdate = true;
-        }
-      }
-      if (entry.neonMeta) {
-        const { colorAttr, ranges } = entry.neonMeta;
-        for (const item of ranges) {
-          const c = neons[item.neonIndex % neons.length];
-          for (let v = item.start; v < item.end; v++) {
-            colorAttr.setXYZ(v, c.r, c.g, c.b);
-          }
-        }
-        colorAttr.needsUpdate = true;
+      if (!entry.labels || !entry.group) continue;
+      for (let i = 0; i < entry.labels.length; i++) {
+        const old = entry.labels[i];
+        const pos = old.position.clone();
+        const text = old.userData.labelText;
+        entry.group.remove(old);
+        old.material.map?.dispose();
+        old.material.dispose();
+
+        const next = createStreetLabelSprite(text, theme);
+        next.position.copy(pos);
+        entry.group.add(next);
+        entry.labels[i] = next;
       }
     }
   }
@@ -588,6 +554,10 @@ export class TileWorld {
       this.group.remove(entry.group);
       entry.group.traverse((obj) => {
         if (obj.geometry) obj.geometry.dispose();
+        if (obj.isSprite) {
+          obj.material.map?.dispose();
+          obj.material.dispose();
+        }
       });
     }
   }
@@ -608,7 +578,7 @@ export class TileWorld {
 
   async _loadTile(z, tx, ty, key) {
     const abortController = new AbortController();
-    const entry = { tx, ty, z, group: null, roads: [], abortController, wallMetas: [], neonMeta: null };
+    const entry = { tx, ty, z, group: null, roads: [], labels: [], abortController };
     this.tiles.set(key, entry);
 
     const hasBundledOffline = z === 14 && tx >= 2620 && tx <= 2622 && ty >= 6330 && ty <= 6332;
@@ -645,7 +615,7 @@ export class TileWorld {
 
       this.pendingBuilds.push({ key, buf, entry });
     } catch {
-      // Ignore individual failed tiles
+      // Ignore failed tile
     }
   }
 
@@ -663,28 +633,21 @@ export class TileWorld {
 
     const waterBuilder = new MeshBuilder();
     const parkBuilder = new MeshBuilder();
-    const palmTrunkBuilder = new MeshBuilder();
-    const palmFrondBuilder = new MeshBuilder();
-    const lampPoleBuilder = new MeshBuilder();
-    const lampBulbBuilder = new MeshBuilder();
+    const treeTrunkBuilder = new MeshBuilder();
+    const treeCanopyBuilder = new MeshBuilder();
 
-    const sidewalkBuilder = new MeshBuilder();
-    const roadMinorBuilder = new MeshBuilder(true);
-    const roadMajorBuilder = new MeshBuilder(true);
-    const roadHighwayBuilder = new MeshBuilder(true);
-    const laneLineBuilder = new MeshBuilder();
-    const laneLineHighwayBuilder = new MeshBuilder();
+    const localCasing = new MeshBuilder();
+    const localFill = new MeshBuilder();
+    const majorCasing = new MeshBuilder();
+    const majorFill = new MeshBuilder();
+    const highwayCasing = new MeshBuilder();
+    const highwayFill = new MeshBuilder();
+    const laneLine = new MeshBuilder();
+    const laneLineHighway = new MeshBuilder();
 
-    // 4 architectural facade style batches
-    const wallBuilders = {
-      glass: { builder: new MeshBuilder(true, true), ranges: [], matKey: 'wallGlass' },
-      deco: { builder: new MeshBuilder(true, true), ranges: [], matKey: 'wallDeco' },
-      commercial: { builder: new MeshBuilder(true, true), ranges: [], matKey: 'wallCommercial' },
-      urban: { builder: new MeshBuilder(true, true), ranges: [], matKey: 'wallUrban' },
-    };
+    const wallBuilder = new BuildingWallBuilder();
     const roofBuilder = new MeshBuilder();
-    const neonBuilder = new MeshBuilder(false, true);
-    const neonRanges = [];
+    const roofEdgePositions = [];
 
     const toXZ = (pt, extent) => {
       const { lat, lon } = tilePointToLatLon(tx, ty, z, pt.x, pt.y, extent);
@@ -699,7 +662,7 @@ export class TileWorld {
         if (f.type !== 3) continue;
         for (const poly of classifyRings(f.loadGeometry())) {
           const ringsXZ = [poly.outer, ...poly.holes].map((r) => r.map((p) => toXZ(p, f.extent)));
-          addFlatPolygon(waterBuilder, ringsXZ, -0.16);
+          addFlatPolygon(waterBuilder, ringsXZ, -0.14);
         }
       }
     }
@@ -709,14 +672,14 @@ export class TileWorld {
         const f = waterwayLayer.feature(i);
         if (f.type !== 2) continue;
         for (const line of f.loadGeometry()) {
-          addRoadRibbon(waterBuilder, line.map((p) => toXZ(p, f.extent)), 6.5, -0.14, false);
+          addCappedRoadRibbon(waterBuilder, line.map((p) => toXZ(p, f.extent)), 6.0, -0.12);
         }
       }
     }
 
-    // 2. PARKS & TROPICAL PALM GROVES
-    let palmsPlaced = 0;
-    const MAX_PARK_PALMS = 85;
+    // 2. PARKS & SOFT ROUNDED MODERN TREES
+    let treesPlaced = 0;
+    const MAX_TREES = 70;
     const processGreenLayer = (layer, allowClasses) => {
       if (!layer) return;
       for (let i = 0; i < layer.length; i++) {
@@ -727,7 +690,7 @@ export class TileWorld {
           const ringsXZ = [poly.outer, ...poly.holes].map((r) => r.map((p) => toXZ(p, f.extent)));
           addFlatPolygon(parkBuilder, ringsXZ, 0.02);
 
-          if (palmsPlaced < MAX_PARK_PALMS && ringsXZ[0].length >= 3) {
+          if (treesPlaced < MAX_TREES && ringsXZ[0].length >= 3) {
             const outer = ringsXZ[0];
             let cx = 0, cz = 0;
             let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
@@ -742,20 +705,19 @@ export class TileWorld {
             cx /= outer.length;
             cz /= outer.length;
             const span = Math.min(maxX - minX, maxZ - minZ);
-            if (span > 14) {
-              const count = Math.min(7, Math.floor(span / 22) + 1);
-              for (let t = 0; t < count && palmsPlaced < MAX_PARK_PALMS; t++) {
+            if (span > 16) {
+              const count = Math.min(6, Math.floor(span / 26) + 1);
+              for (let t = 0; t < count && treesPlaced < MAX_TREES; t++) {
                 const h1 = coordHash(cx + t * 13.7, cz + t * 29.1);
                 const h2 = coordHash(cz + t * 17.3, cx + t * 31.9);
-                addPalmTree(
-                  palmTrunkBuilder,
-                  palmFrondBuilder,
-                  cx + (h1 - 0.5) * span * 0.55,
-                  cz + (h2 - 0.5) * span * 0.55,
-                  0.85 + h1 * 0.45,
-                  h2
+                addModernParkTree(
+                  treeTrunkBuilder,
+                  treeCanopyBuilder,
+                  cx + (h1 - 0.5) * span * 0.52,
+                  cz + (h2 - 0.5) * span * 0.52,
+                  0.85 + h1 * 0.55
                 );
-                palmsPlaced++;
+                treesPlaced++;
               }
             }
           }
@@ -767,14 +729,9 @@ export class TileWorld {
     processGreenLayer(tile.layers.landcover, new Set(['grass', 'wood', 'wetland']));
     processGreenLayer(tile.layers.landuse, new Set(['park', 'cemetery', 'stadium', 'pitch', 'playground']));
 
-    // 3. ROADS, SIDEWALKS, BOULEVARD PALMS & STREETLAMPS
+    // 3. ROADS WITH SEAMLESS ROUND CAPS & CRISP GOOGLE MAPS CASINGS
     const transLayer = tile.layers.transportation;
     const minimapRoads = [];
-    let lampsPlaced = 0;
-    let roadPalmsPlaced = 0;
-    const MAX_LAMPS = 75;
-    const MAX_ROAD_PALMS = 65;
-
     if (transLayer) {
       for (let i = 0; i < transLayer.length; i++) {
         const f = transLayer.feature(i);
@@ -784,8 +741,7 @@ export class TileWorld {
         if (!spec || f.properties.brunnel === 'tunnel') continue;
 
         const isBridge = f.properties.brunnel === 'bridge';
-        const layerBoost = (Number(f.properties.layer) || 0) * 0.04;
-        const y = spec.y + (isBridge ? 2.4 : 0) + layerBoost;
+        const bridgeY = isBridge ? 2.2 : 0;
 
         for (const line of f.loadGeometry()) {
           if (line.length < 2) continue;
@@ -796,73 +752,28 @@ export class TileWorld {
           }
 
           if (spec.tier === 'highway') {
-            addRoadRibbon(sidewalkBuilder, pts, spec.width + 2.4, y - 0.03, false);
-            addRoadRibbon(roadHighwayBuilder, pts, spec.width, y, true);
-            addDashedCenterLine(laneLineHighwayBuilder, pts, y + 0.03, 5.5, 6.5, 0.34);
+            addCappedRoadRibbon(highwayCasing, pts, spec.width + spec.casing, 0.18 + bridgeY);
+            addCappedRoadRibbon(highwayFill, pts, spec.width, 0.21 + bridgeY);
+            addDashedCenterLine(laneLineHighway, pts, 0.23 + bridgeY, 5.0, 6.5, 0.28);
           } else if (spec.tier === 'major') {
-            addRoadRibbon(sidewalkBuilder, pts, spec.width + 2.2, y - 0.025, false);
-            addRoadRibbon(roadMajorBuilder, pts, spec.width, y, true);
+            addCappedRoadRibbon(majorCasing, pts, spec.width + spec.casing, 0.11 + bridgeY);
+            addCappedRoadRibbon(majorFill, pts, spec.width, 0.14 + bridgeY);
             if (spec.centerLine) {
-              addDashedCenterLine(laneLineBuilder, pts, y + 0.025, 3.8, 5.2, 0.24);
+              addDashedCenterLine(laneLine, pts, 0.16 + bridgeY, 3.6, 5.6, 0.2);
             }
           } else {
-            addRoadRibbon(roadMinorBuilder, pts, spec.width, y, true);
-          }
-
-          // Scatter boulevard streetlamps & Vice City palms along major avenues
-          if ((spec.lamps || spec.palms) && !isBridge) {
-            let accum = 24;
-            for (let s = 0; s < pts.length - 1; s++) {
-              const a = pts[s];
-              const b = pts[s + 1];
-              const dx = b.x - a.x;
-              const dz = b.z - a.z;
-              const segLen = Math.hypot(dx, dz);
-              if (segLen < 8) continue;
-              const ux = dx / segLen;
-              const uz = dz / segLen;
-              const perpX = -uz;
-              const perpZ = ux;
-
-              let d = accum;
-              while (d < segLen) {
-                const bx = a.x + ux * d;
-                const bz = a.z + uz * d;
-                const side = ((s + Math.floor(d)) % 2 === 0) ? 1 : -1;
-                const offset = spec.width * 0.5 + 1.5;
-                if (spec.lamps && lampsPlaced < MAX_LAMPS) {
-                  addStreetLamp(
-                    lampPoleBuilder,
-                    lampBulbBuilder,
-                    bx + perpX * offset * side,
-                    bz + perpZ * offset * side,
-                    -perpX * side,
-                    -perpZ * side
-                  );
-                  lampsPlaced++;
-                }
-                if (spec.palms && roadPalmsPlaced < MAX_ROAD_PALMS && d + 22 < segLen) {
-                  const px = a.x + ux * (d + 22) - perpX * (offset + 0.8) * side;
-                  const pz = a.z + uz * (d + 22) - perpZ * (offset + 0.8) * side;
-                  const h = coordHash(px, pz);
-                  addPalmTree(palmTrunkBuilder, palmFrondBuilder, px, pz, 0.85 + h * 0.35, h);
-                  roadPalmsPlaced++;
-                }
-                d += 64;
-              }
-              accum = Math.max(12, d - segLen);
+            if (spec.casing > 0) {
+              addCappedRoadRibbon(localCasing, pts, spec.width + spec.casing, 0.05 + bridgeY);
             }
+            addCappedRoadRibbon(localFill, pts, spec.width, 0.08 + bridgeY);
           }
         }
       }
     }
     entry.roads = minimapRoads;
 
-    // 4. 3D ARCHITECTURAL BUILDINGS (4 Facade Styles + Rooftop Mechanicals + Vice Neon Roof Trim)
+    // 4. MINIMALIST GOOGLE MAPS 3D ARCHITECTURAL BUILDINGS + CRISP ROOF RIMS
     const buildingLayer = tile.layers.building;
-    const palette = this.theme.buildingPalette.map((hex) => new THREE.Color(hex));
-    const neonPalette = this.theme.neonColors.map((hex) => new THREE.Color(hex).multiplyScalar(this.theme.neonIntensity));
-
     if (buildingLayer) {
       for (let i = 0; i < buildingLayer.length; i++) {
         const f = buildingLayer.feature(i);
@@ -874,29 +785,12 @@ export class TileWorld {
           if (outer.length < 3) continue;
 
           const hSeed = coordHash(outer[0].x, outer[0].z);
-          const hSeed2 = coordHash(outer[0].z * 1.3, outer[0].x * 0.7);
           const minH = Number(f.properties.render_min_height) || 0;
           const rawH = Number(f.properties.render_height);
-          const height = rawH > 1 ? Math.min(rawH, 290) : 9 + hSeed * 16;
-          const topY = Math.max(minH + 3.5, height);
+          // Harmonized modern Google Maps proportions
+          const height = rawH > 1 ? Math.min(rawH * 0.85, 165) : 7.5 + hSeed * 11;
+          const topY = Math.max(minH + 3.2, height);
 
-          // Choose architectural facade style based on building height & deterministic hash
-          let styleKey = 'urban';
-          if (topY > 44) styleKey = hSeed2 < 0.62 ? 'glass' : 'commercial';
-          else if (topY > 20) styleKey = hSeed2 < 0.38 ? 'deco' : hSeed2 < 0.72 ? 'commercial' : 'glass';
-          else styleKey = hSeed2 < 0.52 ? 'deco' : 'urban';
-
-          const batch = wallBuilders[styleKey];
-          const paletteIndex = Math.floor(hSeed * palette.length) % palette.length;
-          const bColor = palette[paletteIndex];
-
-          const startVert = batch.builder.pos.length / 3;
-          const hasNeonTrim = topY > 14 && hSeed2 > 0.62;
-          const neonIndex = Math.floor(hSeed * neonPalette.length) % neonPalette.length;
-          const neonCol = neonPalette[neonIndex];
-          const neonStartVert = neonBuilder.pos.length / 3;
-
-          // Extrude walls
           for (let rIdx = 0; rIdx < ringsXZ.length; rIdx++) {
             const ring = ringsXZ[rIdx];
             let areaXZ = 0;
@@ -906,7 +800,6 @@ export class TileWorld {
             const isOuter = rIdx === 0;
             const flip = (isOuter && areaXZ < 0) || (!isOuter && areaXZ > 0);
 
-            let distAccum = 0;
             for (let k = 0; k < ring.length; k++) {
               const pA = ring[k];
               const pB = ring[(k + 1) % ring.length];
@@ -920,79 +813,63 @@ export class TileWorld {
 
               const nx = dz / segLen;
               const nz = -dx / segLen;
+              wallBuilder.addWallQuad(a.x, minH, a.z, b.x, minH, b.z, topY, nx, nz, hSeed);
 
-              const u0 = distAccum / 20;
-              const u1 = (distAccum + segLen) / 20;
-              const v0 = 0;
-              const v1 = (topY - minH) / 24;
-
-              batch.builder.addQuad(
-                a.x, minH, a.z,
-                b.x, minH, b.z,
-                b.x, topY, b.z,
-                a.x, topY, a.z,
-                nx, 0, nz,
-                bColor,
-                [u0, v0, u1, v0, u1, v1, u0, v1]
-              );
-
-              // Glowing Vice City neon roof rim strip on outer edge
-              if (hasNeonTrim && isOuter) {
-                const stripH = topY > 45 ? 0.65 : 0.42;
-                const off = 0.08;
-                neonBuilder.addQuad(
-                  a.x + nx * off, topY - stripH, a.z + nz * off,
-                  b.x + nx * off, topY - stripH, b.z + nz * off,
-                  b.x + nx * off, topY + 0.08, b.z + nz * off,
-                  a.x + nx * off, topY + 0.08, a.z + nz * off,
-                  nx, 0, nz,
-                  neonCol
-                );
+              if (isOuter) {
+                roofEdgePositions.push(a.x, topY + 0.04, a.z, b.x, topY + 0.04, b.z);
               }
-
-              distAccum += segLen;
             }
           }
 
-          const endVert = batch.builder.pos.length / 3;
-          if (endVert > startVert) {
-            batch.ranges.push({ start: startVert, end: endVert, paletteIndex });
-          }
-          const neonEndVert = neonBuilder.pos.length / 3;
-          if (neonEndVert > neonStartVert) {
-            neonRanges.push({ start: neonStartVert, end: neonEndVert, neonIndex });
-          }
-
-          // Roof cap
           addFlatPolygon(roofBuilder, ringsXZ, topY);
-
-          // Procedural rooftop penthouse mechanicals & skyscraper spires
-          if (topY > 22 && outer.length >= 4) {
-            let cx = 0, cz = 0;
-            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-            for (const p of outer) {
-              cx += p.x;
-              cz += p.z;
-              if (p.x < minX) minX = p.x;
-              if (p.x > maxX) maxX = p.x;
-              if (p.z < minZ) minZ = p.z;
-              if (p.z > maxZ) maxZ = p.z;
-            }
-            cx /= outer.length;
-            cz /= outer.length;
-            const bw = Math.min(maxX - minX, maxZ - minZ);
-            if (bw > 10) {
-              const phW = Math.min(bw * 0.42, 14);
-              const phH = Math.min(topY * 0.12, 6.5);
-              roofBuilder.addBox(cx, topY, cz, phW, phH, phW * 0.85);
-              if (topY > 60) {
-                roofBuilder.addBox(cx, topY + phH, cz, 0.45, 11 + hSeed * 9, 0.45);
-              }
-            }
-          }
         }
       }
     }
+
+    // 5. FLOATING COLLISION-CULLED STREET NAME LABELS (from real OSM transportation_name)
+    const nameLayer = tile.layers.transportation_name;
+    const labels = [];
+    if (nameLayer) {
+      const seenNames = new Set();
+      const placedCells = new Set();
+      const MAX_LABELS_PER_TILE = 14;
+
+      for (let i = 0; i < nameLayer.length && labels.length < MAX_LABELS_PER_TILE; i++) {
+        const f = nameLayer.feature(i);
+        if (f.type !== 2) continue;
+        const cls = f.properties.class;
+        const rawName = (f.properties.name || f.properties.name_en || '').trim();
+        if (!rawName || !LABEL_CLASSES.has(cls)) continue;
+        if (seenNames.has(rawName)) continue;
+
+        const lines = f.loadGeometry();
+        if (!lines.length || lines[0].length < 2) continue;
+        const line = lines[0];
+        const mid = line[Math.floor(line.length / 2)];
+        const xz = toXZ(mid, f.extent);
+
+        // Grid spacing ~150m so floating street pills stay clean and never overlap
+        const cellKey = `${Math.round(xz.x / 150)},${Math.round(xz.z / 150)}`;
+        if (placedCells.has(cellKey)) continue;
+
+        seenNames.add(rawName);
+        placedCells.add(cellKey);
+
+        // Shorten verbose suffixes like Google Maps ("Street" -> "St", "Avenue" -> "Ave")
+        const shortName = rawName
+          .replace(/\bStreet\b/g, 'St')
+          .replace(/\bAvenue\b/g, 'Ave')
+          .replace(/\bBoulevard\b/g, 'Blvd')
+          .replace(/\bDrive\b/g, 'Dr')
+          .replace(/\bRoad\b/g, 'Rd');
+
+        const sprite = createStreetLabelSprite(shortName, this.theme);
+        sprite.position.set(xz.x, 3.0, xz.z);
+        tileGroup.add(sprite);
+        labels.push(sprite);
+      }
+    }
+    entry.labels = labels;
 
     const addMesh = (builder, mat) => {
       const geo = builder.build();
@@ -1004,34 +881,26 @@ export class TileWorld {
 
     addMesh(waterBuilder, this.materials.water);
     addMesh(parkBuilder, this.materials.park);
-    addMesh(palmTrunkBuilder, this.materials.palmTrunk);
-    addMesh(palmFrondBuilder, this.materials.palmFrond);
-    addMesh(lampPoleBuilder, this.materials.lampPole);
-    addMesh(lampBulbBuilder, this.materials.lampBulb);
-    addMesh(sidewalkBuilder, this.materials.sidewalk);
-    addMesh(roadMinorBuilder, this.materials.roadMinor);
-    addMesh(roadMajorBuilder, this.materials.roadMajor);
-    addMesh(roadHighwayBuilder, this.materials.roadHighway);
-    addMesh(laneLineBuilder, this.materials.laneLine);
-    addMesh(laneLineHighwayBuilder, this.materials.laneLineHighway);
+    addMesh(treeTrunkBuilder, this.materials.treeTrunk);
+    addMesh(treeCanopyBuilder, this.materials.treeCanopy);
 
-    for (const batch of Object.values(wallBuilders)) {
-      const m = addMesh(batch.builder, this.materials[batch.matKey]);
-      if (m) {
-        entry.wallMetas.push({
-          colorAttr: m.geometry.getAttribute('color'),
-          ranges: batch.ranges,
-        });
-      }
-    }
+    addMesh(localCasing, this.materials.roadLocalCasing);
+    addMesh(localFill, this.materials.roadLocal);
+    addMesh(majorCasing, this.materials.roadMajorCasing);
+    addMesh(majorFill, this.materials.roadMajor);
+    addMesh(highwayCasing, this.materials.roadHighwayCasing);
+    addMesh(highwayFill, this.materials.roadHighway);
+    addMesh(laneLine, this.materials.laneLine);
+    addMesh(laneLineHighway, this.materials.laneLineHighway);
+
+    addMesh(wallBuilder, this.materials.buildingWall);
     addMesh(roofBuilder, this.materials.buildingRoof);
 
-    const neonMesh = addMesh(neonBuilder, this.materials.neonTrim);
-    if (neonMesh) {
-      entry.neonMeta = {
-        colorAttr: neonMesh.geometry.getAttribute('color'),
-        ranges: neonRanges,
-      };
+    if (roofEdgePositions.length > 0) {
+      const edgeGeo = new THREE.BufferGeometry();
+      edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofEdgePositions, 3));
+      const lines = new THREE.LineSegments(edgeGeo, this.materials.buildingEdge);
+      tileGroup.add(lines);
     }
 
     entry.group = tileGroup;

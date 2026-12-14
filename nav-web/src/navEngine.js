@@ -643,6 +643,7 @@ export class NavEngine {
     const remainingDist = Math.max(0, this.route.totalDist - this.routeProgressDist);
     const frac = this.route.totalDist > 0 ? remainingDist / this.route.totalDist : 0;
     const remainingSec = this.route.totalDuration * frac;
+    const nextNext = steps[nextIdx + 1] || null;
 
     return {
       hasRoute: true,
@@ -652,6 +653,8 @@ export class NavEngine {
       roadName: step?.roadName || '',
       maneuverType: this.arrived ? 'arrive' : step?.type || 'continue',
       maneuverModifier: step?.modifier || '',
+      thenType: nextNext && !this.arrived ? nextNext.type : null,
+      thenModifier: nextNext && !this.arrived ? nextNext.modifier : null,
       distToTurn,
       remainingDist,
       remainingSec,

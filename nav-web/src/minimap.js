@@ -1,13 +1,13 @@
 /**
- * Wide GTA VI-style heading-up GPS Radar Minimap.
- * Clicking anywhere on the radar routes immediately to that coordinate.
+ * Clean Modern Google Maps Overview Minimap (matches Daylight & Dark map palettes).
+ * Clicking anywhere on the minimap routes immediately to that spot.
  */
 export class TacticalMinimap {
   constructor(canvas, onPickXZ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onPickXZ = onPickXZ;
-    this.rangeMeters = 320;
+    this.rangeMeters = 360;
     this.lastCenter = { x: 0, z: 0, heading: 0 };
 
     this._setupDpi();
@@ -18,8 +18,8 @@ export class TacticalMinimap {
   _setupDpi() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = this.canvas.getBoundingClientRect();
-    this.w = Math.max(150, Math.round(rect.width || 240));
-    this.h = Math.max(96, Math.round(rect.height || 142));
+    this.w = Math.max(120, Math.round(rect.width || 164));
+    this.h = Math.max(120, Math.round(rect.height || 164));
     this.canvas.width = this.w * dpr;
     this.canvas.height = this.h * dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -29,11 +29,11 @@ export class TacticalMinimap {
     if (!this.onPickXZ) return;
     const rect = this.canvas.getBoundingClientRect();
     const cx = rect.width * 0.5;
-    const cy = rect.height * 0.62;
+    const cy = rect.height * 0.56;
     const px = e.clientX - rect.left - cx;
     const py = e.clientY - rect.top - cy;
 
-    const pxPerMeter = (rect.height * 0.52) / this.rangeMeters;
+    const pxPerMeter = (rect.height * 0.48) / this.rangeMeters;
     const rx = px / pxPerMeter;
     const rz = py / pxPerMeter;
 
@@ -52,20 +52,20 @@ export class TacticalMinimap {
     const w = this.w;
     const h = this.h;
     const cx = w * 0.5;
-    const cy = h * 0.62;
-    const pxPerMeter = (h * 0.52) / this.rangeMeters;
+    const cy = h * 0.56;
+    const pxPerMeter = (h * 0.48) / this.rangeMeters;
 
-    const isDay = theme.id === 'day';
+    const isDark = theme.isDark;
     ctx.clearRect(0, 0, w, h);
 
-    // GTA-style clean dark map slate background
-    ctx.fillStyle = isDay ? '#d8e4ed' : '#0b101c';
+    // Google Maps land tone
+    ctx.fillStyle = isDark ? '#1e242e' : '#eef1f4';
     ctx.fillRect(0, 0, w, h);
 
     const cosH = Math.cos(-heading);
     const sinH = Math.sin(-heading);
 
-    const worldToRadar = (wx, wz) => {
+    const worldToMap = (wx, wz) => {
       const dx = wx - carX;
       const dz = wz - carZ;
       const rx = dx * cosH - dz * sinH;
@@ -73,55 +73,58 @@ export class TacticalMinimap {
       return [cx + rx * pxPerMeter, cy + rz * pxPerMeter];
     };
 
-    // Draw OSM street network with GTA high-contrast road casing
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
+
+    // Draw OSM road network in Google Maps hierarchy
     for (const r of roads) {
       if (r.pts.length < 2) continue;
       const dx0 = r.pts[0].x - carX;
       const dz0 = r.pts[0].z - carZ;
-      if (Math.abs(dx0) > this.rangeMeters * 2.4 && Math.abs(dz0) > this.rangeMeters * 2.4) continue;
+      if (Math.abs(dx0) > this.rangeMeters * 2.2 && Math.abs(dz0) > this.rangeMeters * 2.2) continue;
 
-      ctx.strokeStyle =
-        r.tier === 'highway'
-          ? isDay ? '#64748b' : '#586985'
-          : r.tier === 'major'
-          ? isDay ? '#8899ad' : '#3a4861'
-          : isDay ? '#b8c7d6' : '#222d42';
-      ctx.lineWidth = r.tier === 'highway' ? 3.2 : r.tier === 'major' ? 2.1 : 1.1;
+      if (r.tier === 'highway') {
+        ctx.strokeStyle = isDark ? '#9e7a2e' : '#fbbc04';
+        ctx.lineWidth = 3.4;
+      } else if (r.tier === 'major') {
+        ctx.strokeStyle = isDark ? '#3d4759' : '#ffffff';
+        ctx.lineWidth = 2.4;
+      } else {
+        ctx.strokeStyle = isDark ? '#2c3442' : '#dfe3e8';
+        ctx.lineWidth = 1.2;
+      }
 
       ctx.beginPath();
       for (let i = 0; i < r.pts.length; i++) {
-        const [sx, sy] = worldToRadar(r.pts[i].x, r.pts[i].z);
+        const [sx, sy] = worldToMap(r.pts[i].x, r.pts[i].z);
         if (i === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
       }
       ctx.stroke();
     }
 
-    // Active GPS route path (iconic bold glowing Vice cyan/pink GPS line)
+    // Active Google Blue route with darker navy casing
     if (route && route.points.length >= 2) {
-      const routeHex = '#' + theme.routePrimary.toString(16).padStart(6, '0');
-      ctx.strokeStyle = isDay ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0.65)';
-      ctx.lineWidth = 6.2;
+      ctx.strokeStyle = '#1557b0';
+      ctx.lineWidth = 5.4;
       ctx.beginPath();
       for (let i = 0; i < route.points.length; i++) {
-        const [sx, sy] = worldToRadar(route.points[i].x, route.points[i].z);
+        const [sx, sy] = worldToMap(route.points[i].x, route.points[i].z);
         if (i === 0) ctx.moveTo(sx, sy);
         else ctx.lineTo(sx, sy);
       }
       ctx.stroke();
 
-      ctx.strokeStyle = routeHex;
-      ctx.lineWidth = 3.8;
+      ctx.strokeStyle = '#4285f4';
+      ctx.lineWidth = 3.2;
       ctx.stroke();
 
-      // Waypoint blip (clamped to border if outside radar)
+      // Google Red destination pin dot
       const end = route.points[route.points.length - 1];
-      let [ex, ey] = worldToRadar(end.x, end.z);
+      let [ex, ey] = worldToMap(end.x, end.z);
       ex = Math.max(10, Math.min(w - 10, ex));
       ey = Math.max(10, Math.min(h - 10, ey));
-      ctx.fillStyle = '#' + theme.routeSecondary.toString(16).padStart(6, '0');
+      ctx.fillStyle = '#ea4335';
       ctx.beginPath();
       ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
       ctx.fill();
@@ -130,37 +133,22 @@ export class TacticalMinimap {
       ctx.stroke();
     }
 
-    // North blip clamped to top/edges
-    const [nx, ny] = worldToRadar(carX, carZ - 200);
-    const nvx = nx - cx;
-    const nvy = ny - cy;
-    const scaleX = nvx !== 0 ? (w * 0.45) / Math.abs(nvx) : Infinity;
-    const scaleY = nvy !== 0 ? (h * 0.42) / Math.abs(nvy) : Infinity;
-    const t = Math.min(scaleX, scaleY, 1);
-    const nEdgeX = cx + nvx * t;
-    const nEdgeY = cy + nvy * t;
-
-    ctx.fillStyle = '#0f172a';
-    ctx.beginPath();
-    ctx.arc(nEdgeX, nEdgeY, 7.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ff4d6d';
-    ctx.font = '800 9px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('N', nEdgeX, nEdgeY + 0.5);
-
-    // Classic GTA white-outlined player cursor blip
+    // Google Maps white-circled blue chevron puck
     ctx.fillStyle = '#ffffff';
-    ctx.strokeStyle = '#090d16';
-    ctx.lineWidth = 2.2;
+    ctx.shadowColor = 'rgba(0,0,0,0.28)';
+    ctx.shadowBlur = 4;
     ctx.beginPath();
-    ctx.moveTo(cx, cy - 8);
-    ctx.lineTo(cx + 6.5, cy + 6.5);
-    ctx.lineTo(cx, cy + 3);
-    ctx.lineTo(cx - 6.5, cy + 6.5);
+    ctx.arc(cx, cy, 8.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+
+    ctx.fillStyle = '#1a73e8';
+    ctx.beginPath();
+    ctx.moveTo(cx, cy - 5.5);
+    ctx.lineTo(cx + 4.4, cy + 4.2);
+    ctx.lineTo(cx, cy + 1.8);
+    ctx.lineTo(cx - 4.4, cy + 4.2);
     ctx.closePath();
-    ctx.stroke();
     ctx.fill();
   }
 }

@@ -1,8 +1,11 @@
 import * as THREE from 'three';
 
 /**
- * GTA VI / Vice City HDR holographic route ribbon, glowing floating turn gates,
- * and towering destination beacon designed to pair with UnrealBloomPass.
+ * Authentic Modern Google Maps Navigation Route Graphics:
+ *  - Signature Google Blue (#4285f4) elevated route ribbon with darker Google Navy (#1557b0) edge casing
+ *  - Clean subtle white forward directional chevrons gliding along the path
+ *  - Road-painted white turn indicators at upcoming maneuvers
+ *  - Sculpted classic Google Red (#ea4335) 3D teardrop destination pin with ground shadow
  */
 export class RouteRenderer {
   constructor(scene, theme) {
@@ -14,12 +17,12 @@ export class RouteRenderer {
     this.ribbonMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
-      toneMapped: false,
       side: THREE.DoubleSide,
       uniforms: {
         uTime: { value: 0 },
-        uColorPrimary: { value: new THREE.Color(theme.routePrimary) },
-        uColorSecondary: { value: new THREE.Color(theme.routeSecondary) },
+        uFill: { value: new THREE.Color(theme.routeFill) },
+        uCasing: { value: new THREE.Color(theme.routeCasing) },
+        uChevron: { value: new THREE.Color(theme.routeChevron) },
       },
       vertexShader: `
         varying vec2 vUv;
@@ -30,46 +33,51 @@ export class RouteRenderer {
       `,
       fragmentShader: `
         uniform float uTime;
-        uniform vec3 uColorPrimary;
-        uniform vec3 uColorSecondary;
+        uniform vec3 uFill;
+        uniform vec3 uCasing;
+        uniform vec3 uChevron;
         varying vec2 vUv;
 
         void main() {
+          // cx: 0 at center, 1 at outer border
           float cx = abs(vUv.x - 0.5) * 2.0;
-          float edgeRail = smoothstep(0.76, 0.94, cx) * (1.0 - smoothstep(0.95, 1.0, cx));
 
-          // Crisp forward-scrolling holographic racing chevrons
-          float chevronPhase = fract((vUv.y * 0.12) - (uTime * 1.35) - cx * 0.45);
-          float chevron = smoothstep(0.0, 0.12, chevronPhase) * (1.0 - smoothstep(0.22, 0.36, chevronPhase));
-          chevron *= (1.0 - smoothstep(0.72, 0.92, cx));
+          // Crisp Google Navy outer casing border (cx in 0.78..0.98)
+          float casingMask = smoothstep(0.74, 0.80, cx);
+          vec3 col = mix(uFill, uCasing, casingMask);
 
-          float baseAlpha = 0.2 * (1.0 - smoothstep(0.84, 1.0, cx));
-          float alpha = clamp(baseAlpha + chevron * 0.72 + edgeRail * 0.92, 0.0, 0.96);
+          // Crisp subtle white forward directional chevrons every ~16m
+          float period = 16.0;
+          float phase = fract((vUv.y / period) - (uTime * 0.45) - cx * 0.24);
+          float chevron = smoothstep(0.0, 0.035, phase) * (1.0 - smoothstep(0.085, 0.12, phase));
+          chevron *= (1.0 - smoothstep(0.45, 0.56, cx));
 
-          // HDR boost on chevrons & side rails for crisp UnrealBloom glow
-          vec3 col = mix(uColorSecondary, uColorPrimary, clamp(chevron + edgeRail * 0.6, 0.0, 1.0));
-          col *= (1.05 + chevron * 0.75 + edgeRail * 0.95);
+          col = mix(col, uChevron, chevron * 0.82);
+
+          // Anti-aliased soft outer edge
+          float alpha = (1.0 - smoothstep(0.94, 1.0, cx)) * 0.96;
           gl_FragColor = vec4(col, alpha);
         }
       `,
     });
 
-    this.turnMarkers = [];
-    this.beacon = null;
     this.ribbonMesh = null;
+    this.jointMesh = null;
+    this.turnMarkers = [];
+    this.pinGroup = null;
   }
 
   applyTheme(theme) {
     this.theme = theme;
-    this.ribbonMat.uniforms.uColorPrimary.value.setHex(theme.routePrimary);
-    this.ribbonMat.uniforms.uColorSecondary.value.setHex(theme.routeSecondary);
-    for (const m of this.turnMarkers) {
-      if (m.userData.mat) m.userData.mat.color.setHex(theme.routePrimary).multiplyScalar(1.8);
+    this.ribbonMat.uniforms.uFill.value.setHex(theme.routeFill);
+    this.ribbonMat.uniforms.uCasing.value.setHex(theme.routeCasing);
+    this.ribbonMat.uniforms.uChevron.value.setHex(theme.routeChevron);
+    if (this.jointMesh) {
+      this.jointMesh.material.color.setHex(theme.routeFill);
     }
-    if (this.beacon) {
-      this.beacon.userData.beamMat.color.setHex(theme.routeSecondary).multiplyScalar(1.4);
-      this.beacon.userData.diamondMat.color.setHex(theme.routePrimary).multiplyScalar(2.0);
-      this.beacon.userData.ringMat.color.setHex(theme.routePrimary).multiplyScalar(1.8);
+    if (this.pinGroup) {
+      this.pinGroup.userData.pinMat.color.setHex(theme.pinColor);
+      this.pinGroup.userData.dotMat.color.setHex(theme.pinInner);
     }
   }
 
@@ -79,6 +87,12 @@ export class RouteRenderer {
       this.ribbonMesh.geometry.dispose();
       this.ribbonMesh = null;
     }
+    if (this.jointMesh) {
+      this.group.remove(this.jointMesh);
+      this.jointMesh.geometry.dispose();
+      this.jointMesh.material.dispose();
+      this.jointMesh = null;
+    }
     for (const m of this.turnMarkers) {
       this.group.remove(m);
       m.traverse((c) => {
@@ -87,13 +101,13 @@ export class RouteRenderer {
       });
     }
     this.turnMarkers = [];
-    if (this.beacon) {
-      this.group.remove(this.beacon);
-      this.beacon.traverse((c) => {
+    if (this.pinGroup) {
+      this.group.remove(this.pinGroup);
+      this.pinGroup.traverse((c) => {
         if (c.geometry) c.geometry.dispose();
         if (c.material) c.material.dispose();
       });
-      this.beacon = null;
+      this.pinGroup = null;
     }
   }
 
@@ -102,14 +116,14 @@ export class RouteRenderer {
     if (!pointsXZ || pointsXZ.length < 2) return;
 
     this._buildRibbon(pointsXZ);
-    this._buildTurnMarkers(maneuvers);
+    this._buildTurnArrows(maneuvers);
     const end = pointsXZ[pointsXZ.length - 1];
-    this._buildBeacon(end.x, end.z);
+    this._buildGooglePin(end.x, end.z);
   }
 
   _buildRibbon(pts) {
-    const halfWidth = 2.4;
-    const y = 0.44;
+    const halfWidth = 2.65;
+    const y = 0.34;
     const positions = [];
     const uvs = [];
     const indices = [];
@@ -156,99 +170,146 @@ export class RouteRenderer {
     geo.setIndex(indices);
 
     this.ribbonMesh = new THREE.Mesh(geo, this.ribbonMat);
-    this.ribbonMesh.renderOrder = 5;
+    this.ribbonMesh.renderOrder = 6;
     this.group.add(this.ribbonMesh);
+
+    // Subtle round end-caps at route start & end
+    const capPos = [];
+    const addCap = (cx, cz) => {
+      const segs = 12;
+      const r = halfWidth * 0.92;
+      for (let i = 0; i < segs; i++) {
+        const a0 = (i / segs) * Math.PI * 2;
+        const a1 = ((i + 1) / segs) * Math.PI * 2;
+        capPos.push(
+          cx, y - 0.01, cz,
+          cx + Math.cos(a1) * r, y - 0.01, cz + Math.sin(a1) * r,
+          cx + Math.cos(a0) * r, y - 0.01, cz + Math.sin(a0) * r
+        );
+      }
+    };
+    addCap(pts[0].x, pts[0].z);
+    addCap(pts[pts.length - 1].x, pts[pts.length - 1].z);
+    const capGeo = new THREE.BufferGeometry();
+    capGeo.setAttribute('position', new THREE.Float32BufferAttribute(capPos, 3));
+    this.jointMesh = new THREE.Mesh(
+      capGeo,
+      new THREE.MeshBasicMaterial({ color: this.theme.routeFill, side: THREE.DoubleSide })
+    );
+    this.jointMesh.renderOrder = 5;
+    this.group.add(this.jointMesh);
   }
 
-  _buildTurnMarkers(maneuvers) {
+  /** Clean Google Maps white turn indicator disc + directional arrow on the road surface */
+  _buildTurnArrows(maneuvers) {
     for (const m of maneuvers) {
       if (m.type === 'depart' || m.type === 'arrive') continue;
       const g = new THREE.Group();
-      const mat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(this.theme.routePrimary).multiplyScalar(1.8),
-        transparent: true,
-        opacity: 0.9,
-        toneMapped: false,
-        side: THREE.DoubleSide,
-      });
 
-      const ring = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.3, 28), mat);
+      // White crisp turn medallion on the route
+      const discMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.3, 24), discMat);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.y = 0.37;
+      g.add(disc);
+
+      // Navy outer stroke ring
+      const ringMat = new THREE.MeshBasicMaterial({ color: this.theme.routeCasing, side: THREE.DoubleSide });
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.25, 2.65, 24), ringMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.52;
+      ring.position.y = 0.375;
       g.add(ring);
 
-      const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.05, 2.7, 4), mat);
-      arrow.rotation.x = -Math.PI / 2;
-      arrow.position.y = 3.8;
+      // Crisp Google Blue directional arrow inside the turn medallion
+      const arrowShape = new THREE.Shape();
+      arrowShape.moveTo(0, 1.35);
+      arrowShape.lineTo(1.05, -0.85);
+      arrowShape.lineTo(0, -0.35);
+      arrowShape.lineTo(-1.05, -0.85);
+      arrowShape.closePath();
+
+      const arrowGeo = new THREE.ShapeGeometry(arrowShape);
+      arrowGeo.rotateX(-Math.PI / 2);
+      const arrowMesh = new THREE.Mesh(
+        arrowGeo,
+        new THREE.MeshBasicMaterial({ color: this.theme.routeCasing, side: THREE.DoubleSide })
+      );
+      arrowMesh.position.y = 0.39;
       if (Number.isFinite(m.bearingAfter)) {
-        const pivot = new THREE.Group();
-        pivot.add(arrow);
-        pivot.rotation.y = -(m.bearingAfter * Math.PI) / 180;
-        g.add(pivot);
-      } else {
-        g.add(arrow);
+        arrowMesh.rotation.y = -(m.bearingAfter * Math.PI) / 180;
       }
+      g.add(arrowMesh);
 
       g.position.set(m.x, 0, m.z);
-      g.userData = { mat, phase: Math.random() * Math.PI * 2 };
+      g.renderOrder = 7;
       this.group.add(g);
       this.turnMarkers.push(g);
     }
   }
 
-  _buildBeacon(x, z) {
+  /** Classic sculpted Google Maps Red (#ea4335) 3D teardrop destination pin */
+  _buildGooglePin(x, z) {
     const g = new THREE.Group();
 
-    const beamMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(this.theme.routeSecondary).multiplyScalar(1.4),
-      transparent: true,
-      opacity: 0.25,
-      depthWrite: false,
-      toneMapped: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 3.6, 120, 20, 1, true), beamMat);
-    beam.position.y = 60;
-    g.add(beam);
+    // Soft ground contact shadow
+    const sc = document.createElement('canvas');
+    sc.width = 64;
+    sc.height = 64;
+    const sctx = sc.getContext('2d');
+    const sg = sctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    sg.addColorStop(0, 'rgba(15, 23, 42, 0.38)');
+    sg.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    sctx.fillStyle = sg;
+    sctx.fillRect(0, 0, 64, 64);
+    const shadow = new THREE.Mesh(
+      new THREE.PlaneGeometry(7.5, 7.5),
+      new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(sc), transparent: true, depthWrite: false })
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.42;
+    g.add(shadow);
 
-    const diamondMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(this.theme.routePrimary).multiplyScalar(2.0),
-      toneMapped: false,
+    const pinBody = new THREE.Group();
+    const pinMat = new THREE.MeshStandardMaterial({
+      color: this.theme.pinColor,
+      roughness: 0.28,
+      metalness: 0.08,
     });
-    const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(2.5, 0), diamondMat);
-    diamond.position.y = 10;
-    g.add(diamond);
-
-    const ringMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(this.theme.routePrimary).multiplyScalar(1.8),
-      transparent: true,
-      opacity: 0.82,
-      toneMapped: false,
-      side: THREE.DoubleSide,
+    const dotMat = new THREE.MeshStandardMaterial({
+      color: this.theme.pinInner,
+      roughness: 0.35,
     });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(4.4, 5.4, 32), ringMat);
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.56;
-    g.add(ring);
 
+    // Tapered bottom tip cone
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(2.8, 6.4, 24), pinMat);
+    cone.rotation.x = Math.PI;
+    cone.position.y = 4.2;
+    pinBody.add(cone);
+
+    // Rounded pinhead bulb
+    const head = new THREE.Mesh(new THREE.SphereGeometry(3.15, 24, 18), pinMat);
+    head.position.y = 8.4;
+    pinBody.add(head);
+
+    // Classic dark-red center dot (visible from front and back)
+    const dot = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 6.45, 20), dotMat);
+    dot.rotation.x = Math.PI / 2;
+    dot.position.y = 8.4;
+    pinBody.add(dot);
+
+    g.add(pinBody);
     g.position.set(x, 0, z);
-    g.userData = { diamond, ring, beamMat, diamondMat, ringMat };
+    g.userData = { pinBody, pinMat, dotMat };
     this.group.add(g);
-    this.beacon = g;
+    this.pinGroup = g;
   }
 
   update(elapsedSec) {
     this.ribbonMat.uniforms.uTime.value = elapsedSec;
-    for (const m of this.turnMarkers) {
-      m.position.y = Math.sin(elapsedSec * 2.8 + m.userData.phase) * 0.42;
-    }
-    if (this.beacon) {
-      const { diamond, ring } = this.beacon.userData;
-      diamond.rotation.y = elapsedSec * 1.8;
-      diamond.position.y = 10 + Math.sin(elapsedSec * 2.5) * 1.1;
-      const pulse = 1 + Math.sin(elapsedSec * 3.2) * 0.14;
-      ring.scale.set(pulse, pulse, 1);
+    if (this.pinGroup) {
+      const { pinBody } = this.pinGroup.userData;
+      pinBody.position.y = Math.sin(elapsedSec * 2.4) * 0.65;
+      pinBody.rotation.y = elapsedSec * 0.9;
     }
   }
 }
