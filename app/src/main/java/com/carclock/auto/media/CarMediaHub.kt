@@ -129,6 +129,9 @@ object CarMediaHub {
     private var spotifyBrowseRemote: SpotifyAppRemote? = null
     private val spotifyStackItems = ArrayList<ListItem?>()
     private val spotifyCurrentItems = LinkedHashMap<String, ListItem>()
+    private var spotifyWebBrowseActive = false
+    private val spotifyWebStackNodes = ArrayList<String>()
+    private val spotifyWebCurrentItems = LinkedHashMap<String, SpotifyWebApi.WebBrowseItem>()
     private var spotifyBrowseRequestId = 0L
 
     private val clearActionStatus = Runnable { _actionStatus.value = null }
@@ -295,9 +298,33 @@ object CarMediaHub {
                 app = app,
                 sessionOnly = true,
                 connecting = false,
-                error = "Spotify blocks third-party MediaBrowser. Add your Spotify Client ID in CarClock Auto on your phone to browse your Spotify library, or use Play/Pause/Skip below.",
+                error = "Spotify blocks third-party MediaBrowser. Add your Spotify Client ID and tap 'Sign In with Spotify (Browser)' in CarClock Auto on your phone, or use Play/Pause/Skip below.",
                 stack = listOf(BrowseNode(mediaId = "__session__", title = app.label)),
             )
+            return
+        }
+
+        if (cfg.hasWebSession) {
+            spotifyWebBrowseActive = true
+            spotifyWebStackNodes.clear()
+            spotifyWebStackNodes.add(SpotifyWebApi.NODE_ROOT)
+            val rootNode = BrowseNode(mediaId = SpotifyWebApi.NODE_ROOT, title = app.label)
+            _browserState.value = BrowserState(
+                app = app,
+                connecting = false,
+                loadingChildren = true,
+                stack = listOf(rootNode),
+            )
+            loadSpotifyWebNodeLocked(appCtx, SpotifyWebApi.NODE_ROOT)
+            // Opportunistically connect App Remote silently so local playback/Now Playing is instant when Spotify allows it.
+            if (!SpotifyRemoteBridge.isConnected() && SpotifyRemoteBridge.isSpotifyInstalled(appCtx)) {
+                SpotifyRemoteBridge.connect(
+                    context = appCtx,
+                    showAuthView = false,
+                    onConnected = {},
+                    onFailure = { _, _ -> },
+                )
+            }
             return
         }
 
@@ -330,6 +357,68 @@ object CarMediaHub {
                     connecting = false,
                     error = msg,
                     stack = listOf(BrowseNode(mediaId = "__session__", title = app.label)),
+                )
+            },
+        )
+    }
+
+    private fun loadSpotifyWebNodeLocked(appCtx: Context, nodeId: String) {
+        val reqId = ++spotifyBrowseRequestId
+        SpotifyWebApi.loadNode(
+            context = appCtx,
+            nodeId = nodeId,
+            onLoaded = { rawItems ->
+                if (!spotifyWebBrowseActive || reqId != spotifyBrowseRequestId) return@loadNode
+                spotifyWebCurrentItems.clear()
+                val usedIds = HashMap<String, Int>()
+                val mapped = ArrayList<BrowseItem>(rawItems.size)
+                val pendingArt = ArrayList<Pair<String, String>>()
+
+                for (item in rawItems) {
+                    val baseId = item.id.ifBlank { item.title }
+                    val count = (usedIds[baseId] ?: 0) + 1
+                    usedIds[baseId] = count
+                    val uniqueId = if (count == 1) baseId else "$baseId#$count"
+                    spotifyWebCurrentItems[uniqueId] = item
+
+                    val cachedIcon = SpotifyWebApi.getCachedArtwork(item.imageUrl)
+                    if (cachedIcon == null && !item.imageUrl.isNullOrBlank()) {
+                        pendingArt += uniqueId to item.imageUrl
+                    }
+                    mapped += BrowseItem(
+                        mediaId = uniqueId,
+                        title = item.title,
+                        subtitle = item.subtitle,
+                        isBrowsable = item.isBrowsable,
+                        isPlayable = item.isPlayable,
+                        icon = cachedIcon,
+                    )
+                }
+
+                _browserState.value = _browserState.value.copy(
+                    loadingChildren = false,
+                    error = if (mapped.isEmpty()) "No items in this folder" else null,
+                    items = mapped,
+                )
+
+                for ((itemId, url) in pendingArt) {
+                    SpotifyWebApi.loadArtwork(url) { bmp ->
+                        if (!spotifyWebBrowseActive || reqId != spotifyBrowseRequestId || bmp == null) return@loadArtwork
+                        val cur = _browserState.value
+                        val idx = cur.items.indexOfFirst { it.mediaId == itemId }
+                        if (idx >= 0) {
+                            val updated = cur.items.toMutableList()
+                            updated[idx] = updated[idx].copy(icon = bmp)
+                            _browserState.value = cur.copy(items = updated)
+                        }
+                    }
+                }
+            },
+            onError = { msg ->
+                if (!spotifyWebBrowseActive || reqId != spotifyBrowseRequestId) return@loadNode
+                _browserState.value = _browserState.value.copy(
+                    loadingChildren = false,
+                    error = msg,
                 )
             },
         )
@@ -403,15 +492,34 @@ object CarMediaHub {
     private fun clearSpotifyBrowseStateLocked() {
         spotifyBrowseActive = false
         spotifyBrowseRemote = null
+        spotifyWebBrowseActive = false
         spotifyBrowseRequestId++
         spotifyStackItems.clear()
         spotifyCurrentItems.clear()
+        spotifyWebStackNodes.clear()
+        spotifyWebCurrentItems.clear()
     }
 
     /** Navigates into a browsable folder item inside the currently connected browser. */
     fun openFolder(item: BrowseItem) {
         if (!item.isBrowsable) return
         main.post {
+            if (spotifyWebBrowseActive) {
+                val target = spotifyWebCurrentItems[item.mediaId] ?: return@post
+                val nextNodeId = target.nextNodeId ?: return@post
+                val ctx = appContext ?: return@post
+                val current = _browserState.value
+                spotifyWebStackNodes.add(nextNodeId)
+                _browserState.value = current.copy(
+                    loadingChildren = true,
+                    error = null,
+                    stack = current.stack + BrowseNode(nextNodeId, item.title),
+                    items = emptyList(),
+                )
+                loadSpotifyWebNodeLocked(ctx, nextNodeId)
+                return@post
+            }
+
             if (spotifyBrowseActive) {
                 val target = spotifyCurrentItems[item.mediaId] ?: return@post
                 val remote = spotifyBrowseRemote?.takeIf { it.isConnected }
@@ -455,6 +563,33 @@ object CarMediaHub {
         if (current.app == null) return false
         main.post {
             val latest = _browserState.value
+            if (spotifyWebBrowseActive) {
+                if (latest.stack.size <= 1 || latest.sessionOnly) {
+                    clearSpotifyBrowseStateLocked()
+                    _browserState.value = BrowserState()
+                    return@post
+                }
+                val ctx = appContext
+                if (ctx == null) {
+                    clearSpotifyBrowseStateLocked()
+                    _browserState.value = BrowserState()
+                    return@post
+                }
+                val nextStack = latest.stack.dropLast(1)
+                if (spotifyWebStackNodes.size > 1) {
+                    spotifyWebStackNodes.removeAt(spotifyWebStackNodes.lastIndex)
+                }
+                val parentNodeId = spotifyWebStackNodes.lastOrNull() ?: SpotifyWebApi.NODE_ROOT
+                _browserState.value = latest.copy(
+                    loadingChildren = true,
+                    error = null,
+                    stack = nextStack,
+                    items = emptyList(),
+                )
+                loadSpotifyWebNodeLocked(ctx, parentNodeId)
+                return@post
+            }
+
             if (spotifyBrowseActive) {
                 if (latest.stack.size <= 1 || latest.sessionOnly) {
                     // Keep SpotifyRemoteBridge connected so Now Playing & transport controls keep working.
@@ -514,9 +649,15 @@ object CarMediaHub {
             val state = _browserState.value
             val app = state.app ?: return@post
             if (SpotifyAppRemoteConfig.isSpotifyPackage(app.packageName)) {
+                val ctx = appContext ?: return@post
+                if (spotifyWebBrowseActive) {
+                    val nodeId = spotifyWebStackNodes.lastOrNull() ?: SpotifyWebApi.NODE_ROOT
+                    _browserState.value = state.copy(loadingChildren = true, error = null)
+                    loadSpotifyWebNodeLocked(ctx, nodeId)
+                    return@post
+                }
                 val remote = spotifyBrowseRemote?.takeIf { spotifyBrowseActive && it.isConnected }
                 if (remote == null) {
-                    val ctx = appContext ?: return@post
                     openSpotifyAppLocked(ctx, app)
                 } else {
                     _browserState.value = state.copy(loadingChildren = true, error = null)
@@ -555,6 +696,23 @@ object CarMediaHub {
         if (!item.isPlayable) return
         onUserPlaybackRequested?.invoke()
         main.post {
+            if (spotifyWebBrowseActive) {
+                val target = spotifyWebCurrentItems[item.mediaId]
+                val ctx = appContext
+                if (target != null && ctx != null) {
+                    AppLog.i("Playing Spotify Web API item '${item.title}' (${target.spotifyUri ?: target.contextUri})")
+                    postActionStatus("Playing ${item.title}…")
+                    SpotifyWebApi.playItem(ctx, target) { ok, note ->
+                        if (note != null) {
+                            postActionStatus(note)
+                        } else if (!ok) {
+                            postActionStatus("Could not start Spotify playback")
+                        }
+                    }
+                    return@post
+                }
+            }
+
             if (spotifyBrowseActive) {
                 val target = spotifyCurrentItems[item.mediaId]
                 val remote = spotifyBrowseRemote?.takeIf { it.isConnected }

@@ -80,6 +80,7 @@ import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.media.CarMediaNotificationListener
 import com.carclock.auto.media.SpotifyAppRemoteConfig
 import com.carclock.auto.media.SpotifyRemoteBridge
+import com.carclock.auto.media.SpotifyWebApi
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.nav.CarLocationProvider
 import com.carclock.auto.nav.CarNavAssets
@@ -87,9 +88,6 @@ import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import com.carclock.auto.transport.HeadUnitServer
-import com.spotify.android.appremote.api.error.UserNotAuthorizedException
-import com.spotify.sdk.android.auth.AuthorizationClient
-import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -103,6 +101,7 @@ class MainActivity : ComponentActivity() {
 
     private lateinit var certStore: CertificateStore
     private val incomingSharedUrl = mutableStateOf<String?>(null)
+    private val incomingSpotifyCallback = mutableStateOf<Uri?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,6 +115,8 @@ class MainActivity : ComponentActivity() {
                     certStore = certStore,
                     incomingSharedUrl = incomingSharedUrl.value,
                     onConsumeSharedUrl = { incomingSharedUrl.value = null },
+                    incomingSpotifyCallback = incomingSpotifyCallback.value,
+                    onConsumeSpotifyCallback = { incomingSpotifyCallback.value = null },
                     onOpenPreview = {
                         startActivity(Intent(this, CarPreviewActivity::class.java))
                     },
@@ -135,6 +136,15 @@ class MainActivity : ComponentActivity() {
     private fun handleLaunchExtras(intent: Intent?) {
         if (BuildConfig.DEBUG && intent?.getBooleanExtra("hu_server", false) == true) {
             ProjectionService.startServer(this, lan = false)
+        }
+        val dataUri = intent?.data
+        if (intent?.action == Intent.ACTION_VIEW &&
+            SpotifyWebApi.isAuthCallbackUri(dataUri, SpotifyAppRemoteConfig.ensureLoaded(this).redirectUri)
+        ) {
+            incomingSpotifyCallback.value = dataUri
+            intent.data = null
+            AppLog.i("Received Spotify browser OAuth callback")
+            return
         }
         if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
             val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
@@ -165,6 +175,8 @@ private fun CompanionScreen(
     certStore: CertificateStore,
     incomingSharedUrl: String?,
     onConsumeSharedUrl: () -> Unit,
+    incomingSpotifyCallback: Uri?,
+    onConsumeSpotifyCallback: () -> Unit,
     onOpenPreview: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -1100,106 +1112,65 @@ private fun CompanionScreen(
             }
         }
 
-        // Spotify App Remote SDK Setup Card (native Spotify library browsing without root)
-        SectionCard(title = "Spotify Browse (App Remote SDK)") {
+        // Spotify Library Browse Setup Card (Browser PKCE Web API + optional App Remote SDK)
+        SectionCard(title = "Spotify Browse (Web API + App Remote)") {
             var clientIdInput by remember(spotifyConfig.clientId) { mutableStateOf(spotifyConfig.clientId) }
             var redirectUriInput by remember(spotifyConfig.redirectUri) { mutableStateOf(spotifyConfig.redirectUri) }
             var spotifyFeedback by remember { mutableStateOf<String?>(null) }
+            var spotifyBusy by remember { mutableStateOf(false) }
             val copyToClipboard: (String, String) -> Unit = { label, value ->
                 val cm = context.getSystemService(ClipboardManager::class.java)
                 cm?.setPrimaryClip(ClipData.newPlainText(label, value))
                 spotifyFeedback = "Copied $label to clipboard."
             }
 
-            fun connectAndVerifySpotify(
-                showAuthView: Boolean,
-                onNeedsForegroundAuth: (() -> Unit)? = null,
-            ) {
-                SpotifyRemoteBridge.connect(
-                    context = context,
-                    showAuthView = showAuthView,
-                    onConnected = { remote ->
-                        spotifyFeedback = "Connected! Checking Spotify library sections…"
-                        SpotifyRemoteBridge.loadRootItems(
-                            remote = remote,
-                            onLoaded = { items ->
-                                spotifyFeedback = "Authorized & connected! Found ${items.size} Spotify browse section(s) ready for the car screen."
-                            },
-                            onError = { err ->
-                                spotifyFeedback = "Authorized & connected, but root browse returned: $err"
-                            },
+            LaunchedEffect(incomingSpotifyCallback) {
+                val callbackUri = incomingSpotifyCallback ?: return@LaunchedEffect
+                onConsumeSpotifyCallback()
+                spotifyBusy = true
+                spotifyFeedback = "Completing Spotify sign-in…"
+                SpotifyWebApi.handleAuthCallback(context, callbackUri) { result ->
+                    spotifyBusy = false
+                    SpotifyRemoteBridge.refreshStatus(context)
+                    spotifyFeedback = result.message
+                    if (result.success && SpotifyRemoteBridge.isSpotifyInstalled(context)) {
+                        // Also try connecting App Remote silently for instant local playback if Spotify allows it.
+                        SpotifyRemoteBridge.connect(
+                            context = context,
+                            showAuthView = false,
+                            onConnected = { SpotifyRemoteBridge.refreshStatus(context) },
+                            onFailure = { _, _ -> SpotifyRemoteBridge.refreshStatus(context) },
                         )
-                    },
-                    onFailure = { msg, err ->
-                        if (err is UserNotAuthorizedException && onNeedsForegroundAuth != null) {
-                            AppLog.i("Spotify App Remote requested explicit auth — launching foreground Spotify Auth flow")
-                            onNeedsForegroundAuth()
-                        } else {
-                            spotifyFeedback = msg
-                        }
-                    },
-                )
-            }
-
-            val spotifyAuthLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.StartActivityForResult(),
-            ) { result ->
-                val response = AuthorizationClient.getResponse(result.resultCode, result.data)
-                when (response.type) {
-                    AuthorizationResponse.Type.TOKEN,
-                    AuthorizationResponse.Type.CODE -> {
-                        AppLog.i("Spotify foreground auth succeeded (${response.type}); connecting App Remote")
-                        spotifyFeedback = "Spotify approved! Connecting to Spotify App Remote…"
-                        connectAndVerifySpotify(showAuthView = false, onNeedsForegroundAuth = null)
-                    }
-
-                    AuthorizationResponse.Type.ERROR -> {
-                        val errText = response.error?.takeIf { it.isNotBlank() } ?: "unknown error"
-                        AppLog.w("Spotify foreground auth error: $errText")
-                        spotifyFeedback = "Spotify login error: $errText"
-                    }
-
-                    AuthorizationResponse.Type.CANCELLED,
-                    AuthorizationResponse.Type.EMPTY -> {
-                        AppLog.i("Spotify foreground auth canceled (${response.type})")
-                        spotifyFeedback = "Spotify login was canceled."
-                    }
-
-                    else -> {
-                        AppLog.w("Spotify foreground auth returned ${response.type} (${response.error})")
-                        spotifyFeedback = "Spotify login did not complete (${response.error ?: response.type})."
                     }
                 }
             }
 
-            fun launchForegroundSpotifyAuth(cfg: SpotifyAppRemoteConfig.Config) {
+            fun launchBrowserSpotifyLogin(cfg: SpotifyAppRemoteConfig.Config) {
                 val activity = context as? Activity
                 if (activity == null) {
                     spotifyFeedback = "Cannot launch Spotify login outside MainActivity."
                     return
                 }
-                val intentRes = SpotifyRemoteBridge.createForegroundAuthIntent(
+                SpotifyWebApi.launchBrowserLogin(
                     activity = activity,
                     clientId = cfg.clientId,
                     redirectUri = cfg.redirectUri,
-                )
-                intentRes.onSuccess { authIntent ->
-                    spotifyFeedback = "Opening Spotify login…"
-                    spotifyAuthLauncher.launch(authIntent)
+                ).onSuccess {
+                    spotifyFeedback = "Opened Spotify sign-in in your browser — approve access to return here."
                 }.onFailure { e ->
-                    spotifyFeedback = e.message ?: "Could not start Spotify login"
+                    spotifyFeedback = e.message ?: "Could not open Spotify browser login"
                 }
             }
 
             Text(
-                "Spotify blocks third-party MediaBrowser clients. Enter your own Spotify Developer Dashboard Client ID to browse Spotify playlists, podcasts, and recommendations directly on the car screen via the official Spotify Android App Remote SDK.",
+                "Spotify blocks third-party MediaBrowser clients and its native Android SSO frequently fails with AUTHENTICATION_SERVICE_UNKNOWN_ERROR. Sign in directly in your browser using your Spotify Developer Dashboard Client ID to browse playlists, Liked Songs, Recently Played, albums, and podcasts on the car screen.",
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
             )
             Spacer(Modifier.height(8.dp))
 
             val statusColor = when {
-                spotifyBridgeState.connected -> Color(0xFF4ADE80)
+                spotifyBridgeState.webSignedIn || spotifyBridgeState.connected -> Color(0xFF4ADE80)
                 spotifyBridgeState.authorized && spotifyConfig.isConfigured -> Color(0xFF38BDF8)
                 spotifyBridgeState.lastError != null -> Color(0xFFF87171)
                 else -> Color(0xFFFBBF24)
@@ -1235,7 +1206,25 @@ private fun CompanionScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Android Package Name", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text("Redirect URI (Required)", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text(
+                            effectiveRedirect,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    TextButton(onClick = { copyToClipboard("Redirect URI", effectiveRedirect) }) {
+                        Text("Copy")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Android Package Name (Optional App Remote)", color = Color(0xFF94A3B8), fontSize = 11.sp)
                         Text(
                             context.packageName,
                             color = Color(0xFFE2E8F0),
@@ -1253,7 +1242,7 @@ private fun CompanionScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("SHA-1 Fingerprint (this APK)", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text("SHA-1 Fingerprint (Optional App Remote)", color = Color(0xFF94A3B8), fontSize = 11.sp)
                         Text(
                             sha1,
                             color = Color(0xFFE2E8F0),
@@ -1265,24 +1254,6 @@ private fun CompanionScreen(
                         enabled = appSigningSha1 != null,
                         onClick = { appSigningSha1?.let { copyToClipboard("SHA-1 Fingerprint", it) } },
                     ) {
-                        Text("Copy")
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                        Text("Redirect URI", color = Color(0xFF94A3B8), fontSize = 11.sp)
-                        Text(
-                            effectiveRedirect,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 12.sp,
-                            fontFamily = FontFamily.Monospace,
-                        )
-                    }
-                    TextButton(onClick = { copyToClipboard("Redirect URI", effectiveRedirect) }) {
                         Text("Copy")
                     }
                 }
@@ -1312,24 +1283,8 @@ private fun CompanionScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedButton(
-                    onClick = {
-                        runCatching {
-                            SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
-                        }.onSuccess {
-                            SpotifyRemoteBridge.refreshStatus(context)
-                            spotifyFeedback = "Saved Spotify credentials. Tap 'Connect & Authorize Spotify' to approve once."
-                            AppLog.i("Saved Spotify App Remote Client ID")
-                        }.onFailure { e ->
-                            spotifyFeedback = e.message ?: "Invalid Spotify credentials"
-                        }
-                    },
-                ) {
-                    Text("Save")
-                }
-
                 Button(
-                    enabled = !spotifyBridgeState.connecting,
+                    enabled = !spotifyBusy,
                     onClick = {
                         val saved = runCatching {
                             SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
@@ -1339,41 +1294,62 @@ private fun CompanionScreen(
                             spotifyFeedback = saved.exceptionOrNull()?.message ?: "Enter a valid Spotify Client ID first"
                             return@Button
                         }
-                        spotifyFeedback = "Connecting to Spotify…"
-                        connectAndVerifySpotify(
-                            showAuthView = true,
-                            onNeedsForegroundAuth = { launchForegroundSpotifyAuth(cfg) },
-                        )
+                        SpotifyRemoteBridge.refreshStatus(context)
+                        launchBrowserSpotifyLogin(cfg)
                     },
                 ) {
-                    Text(if (spotifyBridgeState.connecting) "Authorizing…" else "Connect & Authorize Spotify")
+                    Text(
+                        when {
+                            spotifyBusy -> "Signing in…"
+                            spotifyConfig.hasWebSession -> "Re-Sign In with Spotify (Browser)"
+                            else -> "Sign In with Spotify (Browser)"
+                        },
+                    )
                 }
 
-                OutlinedButton(
-                    enabled = !spotifyBridgeState.connecting,
-                    onClick = {
-                        val saved = runCatching {
-                            SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
-                        }
-                        val cfg = saved.getOrNull()
-                        if (cfg == null) {
-                            spotifyFeedback = saved.exceptionOrNull()?.message ?: "Enter a valid Spotify Client ID first"
-                            return@OutlinedButton
-                        }
-                        launchForegroundSpotifyAuth(cfg)
-                    },
-                ) {
-                    Text("Spotify Login")
+                if (spotifyConfig.hasWebSession) {
+                    OutlinedButton(
+                        enabled = !spotifyBusy,
+                        onClick = {
+                            spotifyBusy = true
+                            spotifyFeedback = "Checking Spotify library…"
+                            SpotifyWebApi.verifySession(context) { result ->
+                                spotifyBusy = false
+                                SpotifyRemoteBridge.refreshStatus(context)
+                                spotifyFeedback = result.message
+                            }
+                        },
+                    ) {
+                        Text("Test Library")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            runCatching {
+                                SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
+                            }.onSuccess {
+                                SpotifyRemoteBridge.refreshStatus(context)
+                                spotifyFeedback = "Saved Spotify credentials. Tap 'Sign In with Spotify (Browser)' to authorize."
+                                AppLog.i("Saved Spotify Client ID")
+                            }.onFailure { e ->
+                                spotifyFeedback = e.message ?: "Invalid Spotify credentials"
+                            }
+                        },
+                    ) {
+                        Text("Save")
+                    }
                 }
 
-                if (spotifyBridgeState.connected) {
+                if (spotifyConfig.hasWebSession || spotifyBridgeState.connected) {
                     OutlinedButton(
                         onClick = {
                             SpotifyRemoteBridge.disconnect(context)
-                            spotifyFeedback = "Disconnected from Spotify App Remote."
+                            SpotifyAppRemoteConfig.clearWebTokens(context)
+                            SpotifyRemoteBridge.refreshStatus(context)
+                            spotifyFeedback = "Signed out of Spotify (Client ID kept)."
                         },
                     ) {
-                        Text("Disconnect")
+                        Text("Sign Out")
                     }
                 }
 

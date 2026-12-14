@@ -1,9 +1,6 @@
 package com.carclock.auto.media
 
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -27,17 +24,15 @@ import com.spotify.protocol.types.Image
 import com.spotify.protocol.types.ImageUri
 import com.spotify.protocol.types.ListItem
 import com.spotify.protocol.types.PlayerState
-import com.spotify.sdk.android.auth.AuthorizationClient
-import com.spotify.sdk.android.auth.AuthorizationRequest
-import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * Manages the official Spotify Android App Remote SDK connection (`ContentApi`, `PlayerApi`,
- * and `ImagesApi`) so CarClock Auto can browse Spotify's library and trigger background playback
- * on unrooted phones without relying on Spotify's allowlist-locked `MediaBrowserService`.
+ * and `ImagesApi`) alongside [SpotifyWebApi] so CarClock Auto can browse Spotify's library
+ * and trigger background playback on unrooted phones without relying on Spotify's allowlist-locked
+ * `MediaBrowserService`.
  */
 object SpotifyRemoteBridge {
 
@@ -52,6 +47,7 @@ object SpotifyRemoteBridge {
         val connected: Boolean = false,
         val connecting: Boolean = false,
         val authorized: Boolean = false,
+        val webSignedIn: Boolean = false,
         val statusText: String = "Not configured",
         val lastError: String? = null,
     )
@@ -91,18 +87,24 @@ object SpotifyRemoteBridge {
         val cfg = SpotifyAppRemoteConfig.ensureLoaded(appCtx)
         val installed = isSpotifyInstalled(appCtx)
         val connected = isConnected()
+        val webSignedIn = cfg.hasWebSession
+        val who = cfg.displayName.takeIf { it.isNotBlank() }?.let { " as $it" }.orEmpty()
         _state.value = _state.value.copy(
             configured = cfg.isConfigured,
             spotifyInstalled = installed,
             connected = connected,
-            authorized = cfg.authorizedOnce || connected,
+            authorized = cfg.authorizedOnce || connected || webSignedIn,
+            webSignedIn = webSignedIn,
             statusText = when {
-                !installed -> "Spotify app not installed"
                 !cfg.isConfigured -> "Add your Spotify Client ID to enable browsing"
+                connected && webSignedIn -> "Signed in$who (App Remote + Web API ready)"
+                webSignedIn -> "Signed in$who (Web API ready for car browsing)"
                 connected -> "Connected to Spotify App Remote"
+                !installed -> "Spotify app not installed (Sign in with Browser for Web API)"
                 cfg.authorizedOnce -> "Ready (authorized — connects automatically in car)"
-                else -> "Client ID saved — tap Connect & Authorize Spotify"
+                else -> "Client ID saved — tap Sign In with Spotify (Browser)"
             },
+            lastError = if (webSignedIn || connected) null else _state.value.lastError,
         )
     }
 
@@ -224,15 +226,11 @@ object SpotifyRemoteBridge {
                                 SpotifyAppRemoteConfig.markAuthorized(appCtx, true)
                                 subscribePlayerStateLocked(remote)
                                 AppLog.i("Connected to Spotify App Remote")
-                                _state.value = BridgeState(
-                                    configured = true,
-                                    spotifyInstalled = true,
-                                    connected = true,
+                                _state.value = _state.value.copy(
                                     connecting = false,
-                                    authorized = true,
-                                    statusText = "Connected to Spotify App Remote",
                                     lastError = null,
                                 )
+                                refreshStatus(appCtx)
                                 onConnected(remote)
                             }
                         }
@@ -241,20 +239,30 @@ object SpotifyRemoteBridge {
                             main.post {
                                 if (attemptId != connectAttemptId) return@post
                                 cancelPendingTimeoutLocked()
-                                if (error is UserNotAuthorizedException) {
+                                val latestCfg = SpotifyAppRemoteConfig.ensureLoaded(appCtx)
+                                if (error is UserNotAuthorizedException && !latestCfg.hasWebSession) {
                                     SpotifyAppRemoteConfig.markAuthorized(appCtx, false)
                                 }
                                 val msg = describeConnectionError(error, showAuthView)
                                 AppLog.w("SpotifyAppRemote connection failed: ${error.javaClass.simpleName}: ${error.message}")
-                                _state.value = BridgeState(
-                                    configured = true,
-                                    spotifyInstalled = installed,
-                                    connected = false,
-                                    connecting = false,
-                                    authorized = if (error is UserNotAuthorizedException) false else cfg.authorizedOnce,
-                                    statusText = msg,
-                                    lastError = msg,
-                                )
+                                if (latestCfg.hasWebSession) {
+                                    _state.value = _state.value.copy(
+                                        connected = false,
+                                        connecting = false,
+                                    )
+                                    refreshStatus(appCtx)
+                                } else {
+                                    _state.value = BridgeState(
+                                        configured = true,
+                                        spotifyInstalled = installed,
+                                        connected = false,
+                                        connecting = false,
+                                        authorized = if (error is UserNotAuthorizedException) false else latestCfg.authorizedOnce,
+                                        webSignedIn = false,
+                                        statusText = msg,
+                                        lastError = msg,
+                                    )
+                                }
                                 onFailure(msg, error)
                             }
                         }
@@ -464,41 +472,11 @@ object SpotifyRemoteBridge {
         return true
     }
 
-    /**
-     * Creates a foreground Spotify Authorization Activity intent (`com.spotify.android:auth:5.0.0`)
-     * requesting the `app-remote-control` scope.
-     *
-     * On Android 14+, Spotify's background App Remote service is blocked from popping up its own
-     * consent dialog via `showAuthView(true)`; launching auth from our foreground [Activity] avoids
-     * Android's Background Activity Launch restrictions.
-     */
-    fun createForegroundAuthIntent(
-        activity: Activity,
-        clientId: String,
-        redirectUri: String,
-    ): Result<Intent> = runCatching {
-        val cleanClientId = SpotifyAppRemoteConfig.normalizeClientId(clientId)
-        val cleanRedirectUri = SpotifyAppRemoteConfig.normalizeRedirectUri(redirectUri)
-        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanRedirectUri)).apply {
-            setPackage(activity.packageName)
-        }
-        val resolved = activity.packageManager.queryIntentActivities(viewIntent, 0)
-        val handlesRedirect = resolved.any {
-            it.activityInfo?.name == "com.spotify.sdk.android.auth.browser.RedirectUriReceiverActivity"
-        }
-        require(handlesRedirect) {
-            "Redirect URI must be '${SpotifyAppRemoteConfig.DEFAULT_REDIRECT_URI}' for Spotify foreground login (also add it in Spotify Developer Dashboard)."
-        }
-
-        val request = AuthorizationRequest.Builder(
-            cleanClientId,
-            AuthorizationResponse.Type.TOKEN,
-            cleanRedirectUri,
-        )
-            .setScopes(arrayOf("app-remote-control"))
-            .setShowDialog(true)
-            .build()
-        AuthorizationClient.createLoginActivityIntent(activity, request)
+    fun playUri(uri: String): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        if (uri.isBlank()) return false
+        remote.playerApi.play(uri)
+        return true
     }
 
     /** Pure helper: constructs a stable non-blank browse ID for a Spotify [ListItem]. */
@@ -520,12 +498,12 @@ object SpotifyRemoteBridge {
             if (showAuthView) {
                 val detail = error.message?.trim().orEmpty()
                 if (detail.isNotEmpty()) {
-                    "Spotify requires foreground authorization ($detail). Use 'Spotify Login' to approve."
+                    "Spotify requires browser authorization ($detail). Tap 'Sign In with Spotify (Browser)' to approve."
                 } else {
-                    "Spotify requires explicit authorization. Tap 'Spotify Login' to approve."
+                    "Spotify requires explicit authorization. Tap 'Sign In with Spotify (Browser)' to approve."
                 }
             } else {
-                "Spotify needs one-time approval on your phone — open CarClock Auto and tap 'Connect & Authorize Spotify'."
+                "Spotify needs one-time sign-in on your phone — open CarClock Auto and tap 'Sign In with Spotify (Browser)'."
             }
 
         is AuthenticationFailedException -> {
