@@ -135,6 +135,7 @@ export class NavEngine {
     this.gpsWatchId = navigator.geolocation.watchPosition(
       (pos) => {
         this.hasRealGps = true;
+        if (this.driveMode !== 'gps') return;
         const fix = {
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
@@ -155,10 +156,12 @@ export class NavEngine {
       navigator.geolocation.clearWatch(this.gpsWatchId);
       this.gpsWatchId = null;
     }
+    this.gpsTarget = null;
   }
 
   /** Feed an external GPS update (from browser Geolocation or Android NavBridge) */
   ingestGpsFix({ lat, lon, heading = null, speedMps = 0, accuracy = 10 }) {
+    if (this.driveMode !== 'gps') return { jumped: false, ignored: true };
     const prevLat = this.lat;
     const prevLon = this.lon;
     const jumpDist = haversineMeters(prevLat, prevLon, lat, lon);
