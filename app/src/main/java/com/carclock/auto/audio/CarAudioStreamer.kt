@@ -49,7 +49,7 @@ class AudioChannelSink(
 
 /**
  * Android 10+ (API 29+) playback capture source backed by [AudioPlaybackCaptureConfiguration].
- * Captures media audio from our embedded WebView as well as any mirrored phone app that permits capture.
+ * Captures media, podcast, speech, and embedded WebView audio from apps that permit playback capture.
  */
 class PlaybackCapturePcmSource(
     private val projection: MediaProjection,
@@ -71,6 +71,9 @@ class PlaybackCapturePcmSource(
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANT)
+            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
             .build()
 
         val channelMask = if (channelCount == 2) {
@@ -118,9 +121,12 @@ class PlaybackCapturePcmSource(
  * Streams captured 16-bit PCM audio from a [PcmSource] over an AAP [CarAudioSink]:
  *
  * - Waits quietly during silence so the car head unit keeps its own native audio source active.
- * - On sound onset, requests AAP `AUDIO_FOCUS_GAIN`, buffers up to [MAX_QUEUED_MS] while waiting
- *   for the car's focus grant, primes [PRIME_MS] to absorb capture jitter, and sends Android Auto's
- *   standard PCM chunk size with the 10-byte framing headroom required by [AudioChannel.sendPcm].
+ * - On sound onset (or explicit [nudgeFocus] when the user taps Play/Next/Prev), requests AAP
+ *   `AUDIO_FOCUS_GAIN`, buffers up to [MAX_QUEUED_MS] while waiting for the car's focus grant,
+ *   primes [PRIME_MS] to absorb capture jitter, and sends Android Auto's standard PCM chunk size
+ *   with the 10-byte framing headroom required by [AudioChannel.sendPcm].
+ * - Reports live capture activity via [onAudibleChanged] so [PhoneAudioMuter] only mutes the phone
+ *   speaker once non-silent PCM is confirmed flowing (and detects apps that opt out of capture).
  * - Closes the AAP stream and releases audio focus after [silenceMs] of silence, or closes cleanly
  *   when the car revokes audio focus mid-stream.
  */
@@ -130,6 +136,7 @@ class CarAudioStreamer(
     private val focus: CarAudioFocus,
     private val silenceMs: Long = DEFAULT_SILENCE_MS,
     private val onStatus: (String) -> Unit = {},
+    private val onAudibleChanged: (Boolean) -> Unit = {},
     private val onEndedUnexpectedly: (String) -> Unit = {},
     private val clockMs: () -> Long = SystemClock::elapsedRealtime,
     private val clockNanos: () -> Long = SystemClock::elapsedRealtimeNanos,
@@ -145,6 +152,12 @@ class CarAudioStreamer(
     private var stoppedAtMs = 0L
     @Volatile
     private var underflowUntilMs = 0L
+    @Volatile
+    var lastAudibleAtMs: Long = 0L
+        private set
+    @Volatile
+    var isAudible: Boolean = false
+        private set
 
     private var worker: Thread? = null
 
@@ -163,6 +176,17 @@ class CarAudioStreamer(
         worker = Thread(::runLoop, "carclock-audio-out").apply {
             isDaemon = true
             start()
+        }
+    }
+
+    /**
+     * Proactively asks the head unit for media audio focus (e.g. when the user taps Play/Next/Prev
+     * or starts a track in the Media tab), ensuring a prior focus loss never leaves playback wedged.
+     */
+    fun nudgeFocus(forceRearm: Boolean = true) {
+        if (!running) return
+        if (!focus.mediaGranted) {
+            focus.requestMedia(playing = true, forceRearm = forceRearm)
         }
     }
 
@@ -206,11 +230,20 @@ class CarAudioStreamer(
         var priming = true
         var died = false
         var lastReportedStatus = ""
+        var reportedAudible = false
 
         fun reportStatus(status: String) {
             if (status != lastReportedStatus) {
                 lastReportedStatus = status
                 onStatus(status)
+            }
+        }
+
+        fun setAudible(nowAudible: Boolean) {
+            isAudible = nowAudible
+            if (nowAudible != reportedAudible) {
+                reportedAudible = nowAudible
+                onAudibleChanged(nowAudible)
             }
         }
 
@@ -239,13 +272,19 @@ class CarAudioStreamer(
 
                 val now = clockMs()
                 val silent = isSilentPcm16(buf, PCM_HEADROOM_BYTES, chunkSize)
-                if (!silent) lastSoundMs = now
+                if (!silent) {
+                    lastSoundMs = now
+                    lastAudibleAtMs = now
+                    setAudible(true)
+                } else if (reportedAudible && now - lastSoundMs > AUDIBLE_DROP_MS) {
+                    setAudible(false)
+                }
 
                 val tsUs = startClockUs + framesSent * 1_000_000L / sink.sampleRate
                 framesSent += framesPerChunk
 
                 if (!playing && !silent) {
-                    focus.requestMedia(true)
+                    focus.requestMedia(playing = true)
                     playing = true
                     reportStatus("Requesting car audio focus…")
                 } else if (playing && now - lastSoundMs > silenceMs) {
@@ -254,6 +293,7 @@ class CarAudioStreamer(
                     playing = false
                     stoppedAtMs = now
                     queued.clear()
+                    setAudible(false)
                     reportStatus("Ready ($formatLabel — waiting for audio)")
                 }
 
@@ -317,6 +357,7 @@ class CarAudioStreamer(
                 stoppedAtMs = clockMs()
             }
             playing = false
+            setAudible(false)
             queued.clear()
             source.release()
             if (died) {
@@ -329,6 +370,7 @@ class CarAudioStreamer(
     companion object {
         const val PCM_HEADROOM_BYTES = 10
         const val DEFAULT_SILENCE_MS = 3_000L
+        private const val AUDIBLE_DROP_MS = 900L
         private const val MAX_QUEUED_MS = 1_000
         private const val LIVE_BACKLOG_MS = 240
         private const val UNDERFLOW_BACKLOG_MS = 500

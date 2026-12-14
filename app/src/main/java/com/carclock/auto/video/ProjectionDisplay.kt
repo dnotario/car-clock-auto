@@ -32,7 +32,8 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 
 /**
  * Private [VirtualDisplay] + [Presentation] that renders a Jetpack Compose UI straight into
- * [VideoEncoder]'s input surface and accepts touch / key events forwarded from the car head unit.
+ * [VideoEncoder]'s input surface and accepts touch, D-pad/rotary, and Back key events forwarded
+ * from the car head unit.
  */
 class ProjectionDisplay(
     private val context: Context,
@@ -80,7 +81,24 @@ class ProjectionDisplay(
 
     fun dispatchKey(event: KeyEvent) {
         main.post {
-            presentation?.window?.decorView?.dispatchKeyEvent(event)
+            val decor = presentation?.window?.decorView ?: return@post
+            // Injected keys skip the view root's normal input stage that leaves touch mode; without
+            // leaving touch mode, Compose clickables ignore D-pad / rotary focus navigation.
+            if (event.action == KeyEvent.ACTION_DOWN && isNavigationKey(event.keyCode) && decor.isInTouchMode) {
+                decor.requestFocusFromTouch()
+                if (!decor.isInTouchMode) return@post
+            }
+            decor.dispatchKeyEvent(event)
+        }
+    }
+
+    /** Invokes any enabled Compose `BackHandler` inside the car UI without dismissing the Presentation. */
+    fun back() {
+        main.post {
+            val d = presentation?.onBackPressedDispatcher ?: return@post
+            if (d.hasEnabledCallbacks()) {
+                d.onBackPressed()
+            }
         }
     }
 
@@ -89,6 +107,22 @@ class ProjectionDisplay(
             presentation?.dismissSafely()
             presentation = null
             display.release()
+        }
+    }
+
+    private companion object {
+        fun isNavigationKey(code: Int): Boolean = when (code) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT,
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_TAB,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            -> true
+
+            else -> false
         }
     }
 
@@ -109,7 +143,7 @@ class ProjectionDisplay(
         override val lifecycle: Lifecycle get() = registry
         override val savedStateRegistry: SavedStateRegistry get() = savedState.savedStateRegistry
         override val viewModelStore: ViewModelStore get() = store
-        override val onBackPressedDispatcher = OnBackPressedDispatcher { super.onBackPressed() }
+        override val onBackPressedDispatcher = OnBackPressedDispatcher { /* never dismiss Presentation on Back */ }
 
         override fun onCreate(savedInstanceState: Bundle?) {
             savedState.performRestore(savedInstanceState)

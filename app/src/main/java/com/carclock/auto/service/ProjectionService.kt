@@ -124,6 +124,11 @@ class ProjectionService : Service() {
                 session?.onAudioPermissionChanged()
                 maybeStopSelf()
             }
+
+            ACTION_REFRESH_MUTE_POLICY -> {
+                session?.onPhoneMutePolicyChanged()
+                maybeStopSelf()
+            }
         }
         return START_NOT_STICKY
     }
@@ -359,6 +364,7 @@ class ProjectionService : Service() {
         private const val ACTION_SET_AUDIO_CAPTURE = "com.carclock.auto.SET_AUDIO_CAPTURE"
         private const val ACTION_CLEAR_AUDIO_CAPTURE = "com.carclock.auto.CLEAR_AUDIO_CAPTURE"
         private const val ACTION_REFRESH_AUDIO = "com.carclock.auto.REFRESH_AUDIO"
+        private const val ACTION_REFRESH_MUTE_POLICY = "com.carclock.auto.REFRESH_MUTE_POLICY"
         private const val EXTRA_ACCESSORY = "accessory"
         private const val EXTRA_LAN = "lan"
         private const val EXTRA_RESULT_CODE = "result_code"
@@ -404,6 +410,12 @@ class ProjectionService : Service() {
         fun refreshAudioCapture(context: Context) {
             if (_state.value.connected) {
                 context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REFRESH_AUDIO))
+            }
+        }
+
+        fun refreshPhoneMutePolicy(context: Context) {
+            if (_state.value.connected) {
+                context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REFRESH_MUTE_POLICY))
             }
         }
     }

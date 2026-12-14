@@ -6,8 +6,11 @@ import aap_protobuf.service.control.message.AudioFocusStateTypeOuterClass.AudioF
 import net.prototux.aare.aap.Priority
 
 /**
- * Manages AAP media audio focus negotiation with the car head unit, including bounded retries
- * for head units that drop early focus requests or require a release+gain rearm.
+ * Manages AAP media audio focus negotiation with the car head unit, including:
+ * - Bounded retries for head units that drop early focus requests,
+ * - `RELEASE + GAIN` rearming when recovering from a lost/refused state,
+ * - Refusal retry when a head unit temporarily answers a pending `GAIN` with `LOSS`,
+ * - Callbacks for unsolicited focus losses and grants so the session can pause/resume media.
  */
 class CarAudioFocus(
     private val sendRequest: (AudioFocusRequestType, Int) -> Unit,
@@ -24,30 +27,53 @@ class CarAudioFocus(
     var mediaGranted: Boolean = false
         private set
 
+    @Volatile
+    var lastState: AudioFocusStateType = AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS
+        private set
+
     private val lock = Any()
     private var mediaWanted = false
+    private var awaitingAnswer = false
+    private var rearmReleasePending = false
     private var retryAttempts = 0
+    private var refusalRetries = 0
     private var closed = false
 
     private val retryTask = Runnable { onRetryTimer() }
 
     /**
      * Asks the head unit for full media focus ([playing] = true) or releases it ([playing] = false).
-     * Releases are sent at [Priority.AUDIO] so they never overtake a queued `STOP` or trailing PCM.
+     *
+     * When [forceRearm] is true (e.g. user explicitly tapped Play after a prior focus loss or
+     * refusal), sends `RELEASE` followed by `GAIN` so head units that ignore duplicate `GAIN`
+     * requests switch their audio source cleanly.
      */
-    fun requestMedia(playing: Boolean) {
+    fun requestMedia(playing: Boolean, forceRearm: Boolean = false) {
         synchronized(lock) {
             if (closed) return
             mediaWanted = playing
             scheduler.cancel(retryTask)
             if (playing) {
                 retryAttempts = 0
-                sendRequest(AudioFocusRequestType.AUDIO_FOCUS_GAIN, Priority.CONTROL)
+                refusalRetries = 0
+                awaitingAnswer = true
+                if (forceRearm && !mediaGranted) {
+                    rearmReleasePending = true
+                    onLog("Audio focus: requesting RELEASE + GAIN (rearm)")
+                    sendRequest(AudioFocusRequestType.AUDIO_FOCUS_RELEASE, Priority.AUDIO)
+                    sendRequest(AudioFocusRequestType.AUDIO_FOCUS_GAIN, Priority.AUDIO)
+                } else {
+                    rearmReleasePending = false
+                    sendRequest(AudioFocusRequestType.AUDIO_FOCUS_GAIN, Priority.CONTROL)
+                }
                 if (!mediaGranted) {
                     scheduler.postDelayed(RETRY_DELAY_MS, retryTask)
                 }
             } else {
                 retryAttempts = 0
+                refusalRetries = 0
+                awaitingAnswer = false
+                rearmReleasePending = false
                 sendRequest(AudioFocusRequestType.AUDIO_FOCUS_RELEASE, Priority.AUDIO)
             }
         }
@@ -57,16 +83,42 @@ class CarAudioFocus(
     fun onAudioFocus(notification: AudioFocusNotification) {
         val state = notification.focusState
         val allowed = isMediaAllowed(state, unsolicited = notification.unsolicited)
+        var retryingRefusal = false
         synchronized(lock) {
+            lastState = state
+            // Some head units echo a LOSS in reply to the RELEASE half of a RELEASE+GAIN rearm.
+            if (rearmReleasePending && !notification.unsolicited && state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS) {
+                rearmReleasePending = false
+                // Keep awaitingAnswer = true and keep the retry timer running for the paired GAIN.
+                return@synchronized
+            }
+            rearmReleasePending = false
+
+            val refusedOurRequest = !notification.unsolicited &&
+                mediaWanted &&
+                awaitingAnswer &&
+                state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS
+
             mediaGranted = allowed
             scheduler.cancel(retryTask)
             if (allowed) {
+                awaitingAnswer = false
                 retryAttempts = 0
+                refusalRetries = 0
+            } else if (refusedOurRequest && refusalRetries < MAX_REFUSAL_RETRIES) {
+                refusalRetries++
+                retryingRefusal = true
+                scheduler.postDelayed(REFUSAL_RETRY_DELAY_MS, retryTask)
+            } else {
+                awaitingAnswer = false
             }
         }
         val stateName = state.name.removePrefix("AUDIO_FOCUS_STATE_")
         val origin = if (notification.unsolicited) "car says" else "car answered"
-        onLog("Audio focus: $origin $stateName (media=${if (allowed) "granted" else "paused"})")
+        onLog(
+            "Audio focus: $origin $stateName (media=${if (allowed) "granted" else "paused"})" +
+                if (retryingRefusal) " — retrying shortly ($refusalRetries/$MAX_REFUSAL_RETRIES)" else "",
+        )
     }
 
     fun close() {
@@ -74,6 +126,8 @@ class CarAudioFocus(
             closed = true
             mediaWanted = false
             mediaGranted = false
+            awaitingAnswer = false
+            rearmReleasePending = false
             scheduler.cancel(retryTask)
         }
     }
@@ -84,12 +138,16 @@ class CarAudioFocus(
             retryAttempts++
             when {
                 retryAttempts <= MAX_PLAIN_RETRIES -> {
+                    awaitingAnswer = true
+                    rearmReleasePending = false
                     onLog("Audio focus: retrying GAIN ($retryAttempts/$MAX_PLAIN_RETRIES)")
                     sendRequest(AudioFocusRequestType.AUDIO_FOCUS_GAIN, Priority.AUDIO)
                     scheduler.postDelayed(RETRY_DELAY_MS, retryTask)
                 }
 
                 retryAttempts == MAX_PLAIN_RETRIES + 1 -> {
+                    awaitingAnswer = true
+                    rearmReleasePending = true
                     onLog("Audio focus: rearming with RELEASE + GAIN")
                     sendRequest(AudioFocusRequestType.AUDIO_FOCUS_RELEASE, Priority.AUDIO)
                     sendRequest(AudioFocusRequestType.AUDIO_FOCUS_GAIN, Priority.AUDIO)
@@ -97,7 +155,9 @@ class CarAudioFocus(
                 }
 
                 else -> {
-                    onLog("Audio focus: head unit did not answer after $retryAttempts attempts")
+                    awaitingAnswer = false
+                    rearmReleasePending = false
+                    onLog("Audio focus: head unit did not grant focus after $retryAttempts attempts")
                 }
             }
         }
@@ -105,7 +165,9 @@ class CarAudioFocus(
 
     companion object {
         const val RETRY_DELAY_MS = 600L
+        const val REFUSAL_RETRY_DELAY_MS = 900L
         const val MAX_PLAIN_RETRIES = 2
+        const val MAX_REFUSAL_RETRIES = 2
 
         /** Whether a head unit's [AudioFocusStateType] allows our media channel to play. */
         fun isMediaAllowed(state: AudioFocusStateType, unsolicited: Boolean = false): Boolean = when (state) {

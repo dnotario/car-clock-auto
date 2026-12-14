@@ -14,6 +14,7 @@ import com.carclock.auto.audio.CarAudioFocus
 import com.carclock.auto.audio.CarAudioSink
 import com.carclock.auto.audio.CarAudioStreamer
 import com.carclock.auto.audio.PcmSource
+import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarClockSession
 import net.prototux.aare.aap.AapLog
 import net.prototux.aare.aap.AapSession
@@ -438,6 +439,240 @@ class CarAudioStreamerTest {
             focus.close()
             hu.close("test done")
             phone.stop()
+        }
+    }
+
+    @Test
+    fun audioFocusRearmsAndRetriesRefusedGain() {
+        val sent = mutableListOf<Pair<AudioFocusRequestType, Int>>()
+        var pendingTask: Runnable? = null
+        val focus = CarAudioFocus(
+            sendRequest = { type, prio -> sent += type to prio },
+            scheduler = object : CarAudioFocus.Scheduler {
+                override fun postDelayed(delayMs: Long, task: Runnable) {
+                    pendingTask = task
+                }
+
+                override fun cancel(task: Runnable) {
+                    if (pendingTask === task) pendingTask = null
+                }
+            },
+            clockMs = { 0L },
+        )
+
+        // Rearm request sends RELEASE + GAIN
+        focus.requestMedia(playing = true, forceRearm = true)
+        assertEquals(
+            listOf(
+                AudioFocusRequestType.AUDIO_FOCUS_RELEASE,
+                AudioFocusRequestType.AUDIO_FOCUS_GAIN,
+            ),
+            sent.map { it.first },
+        )
+
+        // Echoed LOSS from the RELEASE half must NOT cancel awaiting the paired GAIN
+        focus.onAudioFocus(
+            AudioFocusNotification.newBuilder()
+                .setFocusState(AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS)
+                .setUnsolicited(false)
+                .build(),
+        )
+        assertNotNull("Retry timer should stay armed after RELEASE LOSS echo", pendingTask)
+
+        // Actual refusal of the GAIN schedules a refusal retry
+        focus.onAudioFocus(
+            AudioFocusNotification.newBuilder()
+                .setFocusState(AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS)
+                .setUnsolicited(false)
+                .build(),
+        )
+        assertFalse(focus.mediaGranted)
+        assertNotNull("Refusal should schedule a retry", pendingTask)
+
+        // Running scheduled retry sends GAIN again
+        val before = sent.size
+        pendingTask!!.run()
+        assertEquals(before + 1, sent.size)
+        assertEquals(AudioFocusRequestType.AUDIO_FOCUS_GAIN, sent.last().first)
+
+        // Car grants GAIN -> mediaGranted becomes true
+        focus.onAudioFocus(
+            AudioFocusNotification.newBuilder()
+                .setFocusState(AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN)
+                .setUnsolicited(false)
+                .build(),
+        )
+        assertTrue(focus.mediaGranted)
+        focus.close()
+    }
+
+    @Test
+    fun phoneAudioMuterPolicyNeverMutesBeforeAudibleOrOnBluetooth() {
+        // Must NOT mute before audible PCM is confirmed flowing
+        assertFalse(
+            PhoneAudioMuter.shouldMutePhoneSpeaker(
+                sessionActive = true,
+                userEnabled = true,
+                audibleStreaming = false,
+                appBlocksCapture = false,
+                silentMediaBlocked = false,
+                muteBrokeCapture = false,
+                externalOutputActive = false,
+            ),
+        )
+        // Must NOT mute when Bluetooth A2DP / external audio output is active
+        assertFalse(
+            PhoneAudioMuter.shouldMutePhoneSpeaker(
+                sessionActive = true,
+                userEnabled = true,
+                audibleStreaming = true,
+                appBlocksCapture = false,
+                silentMediaBlocked = false,
+                muteBrokeCapture = false,
+                externalOutputActive = true,
+            ),
+        )
+        // Must NOT mute when an app blocks capture or muting broke capture
+        assertFalse(
+            PhoneAudioMuter.shouldMutePhoneSpeaker(
+                sessionActive = true,
+                userEnabled = true,
+                audibleStreaming = true,
+                appBlocksCapture = false,
+                silentMediaBlocked = true,
+                muteBrokeCapture = false,
+                externalOutputActive = false,
+            ),
+        )
+        assertFalse(
+            PhoneAudioMuter.shouldMutePhoneSpeaker(
+                sessionActive = true,
+                userEnabled = true,
+                audibleStreaming = true,
+                appBlocksCapture = false,
+                silentMediaBlocked = false,
+                muteBrokeCapture = true,
+                externalOutputActive = false,
+            ),
+        )
+        // Only mutes when session is active, user enabled, audible PCM flowing, and on built-in speaker
+        assertTrue(
+            PhoneAudioMuter.shouldMutePhoneSpeaker(
+                sessionActive = true,
+                userEnabled = true,
+                audibleStreaming = true,
+                appBlocksCapture = false,
+                silentMediaBlocked = false,
+                muteBrokeCapture = false,
+                externalOutputActive = false,
+            ),
+        )
+    }
+
+    @Test
+    fun streamerNudgeFocusRecoversAfterCarRevokesFocus() {
+        val sent = CopyOnWriteArrayList<AudioFocusRequestType>()
+        val focus = CarAudioFocus(
+            sendRequest = { type, _ -> sent += type },
+            scheduler = object : CarAudioFocus.Scheduler {
+                override fun postDelayed(delayMs: Long, task: Runnable) {}
+                override fun cancel(task: Runnable) {}
+            },
+            clockMs = System::currentTimeMillis,
+        )
+
+        val chunkSize = CarAudioStreamer.chunkBytes(48_000, 2)
+        val tone = generateToneChunk(48_000, 2, chunkSize)
+        val queue = LinkedBlockingQueue<ByteArray>()
+        val source = object : PcmSource {
+            override fun start() = true
+            override fun read(buf: ByteArray, offset: Int, length: Int): Int {
+                val next = queue.poll(15, TimeUnit.MILLISECONDS) ?: return 0
+                val n = minOf(length, next.size)
+                System.arraycopy(next, 0, buf, offset, n)
+                return n
+            }
+
+            override fun release() {}
+        }
+
+        val resumedLatch = CountDownLatch(1)
+        val chunksAfterRecovery = AtomicInteger(0)
+        val inRecoveryPhase = java.util.concurrent.atomic.AtomicBoolean(false)
+        val sink = object : CarAudioSink {
+            override val sampleRate = 48_000
+            override val channelCount = 2
+            @Volatile override var started = false
+            override val hasRoom = true
+            override fun startPlayback() {
+                started = true
+            }
+
+            override fun stopPlayback() {
+                started = false
+            }
+
+            override fun sendPcm(buf: ByteArray, offset: Int, length: Int, timestampUs: Long): Boolean {
+                if (inRecoveryPhase.get() && chunksAfterRecovery.incrementAndGet() >= 2) {
+                    resumedLatch.countDown()
+                }
+                return true
+            }
+        }
+
+        val streamer = CarAudioStreamer(
+            source = source,
+            sink = sink,
+            focus = focus,
+            silenceMs = 5_000L,
+            clockMs = System::currentTimeMillis,
+            clockNanos = System::nanoTime,
+            setThreadPriority = {},
+        )
+        try {
+            streamer.start()
+            // Start streaming with granted focus
+            focus.onAudioFocus(
+                AudioFocusNotification.newBuilder()
+                    .setFocusState(AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN)
+                    .setUnsolicited(false)
+                    .build(),
+            )
+            repeat(6) { queue.add(tone) }
+            Thread.sleep(80)
+
+            // Car revokes focus mid-stream
+            focus.onAudioFocus(
+                AudioFocusNotification.newBuilder()
+                    .setFocusState(AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS)
+                    .setUnsolicited(true)
+                    .build(),
+            )
+            repeat(4) { queue.add(tone) }
+            Thread.sleep(80)
+            assertFalse("Sink should stop when focus is lost", sink.started)
+
+            // User taps Play -> nudgeFocus re-requests RELEASE + GAIN, car grants -> streaming resumes!
+            sent.clear()
+            inRecoveryPhase.set(true)
+            streamer.nudgeFocus(forceRearm = true)
+            assertTrue(AudioFocusRequestType.AUDIO_FOCUS_RELEASE in sent)
+            assertTrue(AudioFocusRequestType.AUDIO_FOCUS_GAIN in sent)
+
+            focus.onAudioFocus(
+                AudioFocusNotification.newBuilder()
+                    .setFocusState(AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN)
+                    .setUnsolicited(false)
+                    .build(),
+            )
+            repeat(10) {
+                queue.add(tone)
+                Thread.sleep(10)
+            }
+            assertTrue("Streaming should resume after nudgeFocus and car GAIN", resumedLatch.await(3, TimeUnit.SECONDS))
+        } finally {
+            streamer.stop()
+            focus.close()
         }
     }
 

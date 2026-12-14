@@ -1,5 +1,6 @@
 package com.carclock.auto.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,6 +44,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +70,15 @@ import kotlin.math.sin
 private enum class ClockStyle { DIGITAL, ANALOG }
 
 /**
+ * Raises Compose's `touchSlop` to 28dp for car touchscreens so slight finger jitter during a tap
+ * never gets stolen by [HorizontalPager] as a swipe gesture, keeping every button responsive.
+ */
+private class CarViewConfiguration(
+    private val base: ViewConfiguration,
+    override val touchSlop: Float,
+) : ViewConfiguration by base
+
+/**
  * The custom UI projected to the car's screen over the Android Auto protocol.
  *
  * - When parked (`!state.drivingRestricted`): renders a 4-page swipeable experience:
@@ -77,6 +92,23 @@ private enum class ClockStyle { DIGITAL, ANALOG }
 fun ClockCarScreen(
     state: CarUiState,
     onExitToCar: (() -> Unit)? = null,
+) {
+    val baseConfig = LocalViewConfiguration.current
+    val density = LocalDensity.current
+    val carConfig = remember(baseConfig, density) {
+        val carSlopPx = maxOf(baseConfig.touchSlop, with(density) { 28.dp.toPx() })
+        CarViewConfiguration(baseConfig, carSlopPx)
+    }
+
+    CompositionLocalProvider(LocalViewConfiguration provides carConfig) {
+        ClockCarScreenContent(state = state, onExitToCar = onExitToCar)
+    }
+}
+
+@Composable
+private fun ClockCarScreenContent(
+    state: CarUiState,
+    onExitToCar: (() -> Unit)?,
 ) {
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var use24Hour by remember { mutableStateOf(false) }
@@ -110,9 +142,11 @@ fun ClockCarScreen(
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))),
     ) {
-        val compact = maxHeight < 420.dp
+        val compact = maxHeight < 460.dp || maxWidth < 880.dp
+        val wideHeader = maxWidth >= 980.dp && !compact
         val openWebApp = activeWebApp
         if (!state.drivingRestricted && openWebApp != null) {
+            BackHandler { WebAppStore.closeCarWebApp() }
             WebAppBrowserOverlay(
                 app = openWebApp,
                 palette = palette,
@@ -125,8 +159,8 @@ fun ClockCarScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(
-                        horizontal = if (compact) 14.dp else 28.dp,
-                        vertical = if (compact) 8.dp else 20.dp,
+                        horizontal = if (compact) 12.dp else 24.dp,
+                        vertical = if (compact) 8.dp else 16.dp,
                     ),
             ) {
                 Crossfade(
@@ -148,6 +182,7 @@ fun ClockCarScreen(
                             unreadCount = unreadMessages.size,
                             palette = palette,
                             compact = compact,
+                            wideHeader = wideHeader,
                             style = style,
                             use24Hour = use24Hour,
                             showSeconds = showSeconds,
@@ -173,6 +208,7 @@ private fun ParkedClockView(
     unreadCount: Int,
     palette: ClockPalette,
     compact: Boolean,
+    wideHeader: Boolean,
     style: ClockStyle,
     use24Hour: Boolean,
     showSeconds: Boolean,
@@ -189,30 +225,32 @@ private fun ParkedClockView(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Unified top bar: status badges, 4-page switcher (Clock | Web | Media | Msgs), and Exit button
+        // Unified top bar: responsive status badge, 4-page switcher (Clock | Web | Media | Msgs), and Exit button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 StatusBadge(
                     icon = CarIcons.LocalParking,
-                    label = if (compact) "P" else "PARKED",
+                    label = if (wideHeader) "PARKED" else "P",
                     accent = Color(0xFF22C55E),
                     surface = palette.chipBg,
                     textColor = palette.primaryText,
+                    compact = compact,
                 )
-                if (!compact) {
+                if (wideHeader) {
                     StatusBadge(
                         icon = if (state.nightMode) CarIcons.NightsStay else CarIcons.WbSunny,
                         label = if (state.nightMode) "NIGHT" else "DAY",
                         accent = palette.accent,
                         surface = palette.chipBg,
                         textColor = palette.secondaryText,
+                        compact = false,
                     )
                 }
             }
@@ -229,7 +267,7 @@ private fun ParkedClockView(
 
             if (onExitToCar != null) {
                 CarPillButton(
-                    label = if (compact) "Exit" else "Exit to Car",
+                    label = if (wideHeader) "Exit to Car" else "Exit",
                     active = false,
                     palette = palette,
                     compact = compact,
@@ -330,22 +368,29 @@ private fun ParkedClockView(
             }
         }
 
-        // Bottom swipe page indicator
+        // Bottom swipe page indicator (dots are clickable too)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = if (compact) 4.dp else 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             repeat(4) { idx ->
                 val active = pagerState.currentPage == idx
                 Box(
                     modifier = Modifier
-                        .size(width = if (active) 22.dp else 8.dp, height = 8.dp)
                         .clip(CircleShape)
-                        .background(if (active) palette.accent else palette.border),
-                )
+                        .clickable { scope.launch { pagerState.animateScrollToPage(idx) } }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = if (active) 22.dp else 9.dp, height = 9.dp)
+                            .clip(CircleShape)
+                            .background(if (active) palette.accent else palette.border),
+                    )
+                }
             }
             Spacer(Modifier.width(6.dp))
             Text(
@@ -426,26 +471,27 @@ private fun CarPageTab(
 ) {
     Row(
         modifier = Modifier
+            .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
             .clip(CircleShape)
             .background(if (selected) palette.accent.copy(alpha = 0.24f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(
-                horizontal = if (compact) 12.dp else 16.dp,
+                horizontal = if (compact) 10.dp else 16.dp,
                 vertical = if (compact) 6.dp else 8.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = if (selected) palette.accent else palette.secondaryText,
-            modifier = Modifier.size(if (compact) 16.dp else 18.dp),
+            modifier = Modifier.size(if (compact) 15.dp else 18.dp),
         )
         Text(
             text = label,
             color = if (selected) palette.primaryText else palette.secondaryText,
-            fontSize = if (compact) 13.sp else 15.sp,
+            fontSize = if (compact) 12.sp else 15.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
@@ -688,20 +734,24 @@ private fun StatusBadge(
     accent: Color,
     surface: Color,
     textColor: Color,
+    compact: Boolean = false,
 ) {
     Row(
         modifier = Modifier
             .clip(CircleShape)
             .background(surface)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(
+                horizontal = if (compact) 10.dp else 14.dp,
+                vertical = if (compact) 6.dp else 8.dp,
+            ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(if (compact) 16.dp else 18.dp))
         Text(
             text = label,
             color = textColor,
-            fontSize = 14.sp,
+            fontSize = if (compact) 12.sp else 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
@@ -723,6 +773,7 @@ private fun CarPillButton(
     val corner = if (compact) 12.dp else 16.dp
     Row(
         modifier = Modifier
+            .defaultMinSize(minHeight = if (compact) 40.dp else 48.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
             .border(1.5.dp, border, RoundedCornerShape(corner))

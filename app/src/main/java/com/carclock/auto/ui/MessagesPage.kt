@@ -1,5 +1,6 @@
 package com.carclock.auto.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -109,8 +111,20 @@ internal fun MessagesPage(
         CarMessageStore.filterByChannel(threads, channelFilter)
     }
 
+    BackHandler(enabled = openThread != null) {
+        recorder.cancel()
+        voicePhase = VoiceReplyPhase.Idle
+        openThreadKey = null
+    }
+
     fun startVoiceDictation() {
         CarMessageSpeaker.stop()
+        if (gemmaStatus.phase == EnginePhase.NO_MODEL) {
+            voicePhase = VoiceReplyPhase.Error(
+                "No Gemma .litertlm model loaded yet — download or import one in CarClock Auto on your phone.",
+            )
+            return
+        }
         micLevel = 0f
         voicePhase = VoiceReplyPhase.Recording("Opening microphone…")
         recorder.start(
@@ -442,9 +456,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
             )
         }
         ActionPill("Read", CarIcons.VolumeUp, false, palette, compact, onReadAloud)
-        if (thread.canMarkRead) {
-            ActionPill("Done", CarIcons.Check, false, palette, compact, onMarkRead)
-        }
+        ActionPill("Done", CarIcons.Check, false, palette, compact, onMarkRead)
     }
 
     // Recent messages
@@ -507,18 +519,23 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         items(CarMessageStore.QUICK_REPLIES) { quick ->
-                            Text(
-                                text = quick,
-                                color = palette.primaryText,
-                                fontSize = 12.sp,
-                                maxLines = 1,
+                            Box(
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(palette.chipBg)
                                     .border(1.dp, palette.border, RoundedCornerShape(10.dp))
                                     .clickable { onSendText(quick) }
-                                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                            )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = quick,
+                                    color = palette.primaryText,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                     }
                 }
@@ -644,6 +661,12 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                 }
             }
         }
+    } else {
+        Text(
+            text = "${thread.appLabel} did not attach a direct-reply action to this notification.",
+            color = palette.secondaryText,
+            fontSize = 12.sp,
+        )
     }
 }
 
@@ -655,19 +678,24 @@ private fun FilterChipButton(
     compact: Boolean,
     onClick: () -> Unit,
 ) {
-    Text(
-        text = label,
-        color = if (selected) palette.primaryText else palette.secondaryText,
-        fontSize = if (compact) 11.sp else 13.sp,
-        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        maxLines = 1,
+    Box(
         modifier = Modifier
+            .defaultMinSize(minHeight = if (compact) 36.dp else 42.dp)
             .clip(CircleShape)
             .background(if (selected) palette.accent.copy(alpha = 0.24f) else palette.chipBg)
             .border(1.dp, if (selected) palette.accent else palette.border, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
-    )
+            .padding(horizontal = if (compact) 12.dp else 14.dp, vertical = if (compact) 6.dp else 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            color = if (selected) palette.primaryText else palette.secondaryText,
+            fontSize = if (compact) 12.sp else 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
 }
 
 @Composable
@@ -681,11 +709,12 @@ private fun ActionPill(
 ) {
     Row(
         modifier = Modifier
+            .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(if (highlighted) palette.accent.copy(alpha = 0.26f) else palette.chipBg)
             .border(1.dp, if (highlighted) palette.accent else palette.border, RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = if (compact) 9.dp else 12.dp, vertical = if (compact) 5.dp else 8.dp),
+            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 7.dp else 9.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
@@ -693,12 +722,12 @@ private fun ActionPill(
             imageVector = icon,
             contentDescription = label,
             tint = if (highlighted) palette.accent else palette.primaryText,
-            modifier = Modifier.size(if (compact) 15.dp else 17.dp),
+            modifier = Modifier.size(if (compact) 16.dp else 18.dp),
         )
         Text(
             text = label,
             color = palette.primaryText,
-            fontSize = if (compact) 12.sp else 13.sp,
+            fontSize = if (compact) 12.sp else 14.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,

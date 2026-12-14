@@ -2,6 +2,7 @@ package com.carclock.auto.car
 
 import aap_protobuf.service.ServiceOuterClass.Service
 import aap_protobuf.service.control.message.AudioFocusNotificationOuterClass.AudioFocusNotification
+import aap_protobuf.service.control.message.AudioFocusStateTypeOuterClass.AudioFocusStateType
 import aap_protobuf.service.control.message.ServiceDiscoveryResponseOuterClass.ServiceDiscoveryResponse
 import aap_protobuf.service.inputsource.message.InputReportOuterClass.InputReport
 import aap_protobuf.service.media.shared.message.AudioConfigurationOuterClass.AudioConfiguration
@@ -11,6 +12,8 @@ import aap_protobuf.service.media.sink.message.AudioStreamTypeOuterClass.AudioSt
 import aap_protobuf.service.media.sink.message.VideoCodecResolutionTypeOuterClass.VideoCodecResolutionType
 import aap_protobuf.service.media.sink.message.VideoConfigurationOuterClass.VideoConfiguration
 import aap_protobuf.service.media.sink.message.VideoFrameRateTypeOuterClass.VideoFrameRateType
+import aap_protobuf.service.mediaplayback.message.MediaPlaybackMetadataOuterClass.MediaPlaybackMetadata
+import aap_protobuf.service.mediaplayback.message.MediaPlaybackStatusOuterClass.MediaPlaybackStatus
 import aap_protobuf.service.sensorsource.message.SensorBatchOuterClass.SensorBatch
 import android.Manifest
 import android.content.Context
@@ -50,20 +53,24 @@ import net.prototux.aare.aap.SessionOptions
 import net.prototux.aare.aap.Transport
 import net.prototux.aare.aap.channels.AudioChannel
 import net.prototux.aare.aap.channels.InputChannel
+import net.prototux.aare.aap.channels.MediaPlaybackChannel
 import net.prototux.aare.aap.channels.MicrophoneChannel
 import net.prototux.aare.aap.channels.SensorChannel
 import net.prototux.aare.aap.channels.VideoChannel
 import kotlin.math.roundToInt
 
 /**
- * One Android Auto Projection (AAP) session wired to our custom Parked Clock, Web Apps, Media Hub, and Messaging UI.
+ * One Android Auto Projection (AAP) session wired to our custom Parked Clock, Web Apps, Media Hub,
+ * and SMS/WhatsApp Gemma Messaging UI.
  *
- * Reuses `:aap`'s [AapSession], [VideoChannel], [AudioChannel], [MicrophoneChannel], [InputChannel],
- * and [SensorChannel], renders [ClockCarScreen] onto a private [ProjectionDisplay], encodes H.264
- * with [VideoEncoder], streams phone/WebView media audio through the car speakers via
- * [CarAudioStreamer], bridges the car's microphone into [CarMicBridge] for local Gemma speech
- * recognition, forwards steering-wheel media keys to [CarMediaHub], and gates parked-only
- * views on the car's driving status sensor.
+ * Manages:
+ * - Video projection (`VideoChannel` + `ProjectionDisplay` + `VideoEncoder`),
+ * - Media audio streaming (`AudioChannel` + `CarAudioStreamer` + `CarAudioFocus` + capture-safe `PhoneAudioMuter`),
+ * - Head-unit playback status/metadata (`MediaPlaybackChannel`) synced with `CarMediaHub`,
+ * - Bidirectional audio focus coordination (pausing phone media on car focus loss, resuming on regain,
+ *   and proactively requesting car focus on Play/Skip actions),
+ * - Car microphone bridging (`MicrophoneChannel` → `CarMicBridge`),
+ * - Touchscreen, Back, rotary/D-pad, and steering-wheel media keys across all input services.
  */
 class CarClockSession(
     private val context: Context,
@@ -114,17 +121,25 @@ class CarClockSession(
         clockMs = SystemClock::elapsedRealtime,
         onLog = AppLog::i,
     )
-    private val phoneMuter = PhoneAudioMuter(context)
+    private val phoneMuter = PhoneAudioMuter(
+        context = context,
+        isMediaActivelyPlaying = { CarMediaHub.nowPlaying.value?.isPlaying == true },
+    )
 
     private var video: VideoChannel? = null
     private var videoConfig: VideoConfiguration? = null
     private var mediaAudio: AudioChannel? = null
     private var mediaAudioConfig: AudioConfiguration? = null
+    private var playbackChannel: MediaPlaybackChannel? = null
     private var microphone: MicrophoneChannel? = null
     private var micProvider: CarMicBridge.CarMicProvider? = null
     @Volatile private var micOpenedCb: ((Boolean) -> Unit)? = null
     @Volatile private var micDataCb: ((ByteArray, Int, Int) -> Unit)? = null
     private var audioStreamer: CarAudioStreamer? = null
+    private var pausedByCar = false
+    private var lastSyncedMetaKey: String? = null
+    private var lastSyncedPlayState: Boolean? = null
+    @Volatile private var firstTouchLogged = false
     @Volatile private var offeredVideo: List<VideoConfiguration> = emptyList()
     @Volatile private var touchSize: Pair<Int, Int>? = null
     @Volatile private var encoder: VideoEncoder? = null
@@ -143,7 +158,33 @@ class CarClockSession(
         }
     }
 
+    /**
+     * Checks whether an active media player reports `isPlaying == true` while `AudioPlaybackCapture`
+     * receives only digital silence (meaning the app opted out via manifest `allowAudioPlaybackCapture="false"`
+     * or uses offloaded/DRM playback). Restores phone/BT audio so the user is never left in silence.
+     */
+    private val silentMediaCheck = Runnable {
+        if (closed) return@Runnable
+        val np = CarMediaHub.nowPlaying.value
+        val streamer = audioStreamer
+        if (np != null && np.isPlaying && streamer != null) {
+            val now = SystemClock.elapsedRealtime()
+            val silentLongEnough = !streamer.isAudible &&
+                (streamer.lastAudibleAtMs == 0L || now - streamer.lastAudibleAtMs >= SILENT_MEDIA_CHECK_MS)
+            if (silentLongEnough) {
+                phoneMuter.setCaptureBlockedBySilentMedia(true)
+                listener.onAudioStatusChanged("${np.appLabel} blocks USB capture — audio via phone/BT")
+            }
+        }
+    }
+
     fun start() {
+        CarMediaHub.onUserPlaybackRequested = { onUserMediaPlaybackRequested() }
+        CarMediaHub.onNowPlayingUpdated = { snapshot ->
+            main.post {
+                if (!closed) onMediaNowPlayingChanged(snapshot)
+            }
+        }
         listener.onStatus("Connecting via ${transport.name}…")
         aap.start()
     }
@@ -170,11 +211,94 @@ class CarClockSession(
         }
     }
 
+    /** Re-evaluates phone speaker muting after the user toggles the preference in the companion app. */
+    fun onPhoneMutePolicyChanged() {
+        main.post {
+            if (!closed) phoneMuter.refreshPolicy()
+        }
+    }
+
     fun exitToCar() {
         val ch = video ?: return
         if (aap.state == AapSession.State.RUNNING && ch.opened) {
             AppLog.i("Requesting native head-unit screen (Exit to Car)")
             ch.requestNativeFocus()
+        }
+    }
+
+    private fun onUserMediaPlaybackRequested() {
+        if (closed || aap.state != AapSession.State.RUNNING) return
+        pausedByCar = false
+        val streamer = audioStreamer
+        if (streamer != null) {
+            streamer.nudgeFocus(forceRearm = !audioFocus.mediaGranted)
+        } else if (mediaAudio != null && !audioFocus.mediaGranted) {
+            audioFocus.requestMedia(playing = true, forceRearm = true)
+        }
+        main.removeCallbacks(silentMediaCheck)
+        main.postDelayed(silentMediaCheck, SILENT_MEDIA_CHECK_MS)
+    }
+
+    private fun onMediaNowPlayingChanged(snapshot: CarMediaHub.PlaybackSnapshot?) {
+        if (snapshot?.isPlaying == true) {
+            pausedByCar = false
+            main.removeCallbacks(silentMediaCheck)
+            main.postDelayed(silentMediaCheck, SILENT_MEDIA_CHECK_MS)
+        } else {
+            main.removeCallbacks(silentMediaCheck)
+            phoneMuter.setCaptureBlockedBySilentMedia(false)
+        }
+        publishPlaybackStatus(snapshot)
+    }
+
+    private fun publishPlaybackStatus(snapshot: CarMediaHub.PlaybackSnapshot?) {
+        val ch = playbackChannel ?: return
+        if (!ch.opened || aap.state != AapSession.State.RUNNING) return
+        if (snapshot == null) {
+            if (lastSyncedPlayState != null) {
+                lastSyncedPlayState = null
+                lastSyncedMetaKey = null
+                runCatching {
+                    ch.status(
+                        MediaPlaybackStatus.newBuilder()
+                            .setState(MediaPlaybackStatus.State.STOPPED)
+                            .setMediaSource("CarClock Auto")
+                            .build(),
+                    )
+                }
+            }
+            return
+        }
+
+        val state = if (snapshot.isPlaying) {
+            MediaPlaybackStatus.State.PLAYING
+        } else {
+            MediaPlaybackStatus.State.PAUSED
+        }
+        if (lastSyncedPlayState != snapshot.isPlaying) {
+            lastSyncedPlayState = snapshot.isPlaying
+            runCatching {
+                ch.status(
+                    MediaPlaybackStatus.newBuilder()
+                        .setState(state)
+                        .setMediaSource(snapshot.appLabel)
+                        .setPlaybackSeconds((snapshot.positionMs / 1000L).toInt().coerceAtLeast(0))
+                        .build(),
+                )
+            }
+        }
+
+        val metaKey = "${snapshot.packageName}|${snapshot.title}|${snapshot.artist}|${snapshot.album}"
+        if (metaKey != lastSyncedMetaKey) {
+            lastSyncedMetaKey = metaKey
+            runCatching {
+                val b = MediaPlaybackMetadata.newBuilder()
+                    .setSong(snapshot.title)
+                if (snapshot.artist.isNotBlank()) b.setArtist(snapshot.artist)
+                if (snapshot.album.isNotBlank()) b.setAlbum(snapshot.album)
+                if (snapshot.durationMs > 0L) b.setDurationSeconds((snapshot.durationMs / 1000L).toInt())
+                ch.metadata(b.build())
+            }
         }
     }
 
@@ -223,6 +347,13 @@ class CarClockSession(
                     channels += mic
                     AppLog.i("Opening car microphone channel #${service.id}")
                 }
+
+                service.hasMediaPlaybackService() && playbackChannel == null -> {
+                    val pb = MediaPlaybackChannel(service)
+                    playbackChannel = pb
+                    channels += pb
+                    AppLog.i("Opening car media playback status channel #${service.id}")
+                }
             }
         }
 
@@ -233,9 +364,15 @@ class CarClockSession(
             it.inputSourceService.displayId == mainDisplayId && hasRealTouch(it)
         } ?: inputServices.firstOrNull(::hasRealTouch) ?: inputServices.firstOrNull()
 
-        mainInput?.let { s ->
+        // Open the primary touchscreen input service AND any auxiliary key/rotary input services.
+        for (s in inputServices) {
+            val isMain = s === mainInput
+            val hasKeys = s.inputSourceService.keycodesSupportedCount > 0
+            if (!isMain && !hasKeys) continue
             val inputChannel = InputChannel(s, inputListener)
-            inputChannel.touchScreen?.let { touchSize = it.width to it.height }
+            if (isMain) {
+                inputChannel.touchScreen?.let { touchSize = it.width to it.height }
+            }
             channels += inputChannel
         }
 
@@ -252,12 +389,43 @@ class CarClockSession(
     override fun onRunning(session: AapSession) {
         val name = uiState.value.headUnitName.ifBlank { "head unit" }
         main.post {
-            if (!closed) listener.onStatus("Projecting to $name")
+            if (!closed) {
+                listener.onStatus("Projecting to $name")
+                publishPlaybackStatus(CarMediaHub.nowPlaying.value)
+            }
         }
     }
 
     override fun onAudioFocus(session: AapSession, notification: AudioFocusNotification) {
         audioFocus.onAudioFocus(notification)
+        val state = notification.focusState
+        when {
+            notification.unsolicited && (
+                state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS ||
+                    state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS_TRANSIENT ||
+                    state == AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN_TRANSIENT_GUIDANCE_ONLY
+                ) -> {
+                main.post {
+                    if (closed) return@post
+                    val wasPlaying = CarMediaHub.pauseForCarFocus()
+                    pausedByCar = wasPlaying && (
+                        state == AudioFocusStateType.AUDIO_FOCUS_STATE_LOSS_TRANSIENT ||
+                            state == AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN_TRANSIENT_GUIDANCE_ONLY
+                        )
+                }
+            }
+
+            state == AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN ||
+                state == AudioFocusStateType.AUDIO_FOCUS_STATE_GAIN_MEDIA_ONLY -> {
+                main.post {
+                    if (closed) return@post
+                    if (pausedByCar) {
+                        pausedByCar = false
+                        CarMediaHub.resumeAfterCarFocus()
+                    }
+                }
+            }
+        }
     }
 
     override fun onClosed(session: AapSession, reason: String, error: Throwable?) {
@@ -350,6 +518,16 @@ class CarClockSession(
                     if (!closed) listener.onAudioStatusChanged(status)
                 }
             },
+            onAudibleChanged = { audible ->
+                main.post {
+                    if (!closed) {
+                        phoneMuter.setAudibleStreaming(audible)
+                        if (audible) {
+                            main.removeCallbacks(silentMediaCheck)
+                        }
+                    }
+                }
+            },
             onEndedUnexpectedly = { reason ->
                 AppLog.w("Car audio capture ended unexpectedly: $reason")
                 main.post {
@@ -361,10 +539,15 @@ class CarClockSession(
         audioStreamer = streamer
         phoneMuter.setMuted(true)
         streamer.start()
+        if (CarMediaHub.nowPlaying.value?.isPlaying == true) {
+            main.removeCallbacks(silentMediaCheck)
+            main.postDelayed(silentMediaCheck, SILENT_MEDIA_CHECK_MS)
+        }
         AppLog.i("Started car audio capture (${sampleRate} Hz, ${channelCount}ch PCM)")
     }
 
     private fun stopAudioStreamer() {
+        main.removeCallbacks(silentMediaCheck)
         audioStreamer?.stop()
         audioStreamer = null
         phoneMuter.setMuted(false)
@@ -494,6 +677,7 @@ class CarClockSession(
 
     private fun applyLayout(layout: ProjectionLayout) {
         projectionLayout.value = layout
+        firstTouchLogged = false
         val declared = touchSize
         val native = offeredVideo.map(::visibleSize).maxByOrNull { it.first.toLong() * it.second }
         touch = TouchMapper(
@@ -503,6 +687,11 @@ class CarClockSession(
             nativeWidth = native?.first ?: layout.visibleWidth,
             nativeHeight = native?.second ?: layout.visibleHeight,
         )
+        AppLog.i(
+            "Touch layout: panel=${declared?.first ?: 0}x${declared?.second ?: 0}, " +
+                "frame=${layout.width}x${layout.height}, vis=${layout.visibleWidth}x${layout.visibleHeight}, " +
+                "pad=${layout.padLeft},${layout.padTop},${layout.padRight},${layout.padBottom}",
+        )
     }
 
     // ---- Input channel ----
@@ -510,12 +699,22 @@ class CarClockSession(
     private val inputListener = object : InputChannel.Listener {
         override fun onInput(report: InputReport) {
             if (report.hasTouchEvent()) {
-                val ev = touch?.map(report.touchEvent) ?: return
+                val te = report.touchEvent
+                val ev = touch?.map(te) ?: return
+                if (!firstTouchLogged && te.pointerDataCount > 0) {
+                    firstTouchLogged = true
+                    val p0 = te.getPointerData(0)
+                    AppLog.i("First car touch: raw=(${p0.x},${p0.y}) -> mapped=(${ev.x.roundToInt()},${ev.y.roundToInt()})")
+                }
                 display?.dispatchTouch(ev)
             }
             if (report.hasKeyEvent()) {
                 for (k in report.keyEvent.keysList) {
                     if (!k.down && CarMediaHub.handleMediaKey(k.keycode)) {
+                        continue
+                    }
+                    if (!k.down && k.keycode == KeyEvent.KEYCODE_BACK) {
+                        display?.back()
                         continue
                     }
                     if (k.keycode == KeyEvent.KEYCODE_HOME && k.longpress && !k.down) {
@@ -575,11 +774,18 @@ class CarClockSession(
 
     private fun teardown() {
         closed = true
+        main.removeCallbacks(silentMediaCheck)
+        CarMediaHub.onUserPlaybackRequested = null
+        CarMediaHub.onNowPlayingUpdated = null
         micProvider?.let(CarMicBridge::detach)
         micProvider = null
         micOpenedCb = null
         micDataCb = null
         microphone = null
+        playbackChannel = null
+        lastSyncedMetaKey = null
+        lastSyncedPlayState = null
+        pausedByCar = false
         stopAudioStreamer()
         audioFocus.close()
         mediaAudio = null
@@ -597,6 +803,8 @@ class CarClockSession(
     }
 
     companion object {
+        private const val SILENT_MEDIA_CHECK_MS = 2_500L
+
         /**
          * Selects the head unit's media audio sink for PCM playback.
          * Prefers an `AUDIO_STREAM_MEDIA` sink advertising `MEDIA_CODEC_AUDIO_PCM` (since some head

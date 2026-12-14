@@ -983,6 +983,31 @@ private fun CompanionScreen(
                     fontSize = 12.sp,
                 )
             }
+
+            Spacer(Modifier.height(10.dp))
+            var mutePhoneSpeaker by remember { mutableStateOf(PhoneAudioMuter.isMuteSpeakerEnabled(context)) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Mute phone speaker while streaming", color = Color(0xFFF8FAFC), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Skips Bluetooth A2DP automatically and auto-unmutes if an app blocks USB playback capture.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = mutePhoneSpeaker,
+                    onCheckedChange = { enabled ->
+                        mutePhoneSpeaker = enabled
+                        PhoneAudioMuter.setMuteSpeakerEnabled(context, enabled)
+                        ProjectionService.refreshPhoneMutePolicy(context)
+                    },
+                )
+            }
         }
 
         // First-Class In-Display Web Apps / PWAs Card
@@ -1314,6 +1339,15 @@ private fun CompanionScreen(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
             ) {
+                TextButton(
+                    enabled = logs.isNotEmpty(),
+                    onClick = {
+                        val cm = context.getSystemService(ClipboardManager::class.java)
+                        cm.setPrimaryClip(ClipData.newPlainText("CarClock Auto Log", logs.joinToString("\n")))
+                    },
+                ) {
+                    Text("Copy Log")
+                }
                 TextButton(onClick = { AppLog.clear() }) {
                     Text("Clear")
                 }

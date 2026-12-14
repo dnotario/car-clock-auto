@@ -2,15 +2,19 @@ package com.carclock.auto.messaging
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import com.carclock.auto.AppLog
 import java.util.Locale
 
 /**
  * Reads incoming SMS and WhatsApp messages aloud using local Android [TextToSpeech] with
- * `USAGE_MEDIA` so speech automatically routes through the car's speakers over AAP when
- * Car Audio is enabled.
+ * `USAGE_MEDIA` so speech routes through the car's speakers over AAP when Car Audio is enabled,
+ * while properly requesting and abandoning Android transient ducking audio focus
+ * (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`) so background music ducks cleanly and resumes afterward.
  */
 object CarMessageSpeaker {
 
@@ -18,24 +22,29 @@ object CarMessageSpeaker {
     private var tts: TextToSpeech? = null
     private var ready = false
     private var pendingText: String? = null
+    private var appContext: Context? = null
+    private var activeFocusRequest: AudioFocusRequest? = null
+
+    private val speechAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
 
     fun speak(context: Context, text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
+        val appCtx = context.applicationContext
         synchronized(lock) {
+            appContext = appCtx
             if (tts == null) {
                 pendingText = clean
-                tts = TextToSpeech(context.applicationContext) { status ->
+                tts = TextToSpeech(appCtx) { status ->
                     synchronized(lock) {
                         if (status == TextToSpeech.SUCCESS) {
                             ready = true
                             tts?.language = Locale.getDefault()
-                            tts?.setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .build(),
-                            )
+                            tts?.setAudioAttributes(speechAttributes)
+                            tts?.setOnUtteranceProgressListener(utteranceListener)
                             pendingText?.let { speakLocked(it) }
                             pendingText = null
                         } else {
@@ -56,20 +65,74 @@ object CarMessageSpeaker {
         speak(context, CarMessageStore.formatSpokenSummary(thread))
     }
 
-    /** Stops speech immediately (called before opening the microphone for voice dictation). */
+    /** Stops speech immediately and abandons transient ducking audio focus. */
     fun stop() {
         synchronized(lock) {
             pendingText = null
             if (ready) {
                 runCatching { tts?.stop() }
             }
+            abandonFocusLocked()
+        }
+    }
+
+    private val utteranceListener = object : UtteranceProgressListener() {
+        override fun onStart(utteranceId: String?) = Unit
+
+        override fun onDone(utteranceId: String?) {
+            synchronized(lock) { abandonFocusLocked() }
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun onError(utteranceId: String?) {
+            synchronized(lock) { abandonFocusLocked() }
+        }
+
+        override fun onError(utteranceId: String?, errorCode: Int) {
+            synchronized(lock) { abandonFocusLocked() }
+        }
+
+        override fun onStop(utteranceId: String?, interrupted: Boolean) {
+            synchronized(lock) {
+                if (!interrupted) abandonFocusLocked()
+            }
         }
     }
 
     private fun speakLocked(text: String) {
+        requestTransientDuckFocusLocked()
         val params = Bundle()
         runCatching {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, "carclock-msg-${System.currentTimeMillis()}")
+        }.onFailure {
+            abandonFocusLocked()
         }
+    }
+
+    private fun requestTransientDuckFocusLocked() {
+        val ctx = appContext ?: return
+        val am = ctx.getSystemService(AudioManager::class.java) ?: return
+        if (activeFocusRequest != null) return
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(speechAttributes)
+            .setAcceptsDelayedFocusGain(false)
+            .setOnAudioFocusChangeListener { change ->
+                if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+                    stop()
+                }
+            }
+            .build()
+        val granted = runCatching { am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED }
+            .getOrDefault(false)
+        if (granted) {
+            activeFocusRequest = req
+        }
+    }
+
+    private fun abandonFocusLocked() {
+        val req = activeFocusRequest ?: return
+        activeFocusRequest = null
+        val am = appContext?.getSystemService(AudioManager::class.java) ?: return
+        runCatching { am.abandonAudioFocusRequest(req) }
     }
 }
