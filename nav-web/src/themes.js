@@ -598,3 +598,47 @@ export function createWaterMaterial(theme) {
     `,
   });
 }
+
+/**
+ * Tactile botanical park lawn material with subtle sunlit/shaded turf patches & fine grass micro-grain.
+ */
+export function createParkMaterial(theme) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uParkColor: { value: new THREE.Color(theme.parkColor) },
+      uFogColor: { value: new THREE.Color(theme.fogColor) },
+      uFogNear: { value: theme.fogNear },
+      uFogFar: { value: theme.fogFar },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uParkColor;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      varying vec3 vWorldPos;
+
+      void main() {
+        vec2 p = vWorldPos.xz;
+        float meadow = sin(p.x * 0.055 + cos(p.y * 0.045)) * cos(p.y * 0.062 - p.x * 0.025);
+        float mowStripe = sin((p.x + p.y) * 0.55) * 0.014;
+        float grain = sin(p.x * 1.9 + p.y * 1.3) * cos(p.y * 2.1 - p.x * 1.7) * 0.018;
+        vec3 col = uParkColor * (1.0 + meadow * 0.045 + mowStripe + grain);
+
+        float dist = length(cameraPosition - vWorldPos);
+        float fogF = smoothstep(uFogNear, uFogFar, dist);
+        col = mix(col, uFogColor, fogF);
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}

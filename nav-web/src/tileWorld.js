@@ -5,12 +5,13 @@ import earcut from 'earcut';
 import { latLonToTile, tilePointToLatLon } from './geo.js';
 import {
   createBuildingMaterial,
+  createParkMaterial,
   createRoadTextures,
   createRoofMaterial,
   createTreeCanopyMaterial,
   createWaterMaterial,
 } from './themes.js';
-import { buildConiferTreeGeos, buildDeciduousTreeGeos } from './trees.js';
+import { buildConiferTreeGeos, buildDeciduousTreeGeos, buildPalmTreeGeos } from './trees.js';
 
 const TILE_ZOOM = 14;
 const TILE_RADIUS = 1; // 3x3 z14 grid (~2.5km x 2.5km)
@@ -386,11 +387,13 @@ export class TileWorld {
     this.buildingRoofMat = createRoofMaterial(theme);
     this.treeCanopyMat = createTreeCanopyMaterial(theme);
     this.waterMat = createWaterMaterial(theme);
+    this.parkMat = createParkMaterial(theme);
     this.roadTextures = createRoadTextures(theme);
 
-    // Sculpted botanical tree geometries (6-lobe deciduous w/ Y-branches + 4-tier conifer)
+    // Sculpted botanical tree geometries (6-lobe deciduous + 4-tier conifer + California waterfront palm)
     const dec = buildDeciduousTreeGeos();
     const con = buildConiferTreeGeos();
+    const palm = buildPalmTreeGeos();
     const shadowGeo = new THREE.PlaneGeometry(1, 1);
     shadowGeo.rotateX(-Math.PI / 2);
     this.sharedTreeGeos = {
@@ -398,6 +401,8 @@ export class TileWorld {
       decCanopy: dec.canopy,
       conTrunk: con.trunk,
       conCanopy: con.canopy,
+      palmTrunk: palm.trunk,
+      palmCanopy: palm.canopy,
       shadow: shadowGeo,
     };
 
@@ -420,7 +425,7 @@ export class TileWorld {
         transparent: true,
         opacity: 0.34,
       }),
-      park: new THREE.MeshBasicMaterial({ color: theme.parkColor }),
+      park: this.parkMat,
       parkPath: new THREE.MeshBasicMaterial({ color: theme.parkPathColor }),
       treeTrunk: new THREE.MeshLambertMaterial({ color: theme.treeTrunk }),
       treeCanopy: this.treeCanopyMat,
@@ -492,7 +497,10 @@ export class TileWorld {
     this.theme = theme;
     this.materials.ground.color.setHex(theme.groundColor);
     this.materials.waterShore.color.setHex(theme.waterShallow);
-    this.materials.park.color.setHex(theme.parkColor);
+    this.parkMat.uniforms.uParkColor.value.setHex(theme.parkColor);
+    this.parkMat.uniforms.uFogColor.value.setHex(theme.fogColor);
+    this.parkMat.uniforms.uFogNear.value = theme.fogNear;
+    this.parkMat.uniforms.uFogFar.value = theme.fogFar;
     this.materials.parkPath.color.setHex(theme.parkPathColor);
     this.materials.treeTrunk.color.setHex(theme.treeTrunk);
     this.materials.sidewalk.color.setHex(theme.sidewalkColor);
@@ -735,6 +743,7 @@ export class TileWorld {
     };
 
     // 1. SMOOTH ORGANIC WATER (Chaikin corner-cutting coastline smoothing + soft shallow shoreline apron)
+    const waterCoastSamples = [];
     const waterLayer = tile.layers.water;
     if (waterLayer) {
       for (let i = 0; i < waterLayer.length; i++) {
@@ -757,7 +766,9 @@ export class TileWorld {
               }
               coastPts.length = 0;
             } else {
-              coastPts.push(toXZ(p, f.extent));
+              const wp = toXZ(p, f.extent);
+              coastPts.push(wp);
+              if (k % 3 === 0 && waterCoastSamples.length < 180) waterCoastSamples.push(wp);
             }
           }
           if (coastPts.length >= 2) {
@@ -766,6 +777,16 @@ export class TileWorld {
         }
       }
     }
+    const isNearCoast = (px, pz, maxDist = 145) => {
+      const maxD2 = maxDist * maxDist;
+      for (let i = 0; i < waterCoastSamples.length; i++) {
+        const dx = waterCoastSamples[i].x - px;
+        const dz = waterCoastSamples[i].z - pz;
+        if (dx * dx + dz * dz < maxD2) return true;
+      }
+      return false;
+    };
+
     const waterwayLayer = tile.layers.waterway;
     if (waterwayLayer) {
       for (let i = 0; i < waterwayLayer.length; i++) {
@@ -833,12 +854,14 @@ export class TileWorld {
                   }
                 }
                 if (tooClose) continue;
+                const coastal = isNearCoast(px, pz, 130);
+                const species = coastal && h2 > 0.72 ? 'palm' : h2 > 0.74 ? 'conifer' : 'deciduous';
                 treeSpots.push({
                   x: px,
                   z: pz,
-                  scale: 1.0 + h1 * 0.62,
+                  scale: species === 'palm' ? 0.92 + h1 * 0.32 : 1.0 + h1 * 0.62,
                   seed: h2,
-                  isConifer: h2 > 0.72,
+                  species,
                 });
                 added++;
               }
@@ -1047,6 +1070,7 @@ export class TileWorld {
     }
 
     // 4. SOLID SCULPTED 3D ARCHITECTURAL BUILDINGS (Exact Outward Winding + Corner Creases)
+    const buildingBoxes = [];
     const buildingLayer = tile.layers.building;
     if (buildingLayer) {
       for (let i = 0; i < buildingLayer.length; i++) {
@@ -1057,6 +1081,15 @@ export class TileWorld {
           const ringsXZ = [poly.outer, ...poly.holes].map((r) => r.map((p) => toXZ(p, f.extent)));
           const outer = ringsXZ[0];
           if (outer.length < 3) continue;
+
+          let bbMinX = Infinity, bbMaxX = -Infinity, bbMinZ = Infinity, bbMaxZ = -Infinity;
+          for (const p of outer) {
+            if (p.x < bbMinX) bbMinX = p.x;
+            if (p.x > bbMaxX) bbMaxX = p.x;
+            if (p.z < bbMinZ) bbMinZ = p.z;
+            if (p.z > bbMaxZ) bbMaxZ = p.z;
+          }
+          buildingBoxes.push([bbMinX - 1.5, bbMaxX + 1.5, bbMinZ - 1.5, bbMaxZ + 1.5]);
 
           const hSeed = coordHash(outer[0].x, outer[0].z);
           const minH = Number(f.properties.render_min_height) || 0;
@@ -1169,6 +1202,86 @@ export class TileWorld {
               }
             }
           }
+        }
+      }
+    }
+
+    // 4b. APPLE MAPS BOULEVARD SIDEWALK TREES & WATERFRONT PALMS (collision-checked against buildings & roads)
+    const MAX_STREET_TREES = 95;
+    let streetTreesAdded = 0;
+    const junctionList = Array.from(junctions.values()).filter((j) => j.arms.length >= 3);
+    const pointHitsBuilding = (px, pz) => {
+      for (let b = 0; b < buildingBoxes.length; b++) {
+        const box = buildingBoxes[b];
+        if (px >= box[0] && px <= box[1] && pz >= box[2] && pz <= box[3]) return true;
+      }
+      return false;
+    };
+    const pointHitsRoad = (px, pz, ignorePolyId) => {
+      for (let r = 0; r < roadSegments.length; r++) {
+        const s = roadSegments[r];
+        if (s.polyId === ignorePolyId) continue;
+        const t = Math.max(0, Math.min(1, ((px - s.ax) * s.ux + (pz - s.az) * s.uz) / s.len));
+        const cx = s.ax + s.ux * s.len * t;
+        const cz = s.az + s.uz * s.len * t;
+        const clearance = s.width * 0.5 + 1.4;
+        if ((px - cx) * (px - cx) + (pz - cz) * (pz - cz) < clearance * clearance) return true;
+      }
+      return false;
+    };
+
+    for (let i = 0; i < roadSegments.length && streetTreesAdded < MAX_STREET_TREES; i++) {
+      const s = roadSegments[i];
+      if (s.width < 8.4 || s.len < 22) continue; // Only major avenues & waterfront boulevards
+      const perpX = -s.uz;
+      const perpZ = s.ux;
+      const sideOffset = s.width * 0.5 + 2.05;
+
+      for (let d = 14; d < s.len - 14 && streetTreesAdded < MAX_STREET_TREES; d += 26) {
+        const bx = s.ax + s.ux * d;
+        const bz = s.az + s.uz * d;
+        for (const side of [-1, 1]) {
+          if (streetTreesAdded >= MAX_STREET_TREES) break;
+          const px = bx + perpX * sideOffset * side;
+          const pz = bz + perpZ * sideOffset * side;
+
+          // Keep intersections & crosswalks clear
+          let nearJunc = false;
+          for (let j = 0; j < junctionList.length; j++) {
+            const dx = junctionList[j].x - px;
+            const dz = junctionList[j].z - pz;
+            if (dx * dx + dz * dz < 14 * 14) {
+              nearJunc = true;
+              break;
+            }
+          }
+          if (nearJunc) continue;
+          if (pointHitsBuilding(px, pz)) continue;
+          if (pointHitsRoad(px, pz, s.polyId)) continue;
+
+          // Ensure comfortable spacing from any park or street tree
+          let tooClose = false;
+          for (let t = 0; t < treeSpots.length; t++) {
+            const dx = treeSpots[t].x - px;
+            const dz = treeSpots[t].z - pz;
+            if (dx * dx + dz * dz < 12 * 12) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) continue;
+
+          const h = coordHash(px * 1.3, pz * 1.7);
+          const coastal = isNearCoast(px, pz, 135);
+          const species = coastal ? 'palm' : 'deciduous';
+          treeSpots.push({
+            x: px,
+            z: pz,
+            scale: species === 'palm' ? 0.92 + h * 0.25 : 0.66 + h * 0.20,
+            seed: h,
+            species,
+          });
+          streetTreesAdded++;
         }
       }
     }
@@ -1298,14 +1411,15 @@ export class TileWorld {
     addMesh(parkBuilder, this.materials.park);
     addMesh(parkPathBuilder, this.materials.parkPath);
 
-    // Instantiate Sculpted Deciduous & Conifer Botanical Trees with Per-Instance Natural Hues
+    // Instantiate Sculpted Deciduous, Conifer & Waterfront Palm Botanical Trees
     if (treeSpots.length > 0) {
-      const decSpots = treeSpots.filter((t) => !t.isConifer);
-      const conSpots = treeSpots.filter((t) => t.isConifer);
+      const decSpots = treeSpots.filter((t) => t.species === 'deciduous' || (!t.species && !t.isConifer));
+      const conSpots = treeSpots.filter((t) => t.species === 'conifer' || t.isConifer);
+      const palmSpots = treeSpots.filter((t) => t.species === 'palm');
       const palette = this.theme.treePalette.map((h) => new THREE.Color(h));
       const dummy = new THREE.Object3D();
 
-      const buildTreeGroup = (spots, trunkGeo, canopyGeo) => {
+      const buildTreeGroup = (spots, trunkGeo, canopyGeo, shadowScale = 6.4) => {
         if (!spots.length) return;
         const trunkInst = new THREE.InstancedMesh(trunkGeo, this.materials.treeTrunk, spots.length);
         const canopyInst = new THREE.InstancedMesh(canopyGeo, this.materials.treeCanopy, spots.length);
@@ -1318,13 +1432,13 @@ export class TileWorld {
           const { x, z, scale, seed } = spots[i];
           const rotY = seed * Math.PI * 2;
 
-          dummy.position.set(x, 0.04, z);
+          dummy.position.set(x, 0.048, z);
           dummy.rotation.set(0, 0, 0);
-          dummy.scale.set(6.4 * scale, 1, 6.4 * scale);
+          dummy.scale.set(shadowScale * scale, 1, shadowScale * scale);
           dummy.updateMatrix();
           shadowInst.setMatrixAt(i, dummy.matrix);
 
-          dummy.position.set(x, 0.02, z);
+          dummy.position.set(x, 0.04, z);
           dummy.rotation.set(0, rotY, 0);
           dummy.scale.set(scale, scale, scale);
           dummy.updateMatrix();
@@ -1341,8 +1455,9 @@ export class TileWorld {
         tileGroup.add(shadowInst, trunkInst, canopyInst);
       };
 
-      buildTreeGroup(decSpots, this.sharedTreeGeos.decTrunk, this.sharedTreeGeos.decCanopy);
-      buildTreeGroup(conSpots, this.sharedTreeGeos.conTrunk, this.sharedTreeGeos.conCanopy);
+      buildTreeGroup(decSpots, this.sharedTreeGeos.decTrunk, this.sharedTreeGeos.decCanopy, 6.4);
+      buildTreeGroup(conSpots, this.sharedTreeGeos.conTrunk, this.sharedTreeGeos.conCanopy, 5.2);
+      buildTreeGroup(palmSpots, this.sharedTreeGeos.palmTrunk, this.sharedTreeGeos.palmCanopy, 5.6);
     }
 
     addMesh(sidewalkBuilder, this.materials.sidewalk);

@@ -141,3 +141,98 @@ export function buildConiferTreeGeos() {
     canopy: mergeGeos(canopyParts),
   };
 }
+
+/**
+ * Sculpted California Waterfront Palm Tree (for Embarcadero, coastal parks & boulevards):
+ * - Gently curved 4-segment tapered trunk (~7.2m)
+ * - 9 radially arching multi-segment palm fronds with baked inner-crown AO
+ */
+export function buildPalmTreeGeos() {
+  const trunkParts = [
+    makeBranchSegment(0, 0, 0, 0.14, 1.9, 0.06, 0.34, 0.25, 8),
+    makeBranchSegment(0.14, 1.85, 0.06, 0.32, 3.8, 0.12, 0.25, 0.20, 7),
+    makeBranchSegment(0.32, 3.75, 0.12, 0.44, 5.5, 0.16, 0.20, 0.16, 7),
+    makeBranchSegment(0.44, 5.45, 0.16, 0.48, 6.85, 0.18, 0.16, 0.14, 7),
+  ];
+
+  const cx = 0.48;
+  const cy = 6.85;
+  const cz = 0.18;
+  const canopyParts = [];
+
+  // Compact central heart cluster
+  canopyParts.push(makeOrganicLobe(cx, cy + 0.15, cz, 0.55, 0.48, 0.55, 1, 0.9, cy + 0.2, 2.2));
+
+  // 9 arching sculpted palm fronds (upper tier + drooping outer tier)
+  const fronds = 9;
+  for (let i = 0; i < fronds; i++) {
+    const ang = (i / fronds) * Math.PI * 2 + (i % 2) * 0.18;
+    const isUpper = i % 3 === 0;
+    const dirX = Math.cos(ang);
+    const dirZ = Math.sin(ang);
+    const perpX = -dirZ;
+    const perpZ = dirX;
+    const reach = isUpper ? 2.15 : 2.65;
+    const peakY = isUpper ? 1.15 : 0.65;
+    const tipDrop = isUpper ? 0.35 : -0.55;
+
+    // Build a 4-segment arching 3D diamond-section frond strip
+    const segs = 4;
+    const positions = [];
+    const occs = [];
+    const spine = [];
+    for (let s = 0; s <= segs; s++) {
+      const t = s / segs;
+      const dist = t * reach;
+      const archY = Math.sin(t * Math.PI * 0.78) * peakY + t * t * tipDrop;
+      const halfW = Math.sin(Math.pow(t, 0.65) * Math.PI) * (isUpper ? 0.42 : 0.48) + 0.05;
+      spine.push({
+        x: cx + dirX * dist,
+        y: cy + archY,
+        z: cz + dirZ * dist,
+        hw: halfW,
+        t,
+      });
+    }
+
+    const pushTri = (a, b, c, oa, ob, oc) => {
+      positions.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+      occs.push(oa, ob, oc);
+    };
+
+    for (let s = 0; s < segs; s++) {
+      const p0 = spine[s];
+      const p1 = spine[s + 1];
+      const ridge0 = [p0.x, p0.y + 0.12 * (1 - p0.t * 0.6), p0.z];
+      const ridge1 = [p1.x, p1.y + 0.12 * (1 - p1.t * 0.6), p1.z];
+      const left0 = [p0.x + perpX * p0.hw, p0.y - 0.10, p0.z + perpZ * p0.hw];
+      const left1 = [p1.x + perpX * p1.hw, p1.y - 0.10, p1.z + perpZ * p1.hw];
+      const right0 = [p0.x - perpX * p0.hw, p0.y - 0.10, p0.z - perpZ * p0.hw];
+      const right1 = [p1.x - perpX * p1.hw, p1.y - 0.10, p1.z - perpZ * p1.hw];
+
+      const o0 = 0.32 + p0.t * 0.65;
+      const o1 = 0.32 + p1.t * 0.65;
+      // Top-left & top-right tent faces (both sides visible cleanly from elevated camera)
+      pushTri(ridge0, left0, left1, o0, o0 * 0.92, o1 * 0.92);
+      pushTri(ridge0, left1, ridge1, o0, o1 * 0.92, o1);
+      pushTri(ridge0, ridge1, right1, o0, o1, o1 * 0.92);
+      pushTri(ridge0, right1, right0, o0, o1 * 0.92, o0 * 0.92);
+      // Underside faces so low-angle views never see hollow fronds
+      pushTri(ridge0, left1, left0, o0 * 0.7, o1 * 0.7, o0 * 0.7);
+      pushTri(ridge0, ridge1, left1, o0 * 0.7, o1 * 0.7, o1 * 0.7);
+      pushTri(ridge0, right1, ridge1, o0 * 0.7, o1 * 0.7, o1 * 0.7);
+      pushTri(ridge0, right0, right1, o0 * 0.7, o0 * 0.7, o1 * 0.7);
+    }
+
+    const frondGeo = new THREE.BufferGeometry();
+    frondGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    frondGeo.setAttribute('aOcc', new THREE.Float32BufferAttribute(occs, 1));
+    frondGeo.computeVertexNormals();
+    canopyParts.push(frondGeo);
+  }
+
+  return {
+    trunk: mergeGeos(trunkParts),
+    canopy: mergeGeos(canopyParts),
+  };
+}
