@@ -4,6 +4,7 @@ import Pbf from 'pbf';
 import earcut from 'earcut';
 import { latLonToTile, tilePointToLatLon } from './geo.js';
 import {
+  createBuildingEdgeMaterial,
   createBuildingMaterial,
   createParkMaterial,
   createRoadTextures,
@@ -232,58 +233,230 @@ function addRoundCap(builder, cx, cz, radius, y, segs = 10) {
   }
 }
 
-/** Add a flat capped ribbon (sidewalks / curbs / water channels) */
-function addFlatCappedRibbon(builder, pts, width, y) {
+/**
+ * Endpoint-preserving Chaikin curve smoothing for roundabouts, freeway ramps & curved streets.
+ * Turns choppy low-vertex OSM roundabout arcs into silky-smooth continuous curves while
+ * pinning start/end connection nodes so adjacent arcs stitch cleanly.
+ */
+function smoothRoadCurve(rawPts, iterations = 1) {
+  if (rawPts.length < 3) return rawPts;
+  // Deduplicate near-identical consecutive points
+  const clean = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    const prev = clean[clean.length - 1];
+    if (Math.hypot(rawPts[i].x - prev.x, rawPts[i].z - prev.z) > 0.15) {
+      clean.push(rawPts[i]);
+    }
+  }
+  if (clean.length < 3) return clean;
+
+  const isClosed =
+    clean.length >= 4 &&
+    Math.hypot(clean[0].x - clean[clean.length - 1].x, clean[0].z - clean[clean.length - 1].z) < 1.8;
+
+  let pts = isClosed ? clean.slice(0, -1) : clean;
+  const passes = isClosed ? Math.max(2, iterations) : iterations;
+
+  for (let iter = 0; iter < passes; iter++) {
+    if (pts.length > 96) break;
+    const next = [];
+    if (isClosed) {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const a = pts[i];
+        const b = pts[(i + 1) % n];
+        next.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 });
+        next.push({ x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+      }
+    } else {
+      next.push(pts[0]);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+        if (segLen < 1.2) {
+          if (i > 0) next.push(a);
+          continue;
+        }
+        // Keep exact start/end vertices so intersections connect seamlessly; smooth interior bends
+        if (i > 0) {
+          next.push({ x: a.x * 0.78 + b.x * 0.22, z: a.z * 0.78 + b.z * 0.22 });
+        }
+        if (i < pts.length - 2) {
+          next.push({ x: a.x * 0.22 + b.x * 0.78, z: a.z * 0.22 + b.z * 0.78 });
+        }
+      }
+      next.push(pts[pts.length - 1]);
+    }
+    pts = next;
+  }
+
+  if (isClosed) pts.push(pts[0]);
+  return pts;
+}
+
+/** Compute smooth clamped miter edge offsets for a polyline (eliminates sawtooth notches on curves & roundabouts) */
+function computeMiterOffsets(pts, half) {
+  const n = pts.length;
+  const segN = [];
+  for (let i = 0; i < n - 1; i++) {
+    const dx = pts[i + 1].x - pts[i].x;
+    const dz = pts[i + 1].z - pts[i].z;
+    const len = Math.hypot(dx, dz) || 1;
+    segN.push({ x: -dz / len, z: dx / len, len });
+  }
+
+  const isClosed = n >= 4 && Math.hypot(pts[0].x - pts[n - 1].x, pts[0].z - pts[n - 1].z) < 0.8;
+  const offsets = new Array(n);
+
+  const miterAt = (nPrev, nNext) => {
+    const ax = nPrev.x + nNext.x;
+    const az = nPrev.z + nNext.z;
+    const alen = Math.hypot(ax, az);
+    if (alen < 0.15) return { x: nNext.x * half, z: nNext.z * half };
+    const mx = ax / alen;
+    const mz = az / alen;
+    const dot = mx * nNext.x + mz * nNext.z;
+    const scale = Math.min(1.38, 1.0 / Math.max(0.58, dot));
+    return { x: mx * half * scale, z: mz * half * scale };
+  };
+
+  for (let i = 0; i < n; i++) {
+    if (i === 0) {
+      offsets[i] = isClosed ? miterAt(segN[segN.length - 1], segN[0]) : { x: segN[0].x * half, z: segN[0].z * half };
+    } else if (i === n - 1) {
+      offsets[i] = isClosed ? offsets[0] : { x: segN[segN.length - 1].x * half, z: segN[segN.length - 1].z * half };
+    } else {
+      offsets[i] = miterAt(segN[i - 1], segN[i]);
+    }
+  }
+  return { offsets, segN, isClosed };
+}
+
+/** Add a continuous miter-joined flat ribbon (sidewalks / curbs / bridge shadows / seawalls) */
+function addFlatCappedRibbon(builder, rawPts, width, y, capEnds = true) {
+  if (rawPts.length < 2) return;
+  const pts = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    const p = pts[pts.length - 1];
+    if (Math.hypot(rawPts[i].x - p.x, rawPts[i].z - p.z) > 0.12) pts.push(rawPts[i]);
+  }
   if (pts.length < 2) return;
+
   const half = width * 0.5;
+  const { offsets, isClosed } = computeMiterOffsets(pts, half);
+
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i];
     const b = pts[i + 1];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.05) continue;
-    const nx = (-dz / len) * half;
-    const nz = (dx / len) * half;
+    const oA = offsets[i];
+    const oB = offsets[i + 1];
     builder.addQuad(
-      a.x + nx, y, a.z + nz,
-      b.x + nx, y, b.z + nz,
-      b.x - nx, y, b.z - nz,
-      a.x - nx, y, a.z - nz,
+      a.x + oA.x, y, a.z + oA.z,
+      b.x + oB.x, y, b.z + oB.z,
+      b.x - oB.x, y, b.z - oB.z,
+      a.x - oA.x, y, a.z - oA.z,
       0, 1, 0
     );
-    addRoundCap(builder, a.x, a.z, half, y, 8);
   }
-  const last = pts[pts.length - 1];
-  addRoundCap(builder, last.x, last.z, half, y, 8);
+  if (capEnds && !isClosed) {
+    addRoundCap(builder, pts[0].x, pts[0].z, half, y, 8);
+    const last = pts[pts.length - 1];
+    addRoundCap(builder, last.x, last.z, half, y, 8);
+  }
 }
 
-/** Add a UV-mapped Apple Maps DCE multi-lane asphalt ribbon */
-function addTexturedRoadRibbon(builder, pts, width, y) {
+/** Add a continuous miter-joined UV-mapped Apple Maps DCE road ribbon (zero sawtooth gaps on curves) */
+function addTexturedRoadRibbon(builder, rawPts, width, y) {
+  if (rawPts.length < 2) return;
+  const pts = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    const p = pts[pts.length - 1];
+    if (Math.hypot(rawPts[i].x - p.x, rawPts[i].z - p.z) > 0.12) pts.push(rawPts[i]);
+  }
   if (pts.length < 2) return;
+
   const half = width * 0.5;
+  const { offsets, segN } = computeMiterOffsets(pts, half);
   let dist = 0;
 
   for (let i = 0; i < pts.length - 1; i++) {
     const a = pts[i];
     const b = pts[i + 1];
-    const dx = b.x - a.x;
-    const dz = b.z - a.z;
-    const len = Math.hypot(dx, dz);
-    if (len < 0.05) continue;
-    const nx = (-dz / len) * half;
-    const nz = (dx / len) * half;
+    const oA = offsets[i];
+    const oB = offsets[i + 1];
     const v0 = dist / 18;
-    const v1 = (dist + len) / 18;
-    dist += len;
+    const v1 = (dist + segN[i].len) / 18;
+    dist += segN[i].len;
 
     builder.addQuad(
-      a.x + nx, y, a.z + nz,
-      b.x + nx, y, b.z + nz,
-      b.x - nx, y, b.z - nz,
-      a.x - nx, y, a.z - nz,
+      a.x + oA.x, y, a.z + oA.z,
+      b.x + oB.x, y, b.z + oB.z,
+      b.x - oB.x, y, b.z - oB.z,
+      a.x - oA.x, y, a.z - oA.z,
       0, 1, 0,
       [0, v0, 0, v1, 1, v1, 1, v0]
+    );
+  }
+}
+
+/** Add sculpted architectural concrete parapet barriers along both outer edges of a bridge deck */
+function addBridgeParapetRails(builder, rawPts, roadWidth, deckY) {
+  if (rawPts.length < 2) return;
+  const pts = [rawPts[0]];
+  for (let i = 1; i < rawPts.length; i++) {
+    const p = pts[pts.length - 1];
+    if (Math.hypot(rawPts[i].x - p.x, rawPts[i].z - p.z) > 0.12) pts.push(rawPts[i]);
+  }
+  if (pts.length < 2) return;
+
+  const innerHalf = roadWidth * 0.5 + 0.08;
+  const outerHalf = innerHalf + 0.50;
+  const topY = deckY + 0.24;
+  const botY = Math.max(0.05, deckY - 0.12);
+
+  const { offsets: offIn } = computeMiterOffsets(pts, innerHalf);
+  const { offsets: offOut } = computeMiterOffsets(pts, outerHalf);
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    // Left parapet rail top cap (exact upward +Y winding)
+    builder.addQuad(
+      a.x + offOut[i].x, topY, a.z + offOut[i].z,
+      b.x + offOut[i + 1].x, topY, b.z + offOut[i + 1].z,
+      b.x + offIn[i + 1].x, topY, b.z + offIn[i + 1].z,
+      a.x + offIn[i].x, topY, a.z + offIn[i].z,
+      0, 1, 0
+    );
+    // Right parapet rail top cap
+    builder.addQuad(
+      a.x - offIn[i].x, topY, a.z - offIn[i].z,
+      b.x - offIn[i + 1].x, topY, b.z - offIn[i + 1].z,
+      b.x - offOut[i + 1].x, topY, b.z - offOut[i + 1].z,
+      a.x - offOut[i].x, topY, a.z - offOut[i].z,
+      0, 1, 0
+    );
+
+    // Subtle bridge fascia side skirts so overpasses have solid 3D slab depth
+    const dx = b.x - a.x;
+    const dz = b.z - a.z;
+    const sl = Math.hypot(dx, dz) || 1;
+    const lnx = -dz / sl;
+    const lnz = dx / sl;
+    builder.addQuad(
+      a.x + offOut[i].x, botY, a.z + offOut[i].z,
+      a.x + offOut[i].x, topY, a.z + offOut[i].z,
+      b.x + offOut[i + 1].x, topY, b.z + offOut[i + 1].z,
+      b.x + offOut[i + 1].x, botY, b.z + offOut[i + 1].z,
+      lnx, 0, lnz
+    );
+    builder.addQuad(
+      b.x - offOut[i + 1].x, botY, b.z - offOut[i + 1].z,
+      b.x - offOut[i + 1].x, topY, b.z - offOut[i + 1].z,
+      a.x - offOut[i].x, topY, a.z - offOut[i].z,
+      a.x - offOut[i].x, botY, a.z - offOut[i].z,
+      -lnx, 0, -lnz
     );
   }
 }
@@ -451,6 +624,7 @@ export class TileWorld {
   _createSharedMaterials(theme) {
     this.buildingWallMat = createBuildingMaterial(theme);
     this.buildingRoofMat = createRoofMaterial(theme);
+    this.buildingEdgeMat = createBuildingEdgeMaterial(theme);
     this.treeCanopyMat = createTreeCanopyMaterial(theme);
     this.waterMat = createWaterMaterial(theme);
     this.parkMat = createParkMaterial(theme);
@@ -531,11 +705,22 @@ export class TileWorld {
       roadLocal: new THREE.MeshBasicMaterial({ map: this.roadTextures.local }),
       roadMajor: new THREE.MeshBasicMaterial({ map: this.roadTextures.major }),
       roadHighway: new THREE.MeshBasicMaterial({ map: this.roadTextures.highway }),
+      roadOneway: new THREE.MeshBasicMaterial({ map: this.roadTextures.oneway }),
+      roadRamp: new THREE.MeshBasicMaterial({ map: this.roadTextures.ramp }),
       roadJunction: new THREE.MeshBasicMaterial({ color: theme.roadJunctionAsphalt }),
       crosswalk: new THREE.MeshBasicMaterial({ color: theme.crosswalkColor }),
+      bridgeParapet: new THREE.MeshLambertMaterial({
+        color: theme.isDark ? 0x5c6a80 : 0xd9dce0,
+      }),
+      bridgeShadow: new THREE.MeshBasicMaterial({
+        color: theme.isDark ? 0x050912 : 0x1e2c3e,
+        transparent: true,
+        opacity: theme.isDark ? 0.44 : 0.22,
+        depthWrite: false,
+      }),
       buildingWall: this.buildingWallMat,
       buildingRoof: this.buildingRoofMat,
-      buildingEdge: new THREE.LineBasicMaterial({ color: theme.buildingEdge }),
+      buildingEdge: this.buildingEdgeMat,
       buildingShadow: new THREE.MeshBasicMaterial({
         color: theme.isDark ? 0x050912 : 0x26384f,
         transparent: true,
@@ -572,8 +757,12 @@ export class TileWorld {
     this.materials.roadLocal.visible = !this.satelliteMode;
     this.materials.roadMajor.visible = !this.satelliteMode;
     this.materials.roadHighway.visible = !this.satelliteMode;
+    this.materials.roadOneway.visible = !this.satelliteMode;
+    this.materials.roadRamp.visible = !this.satelliteMode;
     this.materials.roadJunction.visible = !this.satelliteMode;
     this.materials.crosswalk.visible = !this.satelliteMode;
+    this.materials.bridgeParapet.visible = !this.satelliteMode;
+    this.materials.bridgeShadow.visible = !this.satelliteMode;
     this.materials.buildingShadow.visible = !this.satelliteMode;
     this.materials.nightLampPool.visible = !this.satelliteMode && Boolean(this.theme.isDark);
 
@@ -604,21 +793,33 @@ export class TileWorld {
     this.materials.curb.color.setHex(theme.curbColor);
     this.materials.roadJunction.color.setHex(theme.roadJunctionAsphalt);
     this.materials.crosswalk.color.setHex(theme.crosswalkColor);
-    this.materials.buildingEdge.color.setHex(theme.buildingEdge);
+    this.materials.bridgeParapet.color.setHex(theme.isDark ? 0x5c6a80 : 0xd9dce0);
+    this.materials.bridgeShadow.color.setHex(theme.isDark ? 0x050912 : 0x1e2c3e);
+    this.materials.bridgeShadow.opacity = theme.isDark ? 0.44 : 0.22;
+    this.buildingEdgeMat.uniforms.uEdgeColor.value.setHex(theme.buildingEdge);
+    this.buildingEdgeMat.uniforms.uFogColor.value.setHex(theme.fogColor);
+    this.buildingEdgeMat.uniforms.uFogNear.value = theme.fogNear;
+    this.buildingEdgeMat.uniforms.uFogFar.value = theme.fogFar;
     this.materials.buildingShadow.color.setHex(theme.isDark ? 0x050912 : 0x26384f);
     this.materials.buildingShadow.opacity = theme.isDark ? 0.30 : 0.145;
 
     // Swap Apple Maps DCE road lane textures for Day / Dark
     if (this.roadTextures) {
       this.roadTextures.highway.dispose();
+      this.roadTextures.oneway.dispose();
+      this.roadTextures.ramp.dispose();
       this.roadTextures.major.dispose();
       this.roadTextures.local.dispose();
     }
     this.roadTextures = createRoadTextures(theme);
     this.materials.roadHighway.map = this.roadTextures.highway;
+    this.materials.roadOneway.map = this.roadTextures.oneway;
+    this.materials.roadRamp.map = this.roadTextures.ramp;
     this.materials.roadMajor.map = this.roadTextures.major;
     this.materials.roadLocal.map = this.roadTextures.local;
     this.materials.roadHighway.needsUpdate = true;
+    this.materials.roadOneway.needsUpdate = true;
+    this.materials.roadRamp.needsUpdate = true;
     this.materials.roadMajor.needsUpdate = true;
     this.materials.roadLocal.needsUpdate = true;
 
@@ -766,7 +967,9 @@ export class TileWorld {
     const entry = { tx, ty, z, group: null, roads: [], labels: [], treeInsts: [], abortController };
     this.tiles.set(key, entry);
 
-    const hasBundledOffline = z === 14 && tx >= 2620 && tx <= 2622 && ty >= 6330 && ty <= 6332;
+    const hasBundledOffline =
+      z === 14 &&
+      ((tx >= 2620 && tx <= 2622 && ty >= 6330 && ty <= 6332) || (tx === 2624 && ty === 5713));
     const offlineUrl = `./offline/tiles/${z}/${tx}/${ty}.pbf`;
     const remoteUrl = this.tileTemplate
       .replace('{z}', String(z))
@@ -827,6 +1030,10 @@ export class TileWorld {
     const roadLocalBuilder = new MeshBuilder(true);
     const roadMajorBuilder = new MeshBuilder(true);
     const roadHighwayBuilder = new MeshBuilder(true);
+    const roadOnewayBuilder = new MeshBuilder(true);
+    const roadRampBuilder = new MeshBuilder(true);
+    const bridgeParapetBuilder = new MeshBuilder();
+    const bridgeShadowBuilder = new MeshBuilder();
     const junctionBuilder = new MeshBuilder();
     const crosswalkBuilder = new MeshBuilder();
 
@@ -1007,62 +1214,121 @@ export class TileWorld {
         const spec = ROAD_SPECS[cls];
         if (!spec || f.properties.brunnel === 'tunnel') continue;
 
-        const isBridge = f.properties.brunnel === 'bridge';
-        const bridgeY = isBridge ? 2.2 : 0;
+        const layer = Number(f.properties.layer) || 0;
+        const isBridge = f.properties.brunnel === 'bridge' || layer >= 1;
+        const isRamp = f.properties.ramp === 1;
+        const isOneway = f.properties.oneway === 1 || f.properties.oneway === -1 || isRamp;
+        const noFoot = f.properties.foot === 'no';
+        // Subtle Apple/Google Maps layered bridge elevation (cleanly clears lower roads, never clips route/puck!)
+        const bridgeY = isBridge ? (layer >= 2 ? 0.26 : 0.16) : 0;
 
         for (const line of f.loadGeometry()) {
           if (line.length < 2) continue;
-          const pts = line.map((p) => toXZ(p, f.extent));
+          const rawPts = line.map((p) => toXZ(p, f.extent));
           const polyId = polyIdCounter++;
 
           // Footpaths / park paths render softly in warm stone BELOW car roads so they never cut across streets
           if (cls === 'path' || cls === 'track') {
+            if (isBridge) continue; // Skip pedestrian footbridge clutter over freeways
             let totalLen = 0;
-            for (let k = 0; k < pts.length - 1; k++) {
-              totalLen += Math.hypot(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z);
+            for (let k = 0; k < rawPts.length - 1; k++) {
+              totalLen += Math.hypot(rawPts[k + 1].x - rawPts[k].x, rawPts[k + 1].z - rawPts[k].z);
             }
             if (totalLen >= 10) {
-              addFlatCappedRibbon(parkPathBuilder, pts, spec.width, 0.032 + bridgeY);
+              addFlatCappedRibbon(parkPathBuilder, smoothRoadCurve(rawPts, 1), spec.width, 0.032);
             }
             continue;
           }
 
+          // Detect curved one-way roundabout arcs so we never stamp stray crosswalks on the circular roadway
+          let isCurvedRing = false;
+          if (isOneway && rawPts.length >= 3) {
+            let turnSum = 0;
+            let ringLen = 0;
+            for (let k = 0; k < rawPts.length - 1; k++) {
+              const dx = rawPts[k + 1].x - rawPts[k].x;
+              const dz = rawPts[k + 1].z - rawPts[k].z;
+              const l = Math.hypot(dx, dz);
+              ringLen += l;
+              if (k > 0 && l > 0.5) {
+                const pdx = rawPts[k].x - rawPts[k - 1].x;
+                const pdz = rawPts[k].z - rawPts[k - 1].z;
+                const pl = Math.hypot(pdx, pdz);
+                if (pl > 0.5) {
+                  const dot = Math.max(-1, Math.min(1, (dx * pdx + dz * pdz) / (l * pl)));
+                  turnSum += Math.acos(dot);
+                }
+              }
+            }
+            if (turnSum > 0.62 && ringLen < 160) isCurvedRing = true;
+          }
+
+          // Smooth curved roundabouts, freeway ramps & bends via endpoint-preserving Chaikin subdivision
+          const pts = rawPts.length >= 3 ? smoothRoadCurve(rawPts, isRamp || isOneway ? 2 : 1) : rawPts;
+
+          // Compute realistic road width (freeway ramps & 1-way roundabout rings are much sleeker than 2-way arterials)
+          let roadW = spec.width;
+          if (isRamp) {
+            roadW = cls === 'motorway' ? 7.2 : 6.6;
+          } else if (isOneway) {
+            if (cls === 'motorway') roadW = 12.6;
+            else if (cls === 'trunk') roadW = 10.2;
+            else if (cls === 'primary') roadW = 8.4;
+            else if (cls === 'secondary') roadW = 7.6;
+            else if (cls === 'tertiary') roadW = 6.8;
+          }
+
+          const hasSidewalk = !isBridge && !isRamp && !noFoot && !isCurvedRing && cls !== 'motorway' && spec.sidewalk > 0;
+
           minimapRoads.push({ pts, tier: spec.tier });
-          if (!isBridge && spec.width >= 8.4 && cls !== 'motorway') {
-            majorPolylines.push({ pts, width: spec.width, polyId });
+          if (!isBridge && !isRamp && !noFoot && !isCurvedRing && roadW >= 8.2 && cls !== 'motorway') {
+            majorPolylines.push({ pts, width: roadW, polyId });
           }
 
           let roadY = 0.09 + bridgeY;
-          if (spec.tier === 'highway') {
+          if (spec.tier === 'highway' && !isRamp) {
             roadY = 0.21 + bridgeY;
-            if (spec.sidewalk > 0) addFlatCappedRibbon(sidewalkBuilder, pts, spec.width + spec.sidewalk * 2, 0.04 + bridgeY);
-            addFlatCappedRibbon(curbBuilder, pts, spec.width + spec.curb, 0.17 + bridgeY);
-            addTexturedRoadRibbon(roadHighwayBuilder, pts, spec.width, roadY);
+            if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
+            addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.17 + bridgeY);
+            addTexturedRoadRibbon(isOneway ? roadOnewayBuilder : roadHighwayBuilder, pts, roadW, roadY);
+          } else if (isRamp) {
+            roadY = 0.165 + bridgeY;
+            addFlatCappedRibbon(curbBuilder, pts, roadW + 0.9, 0.13 + bridgeY);
+            addTexturedRoadRibbon(roadRampBuilder, pts, roadW, roadY);
           } else if (spec.tier === 'major') {
             roadY = 0.15 + bridgeY;
-            addFlatCappedRibbon(sidewalkBuilder, pts, spec.width + spec.sidewalk * 2, 0.04 + bridgeY);
-            addFlatCappedRibbon(curbBuilder, pts, spec.width + spec.curb, 0.11 + bridgeY);
-            addTexturedRoadRibbon(roadMajorBuilder, pts, spec.width, roadY);
+            if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
+            addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.11 + bridgeY);
+            // One-way roundabout arcs & divided arterials use clean white-marked roadRamp/roadOneway (NO double-yellow!)
+            const targetBuilder = isOneway ? (roadW >= 9.6 ? roadOnewayBuilder : roadRampBuilder) : roadMajorBuilder;
+            addTexturedRoadRibbon(targetBuilder, pts, roadW, roadY);
           } else {
             roadY = 0.09 + bridgeY;
-            if (spec.sidewalk > 0) addFlatCappedRibbon(sidewalkBuilder, pts, spec.width + spec.sidewalk * 2, 0.036 + bridgeY);
-            if (spec.curb > 0) addFlatCappedRibbon(curbBuilder, pts, spec.width + spec.curb, 0.065 + bridgeY);
-            addTexturedRoadRibbon(roadLocalBuilder, pts, spec.width, roadY);
+            if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.036 + bridgeY);
+            if (spec.curb > 0) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.065 + bridgeY);
+            addTexturedRoadRibbon(roadLocalBuilder, pts, roadW, roadY);
           }
 
-          // Record shared vertices + segments for exact intersection & crosswalk placement
-          if (!isBridge && cls !== 'motorway' && cls !== 'service') {
-            for (let k = 0; k < pts.length - 1; k++) {
-              const a = pts[k];
-              const b = pts[k + 1];
+          // Sculpted architectural bridge parapets + soft drop shadow over underpasses
+          if (isBridge && cls !== 'service') {
+            addFlatCappedRibbon(bridgeShadowBuilder, pts, roadW + 3.4, 0.228, false);
+            addBridgeParapetRails(bridgeParapetBuilder, pts, roadW, roadY);
+          }
+
+          // Record shared vertices + segments for intersections & crosswalks (skip motorways, ramps, bridges & roundabout loops)
+          const allowCrosswalk = spec.crosswalk && !isRamp && !noFoot && !isCurvedRing;
+          if (!isBridge && !isRamp && cls !== 'motorway' && cls !== 'service') {
+            for (let k = 0; k < rawPts.length - 1; k++) {
+              const a = rawPts[k];
+              const b = rawPts[k + 1];
               const dx = b.x - a.x;
               const dz = b.z - a.z;
               const len = Math.hypot(dx, dz);
               if (len < 3.0) continue;
               const ux = dx / len;
               const uz = dz / len;
-              recordJunctionArm(a.x, a.z, ux, uz, len, spec.width, roadY, spec.crosswalk);
-              recordJunctionArm(b.x, b.z, -ux, -uz, len, spec.width, roadY, spec.crosswalk);
+              recordJunctionArm(a.x, a.z, ux, uz, len, roadW, roadY, allowCrosswalk);
+              recordJunctionArm(b.x, b.z, -ux, -uz, len, roadW, roadY, allowCrosswalk);
               roadSegments.push({
                 ax: a.x,
                 az: a.z,
@@ -1071,9 +1337,9 @@ export class TileWorld {
                 ux,
                 uz,
                 len,
-                width: spec.width,
+                width: roadW,
                 y: roadY,
-                crosswalk: spec.crosswalk,
+                crosswalk: allowCrosswalk,
                 polyId,
               });
             }
@@ -1603,8 +1869,13 @@ export class TileWorld {
     addMesh(roadLocalBuilder, this.materials.roadLocal);
     addMesh(roadMajorBuilder, this.materials.roadMajor);
     addMesh(roadHighwayBuilder, this.materials.roadHighway);
+    addMesh(roadOnewayBuilder, this.materials.roadOneway);
+    addMesh(roadRampBuilder, this.materials.roadRamp);
     addMesh(junctionBuilder, this.materials.roadJunction);
     addMesh(crosswalkBuilder, this.materials.crosswalk);
+    const bridgeShadowMesh = addMesh(bridgeShadowBuilder, this.materials.bridgeShadow);
+    if (bridgeShadowMesh) bridgeShadowMesh.renderOrder = 2;
+    addMesh(bridgeParapetBuilder, this.materials.bridgeParapet);
 
     // Sleek minimal L-arm traffic signal / streetlamp poles & warm amber Night Mode intersection glow pools
     if (lampSpots.length > 0) {

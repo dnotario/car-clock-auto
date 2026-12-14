@@ -24,7 +24,7 @@ export class HeroVehicle {
     this.root.add(this.puckGroup);
     this.root.add(this.carGroup);
     this.carGroup.visible = false;
-    this.root.position.y = 0.42;
+    this.root.position.y = 0.52;
 
     scene.add(this.root);
   }

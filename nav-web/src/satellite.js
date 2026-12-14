@@ -127,6 +127,11 @@ export class SatelliteLayer {
       }
 
       const tex = new THREE.Texture(bitmap);
+      // WebGL2 ignores UNPACK_FLIP_Y_WEBGL for ImageBitmap sources, which previously rendered every
+      // tile upside-down (North <-> South flipped). Keep flipY=false and map UVs explicitly below.
+      tex.flipY = false;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.ClampToEdgeWrapping;
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.generateMipmaps = true;
       tex.minFilter = THREE.LinearMipmapLinearFilter;
@@ -138,12 +143,20 @@ export class SatelliteLayer {
       const overlap = tier.z >= 18 ? 0.12 : 0.35;
       const geo = new THREE.PlaneGeometry(width + overlap, height + overlap);
       geo.rotateX(-Math.PI / 2);
+      // With tex.flipY = false, image row 0 (North) is v=0 and row H-1 (South) is v=1.
+      // After rotateX(-PI/2), North (-Z) vertices have default v=1 and South (+Z) have v=0, so invert v.
+      const uvAttr = geo.attributes.uv;
+      for (let i = 0; i < uvAttr.count; i++) {
+        uvAttr.setY(i, 1 - uvAttr.getY(i));
+      }
+      uvAttr.needsUpdate = true;
+
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         toneMapped: false,
         polygonOffset: true,
-        polygonOffsetFactor: -tier.order,
-        polygonOffsetUnits: -tier.order,
+        polygonOffsetFactor: -tier.order * 2,
+        polygonOffsetUnits: -tier.order * 2,
       });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(cx, tier.y, cz);

@@ -134,9 +134,38 @@ export class RouteRenderer {
     this._buildGooglePin(end.x, end.z);
   }
 
-  _buildRibbon(pts) {
+  _smoothRoutePoints(rawPts) {
+    if (rawPts.length < 3) return rawPts;
+    let pts = rawPts;
+    for (let iter = 0; iter < 2; iter++) {
+      if (pts.length > 420) break;
+      const next = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const len = Math.hypot(b.x - a.x, b.z - a.z);
+        // Subdivide short/medium segments (roundabouts, ramps, turns) while preserving long straightaways
+        if (len > 45 || len < 1.5) {
+          if (i > 0) next.push(a);
+          continue;
+        }
+        if (i > 0) {
+          next.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 });
+        }
+        if (i < pts.length - 2) {
+          next.push({ x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+        }
+      }
+      next.push(pts[pts.length - 1]);
+      pts = next;
+    }
+    return pts;
+  }
+
+  _buildRibbon(rawPts) {
+    const pts = this._smoothRoutePoints(rawPts);
     const halfWidth = 3.05; // Slightly wider to carry soft translucent outer glow halo
-    const y = 0.34;
+    const y = 0.46;
     const positions = [];
     const uvs = [];
     const indices = [];
@@ -220,14 +249,14 @@ export class RouteRenderer {
       const discMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
       const disc = new THREE.Mesh(new THREE.CircleGeometry(2.35, 24), discMat);
       disc.rotation.x = -Math.PI / 2;
-      disc.position.y = 0.37;
+      disc.position.y = 0.48;
       g.add(disc);
 
       // Navy outer stroke ring
       const ringMat = new THREE.MeshBasicMaterial({ color: this.theme.routeCasing, side: THREE.DoubleSide });
       const ring = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.7, 24), ringMat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.375;
+      ring.position.y = 0.485;
       g.add(ring);
 
       // Crisp Google/Apple Blue directional arrow inside the road turn medallion
@@ -244,7 +273,7 @@ export class RouteRenderer {
         arrowGeo,
         new THREE.MeshBasicMaterial({ color: this.theme.routeCasing, side: THREE.DoubleSide })
       );
-      arrowMesh.position.y = 0.39;
+      arrowMesh.position.y = 0.50;
       const rotY = Number.isFinite(m.bearingAfter) ? -(m.bearingAfter * Math.PI) / 180 : 0;
       arrowMesh.rotation.y = rotY;
       g.add(arrowMesh);

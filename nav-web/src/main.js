@@ -9,7 +9,6 @@ import { NavEngine } from './navEngine.js';
 import { TacticalMinimap } from './minimap.js';
 import { MapLabelOverlay } from './labels.js';
 import { SatelliteLayer } from './satellite.js';
-import { TrafficSystem } from './traffic.js';
 
 const PRESET_CITIES = {
   sf: { lat: 37.7897, lon: -122.4014, label: 'San Francisco', destLat: 37.8024, destLon: -122.4058, destName: 'Coit Tower' },
@@ -28,6 +27,14 @@ const PRESET_CITIES = {
     destLat: 37.7966,
     destLon: -122.3955,
     destName: 'Ferry Building Pier',
+  },
+  seattleInterchange: {
+    lat: 47.7346,
+    lon: -122.3257,
+    label: 'I-5 & NE 145th St',
+    destLat: 47.7302,
+    destLon: -122.3256,
+    destName: 'I-5 Southbound',
   },
   nyc: { lat: 40.7580, lon: -73.9855, label: 'Manhattan', destLat: 40.7484, destLon: -73.9857, destName: 'Empire State Bldg' },
   miami: { lat: 25.7781, lon: -80.1304, label: 'Miami Beach', destLat: 25.7907, destLon: -80.1300, destName: 'Lincoln Road' },
@@ -99,11 +106,11 @@ function showToast(msg, durationMs = 2800) {
 
 // ---------- Three.js Clean Cartographic Renderer ----------
 const urlParams = new URLSearchParams(window.location.search);
-const snapshotMode = urlParams.get('snapshot'); // 'day' | 'night' | 'waterfront' | 'sat' | 'zoomout' | null
-let activeThemeKey = snapshotMode === 'night' ? 'night' : 'day';
+const snapshotMode = urlParams.get('snapshot'); // 'day' | 'night' | 'waterfront' | 'bay' | 'interchange' | 'sat' | 'zoomout' | null
+let activeThemeKey = snapshotMode === 'night' || snapshotMode === 'interchange' ? 'night' : 'day';
 let activeTheme = THEMES[activeThemeKey];
 document.documentElement.setAttribute('data-theme', activeThemeKey);
-let cameraModeIdx = 0;
+let cameraModeIdx = snapshotMode === 'interchange' ? 2 : 0;
 let simSpeedIdx = 1;
 let avatarMode = 'puck';
 let satelliteEnabled = false;
@@ -158,7 +165,6 @@ const projection = new LocalProjection(PRESET_CITIES.sf.lat, PRESET_CITIES.sf.lo
 const nav = new NavEngine(projection);
 const world = new TileWorld(scene, projection, activeTheme);
 const satellite = new SatelliteLayer(scene, projection, renderer.capabilities.getMaxAnisotropy());
-const traffic = new TrafficSystem(scene, activeTheme);
 const vehicle = new HeroVehicle(scene);
 const routeRenderer = new RouteRenderer(scene, activeTheme);
 
@@ -197,7 +203,6 @@ function setTheme(themeKey) {
   sunLight.intensity = activeTheme.sunIntensity;
 
   world.applyTheme(activeTheme);
-  traffic.applyTheme(activeTheme);
   routeRenderer.applyTheme(activeTheme);
 }
 
@@ -242,7 +247,6 @@ async function teleportTo(lat, lon, label, isLiveGps = false) {
   nav.setPosition(lat, lon, 0, true);
   world.reset();
   satellite.reset();
-  traffic.reset();
   world.updateAround(lat, lon, nav.x, nav.z);
   satellite.updateAround(lat, lon);
   locationLabel.textContent = label;
@@ -282,7 +286,13 @@ function setDriveMode(mode) {
 
   if (mode === 'gps') {
     nav.startGpsWatch(
-      (fix) => {
+      (fix, res) => {
+        if (res?.jumped) {
+          world.reset();
+          satellite.reset();
+          nav.reprojectRoute();
+          if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps);
+        }
         gpsDot.classList.add('live');
         locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
       },
@@ -719,7 +729,9 @@ let totalFramesRendered = 0;
 function scheduleNextFrame(renderDurationMs) {
   totalFramesRendered++;
   const minSnapFrames = snapshotMode === 'sat' ? 24 : 14;
-  if (snapshotMode && totalFramesRendered >= minSnapFrames && world.tiles.size >= 9 && world.pendingBuilds.length === 0 && nav.route) {
+  const minTiles = snapshotMode === 'interchange' ? 1 : 9;
+  const loaded = snapshotMode === 'interchange' ? world._countLoadedTiles() : world.tiles.size;
+  if (snapshotMode && totalFramesRendered >= minSnapFrames && loaded >= minTiles && world.pendingBuilds.length === 0 && nav.route) {
     renderPaused = true;
     document.body.dataset.snapshotReady = 'true';
     return;
@@ -770,7 +782,6 @@ function animate(now) {
   world.updateAround(nav.lat, nav.lon, nav.x, nav.z);
   satellite.updateAround(nav.lat, nav.lon);
   const roads = world.getMinimapRoads();
-  traffic.update(dt, roads, nav.x, nav.z);
 
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
   routeRenderer.update(elapsedSec, nav.routeProgressDist);
@@ -834,12 +845,15 @@ function animate(now) {
 async function boot() {
   themeIconMoon.classList.toggle('hidden', activeThemeKey === 'night');
   themeIconSun.classList.toggle('hidden', activeThemeKey === 'day');
+  btnCamera.textContent = CAMERA_MODES[cameraModeIdx].label;
   const startPreset =
     snapshotMode === 'waterfront'
       ? PRESET_CITIES.sfWaterfront
       : snapshotMode === 'bay'
         ? PRESET_CITIES.sfBay
-        : PRESET_CITIES.sf;
+        : snapshotMode === 'interchange'
+          ? PRESET_CITIES.seattleInterchange
+          : PRESET_CITIES.sf;
   await teleportTo(startPreset.lat, startPreset.lon, startPreset.label, false);
   if (snapshotMode === 'sat') {
     setSatelliteMode(true, true);

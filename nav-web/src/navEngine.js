@@ -141,8 +141,8 @@ export class NavEngine {
           speedMps: Number.isFinite(pos.coords.speed) ? Math.max(0, pos.coords.speed) : 0,
           accuracy: pos.coords.accuracy,
         };
-        this.ingestGpsFix(fix);
-        onFix?.(fix);
+        const res = this.ingestGpsFix(fix);
+        onFix?.(fix, res);
       },
       (err) => onError?.(err),
       { enableHighAccuracy: true, maximumAge: 1000, timeout: 10000 }

@@ -65,7 +65,7 @@ export const THEMES = {
     id: 'night',
     label: 'Dark',
     skyTop: 0x111826,
-    skyHorizon: 0x1e293b,
+    skyHorizon: 0x1c2636,
     fogColor: 0x1c2636,
     fogNear: 280,
     fogFar: 920,
@@ -131,16 +131,16 @@ export function createRoadTextures(theme) {
     const ctx = c.getContext('2d');
 
     const baseHex =
-      tier === 'highway'
+      tier === 'highway' || tier === 'oneway'
         ? theme.roadHighwayAsphalt
-        : tier === 'major'
+        : tier === 'major' || tier === 'ramp'
         ? theme.roadMajorAsphalt
         : theme.roadLocalAsphalt;
     ctx.fillStyle = hexCss(baseHex);
     ctx.fillRect(0, 0, w, h);
 
     // Subtle paved asphalt aggregate grain + soft lane wear shading
-    let seed = tier === 'highway' ? 101 : tier === 'major' ? 202 : 303;
+    let seed = tier === 'highway' ? 101 : tier === 'oneway' ? 151 : tier === 'major' ? 202 : tier === 'ramp' ? 252 : 303;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
       return (seed - 1) / 2147483646;
@@ -170,21 +170,41 @@ export function createRoadTextures(theme) {
     const yellowLine = isDark ? 'rgba(235, 186, 72, 0.82)' : 'rgba(245, 179, 25, 0.95)';
 
     if (tier === 'highway') {
-      // Solid white outer edge lines
+      // Two-way undivided highway: solid white outer edges + double yellow center + dashed white lanes
       ctx.fillStyle = whiteLine;
       ctx.fillRect(14, 0, 5, h);
       ctx.fillRect(w - 19, 0, 5, h);
 
-      // Double amber-yellow center median divider
       ctx.fillStyle = yellowLine;
       ctx.fillRect(w / 2 - 7, 0, 5, h);
       ctx.fillRect(w / 2 + 2, 0, 5, h);
 
-      // Dashed white lane dividers (2 lanes per direction)
       ctx.fillStyle = whiteLine;
       for (let y = 24; y < h; y += 128) {
         ctx.fillRect(w * 0.27, y, 4, 58);
         ctx.fillRect(w * 0.73 - 4, y, 4, 58);
+      }
+    } else if (tier === 'oneway') {
+      // One-way divided freeway / multi-lane carriageway: crisp left/right shoulders + dashed white lanes ONLY (no double-yellow center!)
+      ctx.fillStyle = yellowLine;
+      ctx.fillRect(12, 0, 4.5, h); // Left-side freeway shoulder edge line (standard US divided highway)
+      ctx.fillStyle = whiteLine;
+      ctx.fillRect(w - 16, 0, 4.5, h); // Right-side solid white edge line
+
+      ctx.fillStyle = softWhite;
+      for (let y = 26; y < h; y += 128) {
+        ctx.fillRect(w * 0.35, y, 3.5, 56);
+        ctx.fillRect(w * 0.65 - 3.5, y, 3.5, 56);
+      }
+    } else if (tier === 'ramp') {
+      // Clean one-way ramp / roundabout ring: crisp white outer edges + optional subtle single dashed center divider (ZERO double-yellow!)
+      ctx.fillStyle = softWhite;
+      ctx.fillRect(12, 0, 4, h);
+      ctx.fillRect(w - 16, 0, 4, h);
+
+      ctx.fillStyle = isDark ? 'rgba(205, 218, 236, 0.34)' : 'rgba(255, 255, 255, 0.56)';
+      for (let y = 36; y < h; y += 128) {
+        ctx.fillRect(w / 2 - 2, y, 4, 44);
       }
     } else if (tier === 'major') {
       // Crisp white outer curb edge markings
@@ -221,6 +241,8 @@ export function createRoadTextures(theme) {
 
   return {
     highway: makeRoadTex('highway'),
+    oneway: makeRoadTex('oneway'),
+    ramp: makeRoadTex('ramp'),
     major: makeRoadTex('major'),
     local: makeRoadTex('local'),
   };
@@ -659,6 +681,47 @@ export function createParkMaterial(theme) {
         col = mix(col, uFogColor, fogF);
 
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Distance-faded architectural roof & corner edge line shader.
+ * Dissolves cleanly into atmospheric mist so Low camera views never show a noisy horizon picket fence.
+ */
+export function createBuildingEdgeMaterial(theme) {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: {
+      uEdgeColor: { value: new THREE.Color(theme.buildingEdge) },
+      uFogColor: { value: new THREE.Color(theme.fogColor) },
+      uFogNear: { value: theme.fogNear },
+      uFogFar: { value: theme.fogFar },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uEdgeColor;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      varying vec3 vWorldPos;
+      void main() {
+        float dist = length(cameraPosition - vWorldPos);
+        float alpha = 1.0 - smoothstep(uFogNear * 0.45, uFogFar * 0.68, dist);
+        if (alpha < 0.02) discard;
+        vec3 col = mix(uEdgeColor, uFogColor, smoothstep(uFogNear * 0.4, uFogFar * 0.72, dist));
+        gl_FragColor = vec4(col, alpha * 0.85);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
