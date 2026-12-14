@@ -870,6 +870,21 @@ export class TileWorld {
     wu.uFogFar.value = theme.fogFar;
   }
 
+  setFogRange(near, far) {
+    this.parkMat.uniforms.uFogNear.value = near;
+    this.parkMat.uniforms.uFogFar.value = far;
+    this.buildingEdgeMat.uniforms.uFogNear.value = near;
+    this.buildingEdgeMat.uniforms.uFogFar.value = far;
+    this.buildingWallMat.uniforms.uFogNear.value = near;
+    this.buildingWallMat.uniforms.uFogFar.value = far;
+    this.buildingRoofMat.uniforms.uFogNear.value = near;
+    this.buildingRoofMat.uniforms.uFogFar.value = far;
+    this.treeCanopyMat.uniforms.uFogNear.value = near;
+    this.treeCanopyMat.uniforms.uFogFar.value = far;
+    this.waterMat.uniforms.uFogNear.value = near;
+    this.waterMat.uniforms.uFogFar.value = far;
+  }
+
   update(elapsedSec) {
     this.waterMat.uniforms.uTime.value = elapsedSec;
   }

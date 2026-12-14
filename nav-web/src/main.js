@@ -6,7 +6,6 @@ import { TileWorld } from './tileWorld.js';
 import { HeroVehicle } from './vehicle.js';
 import { RouteRenderer } from './routeRenderer.js';
 import { NavEngine } from './navEngine.js';
-import { TacticalMinimap } from './minimap.js';
 import { MapLabelOverlay } from './labels.js';
 import { SatelliteLayer } from './satellite.js';
 
@@ -50,107 +49,171 @@ const CAMERA_MODES = [
 const SIM_SPEEDS = [1.0, 1.5, 2.5, 4.0];
 const MIN_ZOOM_SCALE = 0.38;
 const MAX_ZOOM_SCALE = 4.2;
+const RECENTS_KEY = 'drive3d_recent_places_v1';
+
+const CAT_ICONS = {
+  gas: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v14M3 20h13M7 8h5v4H7zM15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0v-7l-3-3"/></svg>',
+  coffee: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8zM6 2v3M10 2v3M14 2v3"/></svg>',
+  food: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>',
+  ev: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>',
+  parking: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>',
+  grocery: '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.6L21 8H6"/></svg>',
+  landmark: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>',
+  place: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>',
+  stop: '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>',
+};
 
 // ---------- DOM References ----------
 const viewport = document.getElementById('viewport');
+const labelsCanvas = document.getElementById('labels-canvas');
+
+// Top-left state panels
+const exploreBar = document.getElementById('explore-bar');
+const exploreSearchTrigger = document.getElementById('explore-search-trigger');
+const btnLocate = document.getElementById('btn-locate');
+
+const searchSheet = document.getElementById('search-sheet');
+const btnSearchBack = document.getElementById('btn-search-back');
+const searchInput = document.getElementById('search-input');
+const btnSearchClear = document.getElementById('btn-search-clear');
+const searchIdleBody = document.getElementById('search-idle-body');
+const searchResultsBody = document.getElementById('search-results-body');
+const searchStatus = document.getElementById('search-status');
+const searchResultsList = document.getElementById('search-results-list');
+const recentSection = document.getElementById('recent-section');
+const recentList = document.getElementById('recent-list');
+const btnClearRecents = document.getElementById('btn-clear-recents');
+const suggestedList = document.getElementById('suggested-list');
+
+const previewHeader = document.getElementById('preview-header');
+const btnPreviewBack = document.getElementById('btn-preview-back');
+const previewOriginLabel = document.getElementById('preview-origin-label');
+const previewDestHeader = document.getElementById('preview-dest-header');
+const btnPreviewStopIcon = document.getElementById('btn-preview-stop-icon');
+
 const navBannerWrap = document.getElementById('nav-banner-wrap');
+const btnTurnCard = document.getElementById('btn-turn-card');
 const maneuverIcon = document.getElementById('maneuver-icon');
 const maneuverDist = document.getElementById('maneuver-dist');
 const maneuverRoad = document.getElementById('maneuver-road');
 const maneuverSub = document.getElementById('maneuver-sub');
 const thenPill = document.getElementById('then-pill');
 const thenIcon = document.getElementById('then-icon');
-const btnClearRoute = document.getElementById('btn-clear-route');
-const searchInput = document.getElementById('search-input');
-const searchResults = document.getElementById('search-results');
-const btnLocate = document.getElementById('btn-locate');
-const btnUseGps = document.getElementById('btn-use-gps');
-const btnQuickRoute = document.getElementById('btn-quick-route');
-const gpsDot = document.getElementById('gps-dot');
-const locationLabel = document.getElementById('location-label');
-const fpsBadge = document.getElementById('fps-badge');
-const citySelect = document.getElementById('city-select');
-const toastEl = document.getElementById('toast');
-const minimapCanvas = document.getElementById('minimap-canvas');
-const tripEtaGroup = document.getElementById('trip-eta-group');
-const tripDivider = document.getElementById('trip-divider');
-const etaValue = document.getElementById('eta-value');
-const remDistValue = document.getElementById('rem-dist-value');
-const arrivalClock = document.getElementById('arrival-clock');
-const speedValue = document.getElementById('speed-value');
-const modeButtons = document.querySelectorAll('.mode-btn[data-mode]');
-const btnSimSpeed = document.getElementById('btn-sim-speed');
-const btnCamera = document.getElementById('btn-camera');
-const btnTheme = document.getElementById('btn-theme');
-const btnSatellite = document.getElementById('btn-satellite');
-const btnZoomIn = document.getElementById('btn-zoom-in');
-const btnZoomOut = document.getElementById('btn-zoom-out');
-const attributionText = document.getElementById('attribution-text');
-const themeIconMoon = document.getElementById('theme-icon-moon');
-const themeIconSun = document.getElementById('theme-icon-sun');
-const btnAvatar = document.getElementById('btn-avatar');
-const avatarIconPuck = document.getElementById('avatar-icon-puck');
-const avatarIconCar = document.getElementById('avatar-icon-car');
+const stepsSheet = document.getElementById('steps-sheet');
+const btnStepsClose = document.getElementById('btn-steps-close');
+const stepsList = document.getElementById('steps-list');
+
+const alongRouteSheet = document.getElementById('along-route-sheet');
+const btnAlongClose = document.getElementById('btn-along-close');
+const alongInput = document.getElementById('along-input');
+const btnAlongClear = document.getElementById('btn-along-clear');
+const alongStatus = document.getElementById('along-status');
+const alongResultsList = document.getElementById('along-results-list');
+
+// Right rail & unified layers popover
+const btnAlongRoute = document.getElementById('btn-along-route');
 const btnVoice = document.getElementById('btn-voice');
 const voiceIconOff = document.getElementById('voice-icon-off');
 const voiceIconOn = document.getElementById('voice-icon-on');
+const btnOverview = document.getElementById('btn-overview');
+const btnLayers = document.getElementById('btn-layers');
+const btnGpsFab = document.getElementById('btn-gps-fab');
+const btnZoomIn = document.getElementById('btn-zoom-in');
+const btnZoomOut = document.getElementById('btn-zoom-out');
+
+const layersPopover = document.getElementById('layers-popover');
+const btnLayersClose = document.getElementById('btn-layers-close');
+const optMapStandard = document.getElementById('opt-map-standard');
+const optMapSatellite = document.getElementById('opt-map-satellite');
+const simSpeedRow = document.getElementById('sim-speed-row');
+const btnSimSpeed = document.getElementById('btn-sim-speed');
+const gpsDot = document.getElementById('gps-dot');
+const locationLabel = document.getElementById('location-label');
+const fpsBadge = document.getElementById('fps-badge');
+const toastEl = document.getElementById('toast');
+
+// Bottom-left
+const btnRecenter = document.getElementById('btn-recenter');
+const speedCircle = document.getElementById('speed-circle');
+const speedValue = document.getElementById('speed-value');
+
+// Bottom-center sheets
+const previewSheet = document.getElementById('preview-sheet');
+const previewDestTitle = document.getElementById('preview-dest-title');
+const previewDestSub = document.getElementById('preview-dest-sub');
+const previewEta = document.getElementById('preview-eta');
+const previewDist = document.getElementById('preview-dist');
+const previewArrival = document.getElementById('preview-arrival');
+const previewStopsRow = document.getElementById('preview-stops-row');
+const btnStartNav = document.getElementById('btn-start-nav');
+const btnPreviewAddStop = document.getElementById('btn-preview-add-stop');
+const btnCancelPreview = document.getElementById('btn-cancel-preview');
+
+const navTripWrap = document.getElementById('nav-trip-wrap');
+const navDrawer = document.getElementById('nav-drawer');
+const drawerStopsSection = document.getElementById('drawer-stops-section');
+const drawerStopsList = document.getElementById('drawer-stops-list');
+const btnDrawerCustomSearch = document.getElementById('btn-drawer-custom-search');
+const btnDrawerSteps = document.getElementById('btn-drawer-steps');
+const btnDrawerOverview = document.getElementById('btn-drawer-overview');
+const btnDrawerEnd = document.getElementById('btn-drawer-end');
+const btnTripExpand = document.getElementById('btn-trip-expand');
+const etaValue = document.getElementById('eta-value');
+const tripStopBadge = document.getElementById('trip-stop-badge');
+const remDistValue = document.getElementById('rem-dist-value');
+const arrivalClock = document.getElementById('arrival-clock');
+const btnEndNav = document.getElementById('btn-end-nav');
+
 const wasdHint = document.getElementById('wasd-hint');
+const attributionText = document.getElementById('attribution-text');
 
-let toastTimer = null;
-function showToast(msg, durationMs = 2800) {
-  toastEl.textContent = msg;
-  toastEl.classList.remove('hidden');
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), durationMs);
-}
-
-// ---------- Three.js Clean Cartographic Renderer ----------
+// ---------- UX & Map State ----------
 const urlParams = new URLSearchParams(window.location.search);
-const snapshotMode = urlParams.get('snapshot'); // 'day' | 'night' | 'waterfront' | 'bay' | 'interchange' | 'sat' | 'zoomout' | null
-let activeThemeKey = snapshotMode === 'night' || snapshotMode === 'interchange' ? 'night' : 'day';
+const snapshotMode = urlParams.get('snapshot');
+
+// uxState: 'explore' | 'search' | 'preview' | 'navigating' | 'along-route'
+let uxState = 'explore';
+let returnStateFromAlong = 'navigating';
+let stepsOpen = false;
+let drawerOpen = false;
+let layersOpen = false;
+let routeOverviewActive = false;
+let activeStops = []; // [{ name, subtitle, category, lat, lon }]
+let activeDest = null; // { lat, lon, name, subtitle }
+let activeAlongCat = null;
+
+let activeThemeKey =
+  snapshotMode === 'night' || snapshotMode === 'interchange' ? 'night' : 'day';
 let activeTheme = THEMES[activeThemeKey];
-document.documentElement.setAttribute('data-theme', activeThemeKey);
 let cameraModeIdx = snapshotMode === 'interchange' ? 2 : 0;
 let simSpeedIdx = 1;
 let avatarMode = 'puck';
 let satelliteEnabled = false;
-let targetZoomScale = snapshotMode === 'zoomout' ? 2.6 : 1.0;
-let userZoomScale = targetZoomScale;
+let userZoomScale = 1.0;
+let targetZoomScale = 1.0;
 
-const renderer = new THREE.WebGLRenderer({
-  antialias: true,
-  stencil: true,
-  powerPreference: 'high-performance',
-  preserveDrawingBuffer: Boolean(snapshotMode),
-});
-let isSoftwareGl = false;
-try {
-  const gl = renderer.getContext();
-  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
-  if (dbg) {
-    const ren = String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) || '');
-    isSoftwareGl = /swiftshader|llvmpipe|software|mesa/i.test(ren);
-  }
-} catch {
-  isSoftwareGl = false;
-}
-renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+// ---------- Three.js Scene Setup ----------
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = activeTheme.isDark ? 1.24 : 1.22;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
 viewport.appendChild(renderer.domElement);
 
+const gl = renderer.getContext();
+const dbgInfo = gl.getExtension('WEBGL_debug_renderer_info');
+const glRendererStr = dbgInfo ? String(gl.getParameter(dbgInfo.UNMASKED_RENDERER_WEBGL)) : '';
+const isSoftwareGl = /SwiftShader|llvmpipe|Software/i.test(glRendererStr);
+if (isSoftwareGl) renderer.setPixelRatio(1);
+
 const scene = new THREE.Scene();
+scene.background = new THREE.Color(activeTheme.fogColor);
 scene.fog = new THREE.Fog(activeTheme.fogColor, activeTheme.fogNear, activeTheme.fogFar);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 3400);
-
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.8, 3600);
 const skyDome = createSkyDome(activeTheme);
 scene.add(skyDome);
-
-const ambientLight = new THREE.AmbientLight(activeTheme.ambientColor, activeTheme.ambientIntensity);
-scene.add(ambientLight);
 
 const hemiLight = new THREE.HemisphereLight(activeTheme.hemiSky, activeTheme.hemiGround, activeTheme.hemiIntensity);
 scene.add(hemiLight);
@@ -160,31 +223,157 @@ sunLight.position.set(...activeTheme.sunPos);
 scene.add(sunLight);
 scene.add(sunLight.target);
 
-// ---------- World, Satellite Layer, Navigation Puck, Route & Engine ----------
+const ambientLight = new THREE.AmbientLight(activeTheme.ambientColor, activeTheme.ambientIntensity);
+scene.add(ambientLight);
+
+// ---------- Core Modules ----------
 const projection = new LocalProjection(PRESET_CITIES.sf.lat, PRESET_CITIES.sf.lon);
 const nav = new NavEngine(projection);
-const world = new TileWorld(scene, projection, activeTheme);
+const world = new TileWorld(scene, projection, activeTheme, () => {});
+if (snapshotMode) world.offlineOnly = true;
 const satellite = new SatelliteLayer(scene, projection, renderer.capabilities.getMaxAnisotropy());
 const vehicle = new HeroVehicle(scene);
 const routeRenderer = new RouteRenderer(scene, activeTheme);
+const labelOverlay = new MapLabelOverlay(labelsCanvas);
 
-const minimap = new TacticalMinimap(minimapCanvas, (wx, wz) => {
-  const { lat, lon } = projection.xzToLatLon(wx, wz);
-  navigateTo(lat, lon, 'Dropped Pin');
-});
-const labelOverlay = new MapLabelOverlay(document.getElementById('labels-canvas'));
+// ---------- Helpers ----------
+let toastTimer = null;
+function showToast(msg, ms = 2400) {
+  toastEl.textContent = msg;
+  toastEl.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => toastEl.classList.add('hidden'), ms);
+}
 
-// ---------- Theme Switching (Day / Dark) ----------
+function formatArrivalClock(remainingSec) {
+  const arrival = new Date(Date.now() + remainingSec * 1000);
+  return arrival.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+}
+
+function loadRecents() {
+  try {
+    const raw = localStorage.getItem(RECENTS_KEY);
+    const arr = raw ? JSON.parse(raw) : [];
+    return Array.isArray(arr) ? arr.slice(0, 4) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveRecent(place) {
+  try {
+    const current = loadRecents().filter((p) => p.name !== place.name);
+    current.unshift({
+      name: place.name,
+      subtitle: place.subtitle || '',
+      category: place.category || 'place',
+      lat: place.lat,
+      lon: place.lon,
+    });
+    localStorage.setItem(RECENTS_KEY, JSON.stringify(current.slice(0, 4)));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+// ---------- 5-State UX State Machine ----------
+function setUxState(nextState) {
+  uxState = nextState;
+  document.body.dataset.uxState = nextState;
+
+  const isExplore = nextState === 'explore';
+  const isSearch = nextState === 'search';
+  const isPreview = nextState === 'preview';
+  const isNav = nextState === 'navigating';
+  const isAlong = nextState === 'along-route';
+  const isDriving = isNav || isAlong;
+
+  exploreBar.classList.toggle('hidden', !isExplore);
+  searchSheet.classList.toggle('hidden', !isSearch);
+  previewHeader.classList.toggle('hidden', !isPreview);
+  previewSheet.classList.toggle('hidden', !isPreview);
+
+  navBannerWrap.classList.toggle('hidden', !isDriving);
+  navTripWrap.classList.toggle('hidden', !isDriving);
+  alongRouteSheet.classList.toggle('hidden', !isAlong);
+
+  // Right rail contextual mode: Driving vs Explore
+  btnAlongRoute.classList.toggle('hidden', !isDriving);
+  btnVoice.classList.toggle('hidden', !isDriving);
+  btnOverview.classList.toggle('hidden', !isDriving);
+  btnGpsFab.classList.toggle('hidden', isDriving);
+  btnAlongRoute.classList.toggle('active', isAlong);
+
+  if (!isDriving) {
+    setStepsOpen(false);
+    setDrawerOpen(false);
+  }
+  if (!isAlong) {
+    routeRenderer.clearCandidatePins();
+    activeAlongCat = null;
+    document.querySelectorAll('.along-cat-pill').forEach((b) => b.classList.remove('active'));
+  }
+
+  // Automatic overview camera framing during Route Preview
+  if (isPreview) {
+    routeOverviewActive = true;
+    btnOverview.classList.add('active');
+    userYawOffset = 0;
+    userPitchOffset = 0;
+  } else if (isNav) {
+    routeOverviewActive = false;
+    btnOverview.classList.remove('active');
+    userYawOffset = 0;
+    userPitchOffset = 0;
+  }
+
+  updateRecenterVisibility();
+}
+
+function setLayersOpen(open) {
+  layersOpen = Boolean(open);
+  layersPopover.classList.toggle('hidden', !layersOpen);
+  btnLayers.classList.toggle('active', layersOpen);
+  btnLayers.setAttribute('aria-expanded', String(layersOpen));
+}
+
+function setStepsOpen(open) {
+  stepsOpen = Boolean(open);
+  stepsSheet.classList.toggle('hidden', !stepsOpen);
+  btnTurnCard.setAttribute('aria-expanded', String(stepsOpen));
+  if (stepsOpen) {
+    renderStepsList();
+    if (uxState === 'along-route') setUxState('navigating');
+  }
+}
+
+function setDrawerOpen(open) {
+  drawerOpen = Boolean(open);
+  navDrawer.classList.toggle('hidden', !drawerOpen);
+  btnTripExpand.setAttribute('aria-expanded', String(drawerOpen));
+  if (drawerOpen) renderStopChips();
+}
+
+function updateRecenterVisibility() {
+  const offCenter =
+    Math.abs(userYawOffset) > 0.14 ||
+    Math.abs(userPitchOffset) > 0.12 ||
+    (routeOverviewActive && (uxState === 'navigating' || uxState === 'along-route'));
+  btnRecenter.classList.toggle('hidden', !offCenter);
+}
+
+// ---------- Theme, Satellite, Zoom, Camera, Drive Mode ----------
 function setTheme(themeKey) {
-  if (!THEMES[themeKey]) return;
-  activeThemeKey = themeKey;
-  activeTheme = THEMES[themeKey];
-  document.documentElement.setAttribute('data-theme', themeKey);
+  activeThemeKey = themeKey === 'night' ? 'night' : 'day';
+  activeTheme = THEMES[activeThemeKey];
+  document.documentElement.setAttribute('data-theme', activeThemeKey);
+
+  document.querySelectorAll('[data-theme-opt]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.themeOpt === activeThemeKey);
+  });
+
   renderer.toneMappingExposure = activeTheme.isDark ? 1.24 : 1.22;
-
-  themeIconMoon.classList.toggle('hidden', themeKey === 'night');
-  themeIconSun.classList.toggle('hidden', themeKey === 'day');
-
+  scene.background.setHex(activeTheme.fogColor);
   scene.fog.color.setHex(activeTheme.fogColor);
   scene.fog.near = activeTheme.fogNear;
   scene.fog.far = activeTheme.fogFar;
@@ -194,13 +383,15 @@ function setTheme(themeKey) {
   skyDome.material.uniforms.uSunDir.value.set(...activeTheme.sunPos).normalize();
   skyDome.material.uniforms.uIsDark.value = activeTheme.isDark ? 1.0 : 0.0;
 
-  ambientLight.color.setHex(activeTheme.ambientColor);
-  ambientLight.intensity = activeTheme.ambientIntensity;
   hemiLight.color.setHex(activeTheme.hemiSky);
   hemiLight.groundColor.setHex(activeTheme.hemiGround);
   hemiLight.intensity = activeTheme.hemiIntensity;
+
   sunLight.color.setHex(activeTheme.sunColor);
   sunLight.intensity = activeTheme.sunIntensity;
+
+  ambientLight.color.setHex(activeTheme.ambientColor);
+  ambientLight.intensity = activeTheme.ambientIntensity;
 
   world.applyTheme(activeTheme);
   routeRenderer.applyTheme(activeTheme);
@@ -208,81 +399,48 @@ function setTheme(themeKey) {
 
 function setSatelliteMode(on, silent = false) {
   satelliteEnabled = Boolean(on);
-  btnSatellite.classList.toggle('active', satelliteEnabled);
+  optMapStandard.classList.toggle('active', !satelliteEnabled);
+  optMapSatellite.classList.toggle('active', satelliteEnabled);
   satellite.setEnabled(satelliteEnabled);
   world.setSatelliteMode(satelliteEnabled);
   if (satelliteEnabled) {
     satellite.updateAround(nav.lat, nav.lon);
   }
   attributionText.textContent = satelliteEnabled
-    ? '© OpenStreetMap · OpenFreeMap · Esri World Imagery · OSRM'
+    ? '© OpenStreetMap · OpenFreeMap · Esri Imagery · OSRM'
     : '© OpenStreetMap · OpenFreeMap · OSRM';
   if (!silent) {
-    showToast(satelliteEnabled ? 'Satellite Hybrid imagery on' : 'Apple/Google 3D Map mode', 2000);
+    showToast(satelliteEnabled ? 'Satellite Hybrid on' : '3D Vector Map on', 1800);
   }
 }
 
-function setZoomScale(scale) {
-  targetZoomScale = Math.max(MIN_ZOOM_SCALE, Math.min(MAX_ZOOM_SCALE, scale));
+function setCameraModeById(id) {
+  const idx = CAMERA_MODES.findIndex((m) => m.id === id);
+  if (idx < 0) return;
+  cameraModeIdx = idx;
+  routeOverviewActive = false;
+  btnOverview.classList.remove('active');
+  document.querySelectorAll('[data-cam-opt]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.camOpt === id);
+  });
+  updateRecenterVisibility();
+}
+
+function setZoomScale(nextScale) {
+  targetZoomScale = Math.max(MIN_ZOOM_SCALE, Math.min(MAX_ZOOM_SCALE, nextScale));
 }
 
 function zoomByFactor(factor) {
   setZoomScale(targetZoomScale * factor);
 }
 
-// ---------- Navigation & Location Helpers ----------
-async function navigateTo(destLat, destLon, label = 'Destination') {
-  try {
-    const route = await nav.computeRoute(destLat, destLon, label);
-    routeRenderer.setRoute(route.points, route.steps);
-    showToast(`${label} · ${formatDistance(route.totalDist)} (${formatDuration(route.totalDuration)})`, 2600);
-  } catch (err) {
-    showToast(err.message || 'Could not find a route', 3200);
-  }
-}
-
-async function teleportTo(lat, lon, label, isLiveGps = false) {
-  nav.clearRoute();
-  routeRenderer.clear();
-  nav.setPosition(lat, lon, 0, true);
-  world.reset();
-  satellite.reset();
-  world.updateAround(lat, lon, nav.x, nav.z);
-  satellite.updateAround(lat, lon);
-  locationLabel.textContent = label;
-  gpsDot.classList.toggle('live', isLiveGps);
-}
-
-async function useMyCurrentLocation(silent = false) {
-  if (!silent) showToast('Getting current GPS location...', 2200);
-  try {
-    const fix = await nav.locateOnce();
-    const label = `${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
-    await teleportTo(fix.lat, fix.lon, `GPS · ${label}`, true);
-    if (fix.heading !== null) nav.heading = fix.heading;
-    showToast('Centered on your GPS location', 2800);
-    return true;
-  } catch {
-    if (!silent) showToast('GPS unavailable in this browser', 3000);
-    return false;
-  }
-}
-
-async function startQuickDriveNearby() {
-  const angle = Math.random() * Math.PI * 2;
-  const distKm = 1.4;
-  const dLat = (Math.cos(angle) * distKm) / 111.32;
-  const dLon = (Math.sin(angle) * distKm) / (111.32 * Math.cos((nav.lat * Math.PI) / 180));
-  if (nav.driveMode !== 'auto') setDriveMode('auto');
-  await navigateTo(nav.lat + dLat, nav.lon + dLon, 'Nearby Destination');
-}
-
-// ---------- Drive Modes & Avatar ----------
 function setDriveMode(mode) {
   nav.driveMode = mode;
-  modeButtons.forEach((b) => b.classList.toggle('active', b.dataset.mode === mode));
+  document.querySelectorAll('[data-mode]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.mode === mode);
+  });
+  simSpeedRow.classList.toggle('hidden', mode !== 'auto');
   wasdHint.classList.toggle('hidden', mode !== 'manual');
-  btnSimSpeed.classList.toggle('hidden', mode !== 'auto');
 
   if (mode === 'gps') {
     nav.startGpsWatch(
@@ -291,174 +449,589 @@ function setDriveMode(mode) {
           world.reset();
           satellite.reset();
           nav.reprojectRoute();
-          if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps);
+          if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps, nav.route.stops);
         }
         gpsDot.classList.add('live');
+        btnGpsFab.classList.add('active');
         locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
       },
-      () => showToast('Live GPS unavailable; switch to Auto or Drive', 3200)
+      () => showToast('Live GPS unavailable; using Simulation mode', 2800)
     );
   } else {
     nav.stopGpsWatch();
   }
 }
 
-function toggleAvatar() {
-  avatarMode = avatarMode === 'puck' ? 'car' : 'puck';
+function setAvatar(mode) {
+  avatarMode = mode === 'car' ? 'car' : 'puck';
   vehicle.setAvatarMode(avatarMode);
-  avatarIconPuck.classList.toggle('hidden', avatarMode === 'car');
-  avatarIconCar.classList.toggle('hidden', avatarMode === 'puck');
+  document.querySelectorAll('[data-avatar-opt]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.avatarOpt === avatarMode);
+  });
 }
 
-// ---------- Clean Material 3 Maneuver Icons ----------
+// ---------- Core Navigation & Multi-Stop Flows ----------
+async function previewRouteTo(destLat, destLon, destLabel = 'Destination', subtitle = '', options = {}) {
+  const { autoStart = false, keepStops = false } = options;
+  if (!keepStops) activeStops = [];
+  activeDest = { lat: destLat, lon: destLon, name: destLabel, subtitle };
+
+  try {
+    const route = await nav.computeRoute(destLat, destLon, destLabel, activeStops, { autoStart });
+    routeRenderer.setRoute(route.points, route.steps, route.stops);
+
+    previewDestHeader.textContent = destLabel;
+    previewDestTitle.textContent = destLabel;
+    const viaRoad = route.steps.find((s) => s.roadName && s.type !== 'depart')?.roadName;
+    previewDestSub.textContent = subtitle || (viaRoad ? `Fastest route · via ${viaRoad}` : 'Fastest driving route');
+    previewEta.textContent = formatDuration(route.totalDuration);
+    previewDist.textContent = formatDistance(route.totalDist);
+    previewArrival.textContent = formatArrivalClock(route.totalDuration);
+    renderStopChips();
+
+    if (autoStart) {
+      setUxState('navigating');
+    } else {
+      setUxState('preview');
+    }
+    firstCameraSnap = false;
+  } catch (err) {
+    showToast(err.message || 'Could not compute route', 3000);
+  }
+}
+
+function startActiveNavigation() {
+  if (!nav.route) return;
+  nav.startNavigation();
+  setUxState('navigating');
+  showToast(`Navigating to ${nav.route.destLabel}`, 2000);
+}
+
+function cancelNavigation(silent = false) {
+  nav.clearRoute();
+  routeRenderer.clear();
+  activeStops = [];
+  activeDest = null;
+  routeOverviewActive = false;
+  setUxState('explore');
+  if (!silent) showToast('Navigation ended', 1800);
+}
+
+async function addStopToRoute(stop) {
+  if (!activeDest) return;
+  if (activeStops.some((s) => s.name === stop.name && Math.hypot(s.lat - stop.lat, s.lon - stop.lon) < 0.0002)) {
+    showToast(`${stop.name} is already on your route`, 2000);
+    return;
+  }
+  activeStops.push({
+    name: stop.name,
+    subtitle: stop.subtitle || '',
+    category: stop.category || 'stop',
+    lat: stop.lat,
+    lon: stop.lon,
+  });
+
+  const wasNavigating = nav.isNavigating;
+  const route = await nav.computeRoute(activeDest.lat, activeDest.lon, activeDest.name, activeStops, {
+    autoStart: wasNavigating,
+  });
+  routeRenderer.setRoute(route.points, route.steps, route.stops);
+
+  previewEta.textContent = formatDuration(route.totalDuration);
+  previewDist.textContent = formatDistance(route.totalDist);
+  previewArrival.textContent = formatArrivalClock(route.totalDuration);
+  renderStopChips();
+
+  setUxState(wasNavigating ? 'navigating' : 'preview');
+  const detourStr = stop.detourMins ? ` (+${stop.detourMins} min)` : '';
+  showToast(`Added stop: ${stop.name}${detourStr}`, 2600);
+}
+
+async function removeStopAt(idx) {
+  if (!activeDest || idx < 0 || idx >= activeStops.length) return;
+  const [removed] = activeStops.splice(idx, 1);
+  const wasNavigating = nav.isNavigating;
+  const route = await nav.computeRoute(activeDest.lat, activeDest.lon, activeDest.name, activeStops, {
+    autoStart: wasNavigating,
+  });
+  routeRenderer.setRoute(route.points, route.steps, route.stops);
+  previewEta.textContent = formatDuration(route.totalDuration);
+  previewDist.textContent = formatDistance(route.totalDist);
+  previewArrival.textContent = formatArrivalClock(route.totalDuration);
+  renderStopChips();
+  showToast(`Removed stop: ${removed.name}`, 2000);
+}
+
+function renderStopChips() {
+  const buildChips = (container) => {
+    container.innerHTML = '';
+    for (let i = 0; i < activeStops.length; i++) {
+      const st = activeStops[i];
+      const chip = document.createElement('span');
+      chip.className = 'stop-chip';
+      chip.innerHTML = `<span></span><button class="stop-chip-remove" aria-label="Remove stop">×</button>`;
+      chip.querySelector('span').textContent = `Stop: ${st.name}`;
+      chip.querySelector('button').addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeStopAt(i);
+      });
+      container.appendChild(chip);
+    }
+  };
+
+  buildChips(previewStopsRow);
+  previewStopsRow.classList.toggle('hidden', activeStops.length === 0);
+
+  buildChips(drawerStopsList);
+  drawerStopsSection.classList.toggle('hidden', activeStops.length === 0);
+
+  if (activeStops.length > 0) {
+    tripStopBadge.textContent = activeStops.length === 1 ? `via ${activeStops[0].name}` : `${activeStops.length} stops`;
+    tripStopBadge.classList.remove('hidden');
+  } else {
+    tripStopBadge.classList.add('hidden');
+  }
+}
+
+async function teleportTo(lat, lon, label, isLiveGps = false) {
+  nav.clearRoute();
+  routeRenderer.clear();
+  activeStops = [];
+  activeDest = null;
+  nav.setPosition(lat, lon, 0, true);
+  world.reset();
+  satellite.reset();
+  world.updateAround(lat, lon, nav.x, nav.z);
+  satellite.updateAround(lat, lon);
+  locationLabel.textContent = label;
+  previewOriginLabel.textContent = isLiveGps ? 'Your GPS Location' : label;
+  gpsDot.classList.toggle('live', isLiveGps);
+  btnGpsFab.classList.toggle('active', isLiveGps);
+  setUxState('explore');
+}
+
+async function useMyCurrentLocation(silent = false) {
+  if (!silent) showToast('Locating your GPS...', 2000);
+  try {
+    const fix = await nav.locateOnce();
+    const label = `${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
+    await teleportTo(fix.lat, fix.lon, `GPS · ${label}`, true);
+    if (fix.heading !== null) nav.heading = fix.heading;
+    setDriveMode('gps');
+    showToast('Centered on your GPS location', 2400);
+    return true;
+  } catch {
+    if (!silent) showToast('GPS unavailable in this browser', 2600);
+    return false;
+  }
+}
+
+// ---------- Maneuver SVG Icons ----------
 function maneuverSvg(type, modifier, size = 30) {
   const m = (modifier || '').toLowerCase();
   if (type === 'arrive') {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.75 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg>`;
+  }
+  if (type === 'stop') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="7"/></svg>`;
+  }
+  if (type === 'roundabout' || type === 'rotary') {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 20v-4M16 12h5m-3-3 3 3-3 3"/></svg>`;
   }
   if (m.includes('uturn')) {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>`;
-  }
-  if (m.includes('left')) {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M16 20V9H4"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20V9a5 5 0 0 0-10 0v6"/><path d="m4 12 3 3 3-3"/></svg>`;
   }
   if (m.includes('right')) {
-    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m15 14 5-5-5-5"/><path d="M8 20V9h12"/></svg>`;
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 20v-7a4 4 0 0 1 4-4h7"/><path d="m14 5 4 4-4 4"/></svg>`;
   }
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>`;
+  if (m.includes('left')) {
+    return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M17 20v-7a4 4 0 0 0-4-4H6"/><path d="m10 5-4 4 4 4"/></svg>`;
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5"/><path d="m7 10 5-5 5 5"/></svg>`;
 }
 
-function formatArrivalClock(remainingSec) {
-  const arrival = new Date(Date.now() + remainingSec * 1000);
-  return arrival.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-// ---------- Search Autocomplete ----------
-let searchDebounce = null;
-searchInput.addEventListener('input', () => {
-  clearTimeout(searchDebounce);
-  const q = searchInput.value.trim();
-  if (q.length < 2) {
-    searchResults.classList.add('hidden');
+function renderStepsList() {
+  const steps = nav.getRemainingSteps();
+  stepsList.innerHTML = '';
+  if (!steps.length) {
+    stepsList.innerHTML = '<div class="search-status">No upcoming turns</div>';
     return;
   }
-  searchDebounce = setTimeout(async () => {
-    try {
-      const results = await nav.searchPlaces(q);
-      if (!results.length) {
-        searchResults.innerHTML = `<div class="search-item"><div class="search-item-sub">No places found nearby</div></div>`;
-        searchResults.classList.remove('hidden');
-        return;
-      }
-      searchResults.innerHTML = '';
-      for (const item of results) {
-        const btn = document.createElement('button');
-        btn.className = 'search-item';
-        btn.type = 'button';
-        btn.innerHTML = `
-          <div class="search-item-main">
-            <div class="search-item-name"></div>
-            <div class="search-item-sub"></div>
-          </div>
-          <span class="search-item-dist"></span>
-        `;
-        btn.querySelector('.search-item-name').textContent = item.name;
-        btn.querySelector('.search-item-sub').textContent = item.subtitle || `${item.lat.toFixed(4)}, ${item.lon.toFixed(4)}`;
-        btn.querySelector('.search-item-dist').textContent = formatDistance(item.distMeters);
-        btn.addEventListener('click', () => {
-          searchInput.value = item.name;
-          searchResults.classList.add('hidden');
-          navigateTo(item.lat, item.lon, item.name);
-        });
-        searchResults.appendChild(btn);
-      }
-      searchResults.classList.remove('hidden');
-    } catch {
-      // Ignore transient errors
-    }
-  }, 320);
+  for (const s of steps) {
+    const row = document.createElement('div');
+    row.className = 'step-row';
+    const isStop = s.type === 'stop';
+    row.innerHTML = `
+      <div class="step-icon ${isStop ? 'stop' : ''}">${maneuverSvg(s.type, s.modifier, 16)}</div>
+      <div class="step-text"></div>
+      <div class="step-dist"></div>
+    `;
+    row.querySelector('.step-text').textContent = s.instruction;
+    row.querySelector('.step-dist').textContent = formatDistance(s.distFromHere);
+    stepsList.appendChild(row);
+  }
+}
+
+// ---------- Search Destinations Flow ----------
+function renderPlaceRow(place, onSelect) {
+  const btn = document.createElement('button');
+  btn.className = 'place-row';
+  const cat = place.category || 'place';
+  btn.innerHTML = `
+    <div class="place-badge ${cat}">${CAT_ICONS[cat] || CAT_ICONS.place}</div>
+    <div class="place-info">
+      <div class="place-name"></div>
+      <div class="place-sub"></div>
+    </div>
+    <span class="place-dist"></span>
+  `;
+  btn.querySelector('.place-name').textContent = place.name;
+  btn.querySelector('.place-sub').textContent = place.subtitle || `${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`;
+  btn.querySelector('.place-dist').textContent = Number.isFinite(place.distMeters)
+    ? formatDistance(place.distMeters)
+    : '';
+  btn.addEventListener('click', () => onSelect(place));
+  return btn;
+}
+
+function populateSearchIdle() {
+  const recents = loadRecents();
+  recentList.innerHTML = '';
+  recentSection.classList.toggle('hidden', recents.length === 0);
+  for (const p of recents) {
+    recentList.appendChild(renderPlaceRow(p, selectSearchDestination));
+  }
+
+  suggestedList.innerHTML = '';
+  const nearby = nav._offlinePlaceFallback('', null).slice(0, 4);
+  for (const p of nearby) {
+    suggestedList.appendChild(renderPlaceRow(p, selectSearchDestination));
+  }
+}
+
+function openSearchSheet(initialQuery = '', category = null) {
+  setLayersOpen(false);
+  setUxState('search');
+  populateSearchIdle();
+  searchInput.value = initialQuery;
+  btnSearchClear.classList.toggle('hidden', !initialQuery);
+  if (initialQuery) {
+    runDestinationSearch(initialQuery, category);
+  } else {
+    searchIdleBody.classList.remove('hidden');
+    searchResultsBody.classList.add('hidden');
+    setTimeout(() => searchInput.focus(), 40);
+  }
+}
+
+let searchDebounce = null;
+async function runDestinationSearch(query, category = null) {
+  const q = query.trim();
+  if (!q) {
+    searchIdleBody.classList.remove('hidden');
+    searchResultsBody.classList.add('hidden');
+    return;
+  }
+  searchIdleBody.classList.add('hidden');
+  searchResultsBody.classList.remove('hidden');
+  searchStatus.textContent = 'Searching nearby...';
+  searchStatus.classList.remove('hidden');
+  searchResultsList.innerHTML = '';
+
+  const items = await nav.searchPlaces(q, category);
+  searchStatus.classList.toggle('hidden', items.length > 0);
+  if (!items.length) {
+    searchStatus.textContent = `No places found for "${q}"`;
+    return;
+  }
+  for (const item of items) {
+    searchResultsList.appendChild(renderPlaceRow(item, selectSearchDestination));
+  }
+}
+
+function selectSearchDestination(place) {
+  saveRecent(place);
+  searchInput.blur();
+  previewRouteTo(place.lat, place.lon, place.name, place.subtitle || '');
+}
+
+// ---------- Search Along Route Flow ----------
+function openSearchAlongRoute(initialQuery = '', category = null) {
+  if (!nav.route) return;
+  returnStateFromAlong = uxState === 'preview' ? 'preview' : 'navigating';
+  setLayersOpen(false);
+  setStepsOpen(false);
+  setDrawerOpen(false);
+  setUxState('along-route');
+
+  alongInput.value = initialQuery;
+  btnAlongClear.classList.toggle('hidden', !initialQuery);
+
+  if (initialQuery || category) {
+    runAlongRouteSearch(initialQuery || category, category);
+  } else {
+    // Default to Coffee along route so user immediately sees useful pit-stops with 1 tap!
+    runAlongRouteSearch('coffee', 'coffee');
+  }
+}
+
+let alongDebounce = null;
+async function runAlongRouteSearch(query, category = null) {
+  const q = (query || '').trim();
+  activeAlongCat = category;
+  document.querySelectorAll('.along-cat-pill').forEach((b) => {
+    b.classList.toggle('active', Boolean(category) && b.dataset.cat === category);
+  });
+
+  if (!q) {
+    alongResultsList.innerHTML = '';
+    routeRenderer.clearCandidatePins();
+    return;
+  }
+
+  alongStatus.textContent = `Finding ${category || q} along your route...`;
+  alongStatus.classList.remove('hidden');
+  alongResultsList.innerHTML = '';
+
+  const candidates = await nav.searchAlongRoute(q, category);
+  alongStatus.classList.toggle('hidden', candidates.length > 0);
+  if (!candidates.length) {
+    alongStatus.textContent = `No "${q}" found along your route`;
+    routeRenderer.clearCandidatePins();
+    return;
+  }
+
+  routeRenderer.setCandidatePins(candidates);
+  for (const c of candidates) {
+    const card = document.createElement('div');
+    card.className = 'along-card';
+    const cat = c.category || 'stop';
+    card.innerHTML = `
+      <div class="place-badge ${cat}">${CAT_ICONS[cat] || CAT_ICONS.stop}</div>
+      <div class="along-card-info">
+        <div class="along-card-name"></div>
+        <div class="along-card-meta">
+          <span class="detour-pill"></span>
+          <span class="along-sub"></span>
+        </div>
+      </div>
+      <button class="btn-add-stop">+ Add</button>
+    `;
+    card.querySelector('.along-card-name').textContent = c.name;
+    card.querySelector('.detour-pill').textContent = `+${c.detourMins} min`;
+    card.querySelector('.along-sub').textContent = `${formatDistance(c.aheadMeters)} ahead`;
+    card.querySelector('.btn-add-stop').addEventListener('click', () => addStopToRoute(c));
+    alongResultsList.appendChild(card);
+  }
+}
+
+// ---------- Event Listeners ----------
+exploreSearchTrigger.addEventListener('click', (e) => {
+  if (e.target.closest('#btn-locate')) return;
+  openSearchSheet();
+});
+exploreSearchTrigger.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault();
+    openSearchSheet();
+  }
+});
+
+document.querySelectorAll('.cat-chip, .search-cat-tile').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    openSearchSheet(btn.dataset.query, btn.dataset.cat);
+  });
+});
+
+btnSearchBack.addEventListener('click', () => {
+  searchInput.blur();
+  setUxState('explore');
+});
+
+btnSearchClear.addEventListener('click', () => {
+  searchInput.value = '';
+  btnSearchClear.classList.add('hidden');
+  searchIdleBody.classList.remove('hidden');
+  searchResultsBody.classList.add('hidden');
+  searchInput.focus();
+});
+
+btnClearRecents.addEventListener('click', () => {
+  localStorage.removeItem(RECENTS_KEY);
+  populateSearchIdle();
+});
+
+searchInput.addEventListener('input', () => {
+  const q = searchInput.value;
+  btnSearchClear.classList.toggle('hidden', !q);
+  clearTimeout(searchDebounce);
+  if (!q.trim()) {
+    searchIdleBody.classList.remove('hidden');
+    searchResultsBody.classList.add('hidden');
+    return;
+  }
+  searchDebounce = setTimeout(() => runDestinationSearch(q), 280);
 });
 
 searchInput.addEventListener('keydown', (e) => {
   if (e.key === 'Enter') {
-    const first = searchResults.querySelector('.search-item');
+    const first = searchResultsList.querySelector('.place-row');
     if (first) first.click();
+    else if (searchInput.value.trim()) runDestinationSearch(searchInput.value);
   } else if (e.key === 'Escape') {
-    searchResults.classList.add('hidden');
     searchInput.blur();
+    setUxState('explore');
   }
 });
 
-document.addEventListener('click', (e) => {
-  if (!e.target.closest('.search-wrap')) searchResults.classList.add('hidden');
+// Route Preview buttons
+btnPreviewBack.addEventListener('click', () => cancelNavigation(true));
+btnCancelPreview.addEventListener('click', () => cancelNavigation(true));
+btnStartNav.addEventListener('click', startActiveNavigation);
+btnPreviewAddStop.addEventListener('click', () => openSearchAlongRoute());
+btnPreviewStopIcon.addEventListener('click', () => openSearchAlongRoute());
+
+// Active Navigation buttons
+btnTurnCard.addEventListener('click', () => setStepsOpen(!stepsOpen));
+btnStepsClose.addEventListener('click', () => setStepsOpen(false));
+btnTripExpand.addEventListener('click', () => setDrawerOpen(!drawerOpen));
+btnEndNav.addEventListener('click', () => cancelNavigation(false));
+btnDrawerEnd.addEventListener('click', () => cancelNavigation(false));
+btnDrawerSteps.addEventListener('click', () => {
+  setDrawerOpen(false);
+  setStepsOpen(true);
+});
+btnDrawerOverview.addEventListener('click', () => {
+  setDrawerOpen(false);
+  toggleOverview();
+});
+btnDrawerCustomSearch.addEventListener('click', () => {
+  openSearchAlongRoute();
+  setTimeout(() => alongInput.focus(), 50);
+});
+document.querySelectorAll('.drawer-stop-btn[data-cat]').forEach((btn) => {
+  btn.addEventListener('click', () => openSearchAlongRoute(btn.dataset.query, btn.dataset.cat));
 });
 
-// ---------- HUD Controls ----------
-btnLocate.addEventListener('click', () => useMyCurrentLocation(false));
-btnUseGps.addEventListener('click', async () => {
-  const ok = await useMyCurrentLocation(false);
-  if (ok) setDriveMode('gps');
+// Search Along Route controls
+btnAlongRoute.addEventListener('click', () => {
+  if (uxState === 'along-route') setUxState(returnStateFromAlong);
+  else openSearchAlongRoute();
 });
-btnQuickRoute.addEventListener('click', () => startQuickDriveNearby());
-btnClearRoute.addEventListener('click', () => {
-  nav.clearRoute();
-  routeRenderer.clear();
+btnAlongClose.addEventListener('click', () => setUxState(returnStateFromAlong));
+btnAlongClear.addEventListener('click', () => {
+  alongInput.value = '';
+  btnAlongClear.classList.add('hidden');
+  alongResultsList.innerHTML = '';
+  routeRenderer.clearCandidatePins();
+  alongInput.focus();
+});
+alongInput.addEventListener('input', () => {
+  const q = alongInput.value;
+  btnAlongClear.classList.toggle('hidden', !q);
+  clearTimeout(alongDebounce);
+  alongDebounce = setTimeout(() => runAlongRouteSearch(q, null), 280);
+});
+alongInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') setUxState(returnStateFromAlong);
+});
+document.querySelectorAll('.along-cat-pill').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    alongInput.value = '';
+    btnAlongClear.classList.add('hidden');
+    runAlongRouteSearch(btn.dataset.query, btn.dataset.cat);
+  });
 });
 
-citySelect.addEventListener('change', async () => {
-  const val = citySelect.value;
-  citySelect.value = '';
-  if (!val) return;
-  if (val === 'gps') {
-    await useMyCurrentLocation(false);
-    return;
-  }
-  const preset = PRESET_CITIES[val];
-  if (preset) {
-    await teleportTo(preset.lat, preset.lon, preset.label, false);
-    if (nav.driveMode === 'auto') {
-      await navigateTo(preset.destLat, preset.destLon, preset.destName);
-    }
-  }
+// Right rail & unified Layers Popover
+function toggleOverview() {
+  routeOverviewActive = !routeOverviewActive;
+  btnOverview.classList.toggle('active', routeOverviewActive);
+  userYawOffset = 0;
+  userPitchOffset = 0;
+  updateRecenterVisibility();
+}
+btnOverview.addEventListener('click', toggleOverview);
+
+btnVoice.addEventListener('click', () => {
+  nav.voiceEnabled = !nav.voiceEnabled;
+  voiceIconOff.classList.toggle('hidden', nav.voiceEnabled);
+  voiceIconOn.classList.toggle('hidden', !nav.voiceEnabled);
+  btnVoice.classList.toggle('active', nav.voiceEnabled);
+  showToast(nav.voiceEnabled ? 'Voice guidance on' : 'Voice muted', 1500);
 });
 
-modeButtons.forEach((btn) => btn.addEventListener('click', () => setDriveMode(btn.dataset.mode)));
+btnLayers.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setLayersOpen(!layersOpen);
+});
+btnLayersClose.addEventListener('click', () => setLayersOpen(false));
+optMapStandard.addEventListener('click', () => setSatelliteMode(false));
+optMapSatellite.addEventListener('click', () => setSatelliteMode(true));
 
+document.querySelectorAll('[data-theme-opt]').forEach((b) => {
+  b.addEventListener('click', () => setTheme(b.dataset.themeOpt));
+});
+document.querySelectorAll('[data-cam-opt]').forEach((b) => {
+  b.addEventListener('click', () => setCameraModeById(b.dataset.camOpt));
+});
+document.querySelectorAll('[data-mode]').forEach((b) => {
+  b.addEventListener('click', () => setDriveMode(b.dataset.mode));
+});
+document.querySelectorAll('[data-avatar-opt]').forEach((b) => {
+  b.addEventListener('click', () => setAvatar(b.dataset.avatarOpt));
+});
 btnSimSpeed.addEventListener('click', () => {
   simSpeedIdx = (simSpeedIdx + 1) % SIM_SPEEDS.length;
   nav.simSpeedMult = SIM_SPEEDS[simSpeedIdx];
   btnSimSpeed.textContent = `${nav.simSpeedMult}×`;
 });
 
-function cycleCamera() {
-  cameraModeIdx = (cameraModeIdx + 1) % CAMERA_MODES.length;
-  btnCamera.textContent = CAMERA_MODES[cameraModeIdx].label;
-}
-btnCamera.addEventListener('click', cycleCamera);
-
-btnTheme.addEventListener('click', () => {
-  setTheme(activeThemeKey === 'day' ? 'night' : 'day');
+document.querySelectorAll('.city-pill').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const val = btn.dataset.city;
+    setLayersOpen(false);
+    if (val === 'gps') {
+      await useMyCurrentLocation(false);
+      return;
+    }
+    const preset = PRESET_CITIES[val];
+    if (preset) {
+      await teleportTo(preset.lat, preset.lon, preset.label, false);
+      showToast(`Jumped to ${preset.label}`, 1800);
+    }
+  });
 });
 
-btnSatellite.addEventListener('click', () => {
-  setSatelliteMode(!satelliteEnabled);
+btnLocate.addEventListener('click', (e) => {
+  e.stopPropagation();
+  useMyCurrentLocation(false);
 });
-
+btnGpsFab.addEventListener('click', () => useMyCurrentLocation(false));
 btnZoomIn.addEventListener('click', () => zoomByFactor(0.76));
 btnZoomOut.addEventListener('click', () => zoomByFactor(1.32));
 
-btnAvatar.addEventListener('click', toggleAvatar);
+btnRecenter.addEventListener('click', () => {
+  userYawOffset = 0;
+  userPitchOffset = 0;
+  targetZoomScale = 1.0;
+  if (routeOverviewActive && uxState !== 'preview') {
+    routeOverviewActive = false;
+    btnOverview.classList.remove('active');
+  }
+  updateRecenterVisibility();
+});
 
-btnVoice.addEventListener('click', () => {
-  nav.voiceEnabled = !nav.voiceEnabled;
-  voiceIconOff.classList.toggle('hidden', nav.voiceEnabled);
-  voiceIconOn.classList.toggle('hidden', !nav.voiceEnabled);
-  showToast(nav.voiceEnabled ? 'Voice guidance on' : 'Voice muted', 1600);
+// Close Layers popover on outside click
+document.addEventListener('click', (e) => {
+  if (layersOpen && !e.target.closest('#layers-popover') && !e.target.closest('#btn-layers')) {
+    setLayersOpen(false);
+  }
 });
 
 // ---------- Keyboard Driving & Shortcuts ----------
 window.addEventListener('keydown', (e) => {
-  if (document.activeElement === searchInput) return;
+  if (document.activeElement === searchInput || document.activeElement === alongInput) return;
   const k = e.key.toLowerCase();
   if (k === 'w' || e.key === 'ArrowUp') {
     nav.keys.up = true;
@@ -475,19 +1048,26 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key === ' ') {
     nav.keys.brake = true;
   } else if (k === 'c') {
-    cycleCamera();
+    const next = CAMERA_MODES[(cameraModeIdx + 1) % CAMERA_MODES.length].id;
+    setCameraModeById(next);
   } else if (k === 't') {
     setTheme(activeThemeKey === 'day' ? 'night' : 'day');
   } else if (k === 'm') {
     setSatelliteMode(!satelliteEnabled);
+  } else if (k === 'o' && nav.route) {
+    toggleOverview();
   } else if (k === 'v') {
-    toggleAvatar();
+    setAvatar(avatarMode === 'puck' ? 'car' : 'puck');
   } else if (e.key === '+' || e.key === '=') {
     zoomByFactor(0.78);
   } else if (e.key === '-' || e.key === '_') {
     zoomByFactor(1.28);
   } else if (e.key === '0') {
     setZoomScale(1.0);
+  } else if (e.key === 'Escape') {
+    if (layersOpen) setLayersOpen(false);
+    else if (uxState === 'along-route') setUxState(returnStateFromAlong);
+    else if (uxState === 'search') setUxState('explore');
   }
 });
 
@@ -500,7 +1080,7 @@ window.addEventListener('keyup', (e) => {
   else if (e.key === ' ') nav.keys.brake = false;
 });
 
-// ---------- Mouse Wheel Zoom, Pinch-to-Zoom, Drag Orbit & Tap-to-Route ----------
+// ---------- Mouse Wheel Zoom, Pinch-to-Zoom, Drag Orbit & Tap-to-Drop-Pin ----------
 let isDragging = false;
 let dragMoved = 0;
 let lastPtrX = 0;
@@ -519,8 +1099,7 @@ renderer.domElement.addEventListener(
   (e) => {
     e.preventDefault();
     const clamped = Math.max(-180, Math.min(180, e.deltaY));
-    const factor = Math.exp(clamped * 0.0014);
-    zoomByFactor(factor);
+    zoomByFactor(Math.exp(clamped * 0.0014));
   },
   { passive: false }
 );
@@ -552,9 +1131,7 @@ window.addEventListener('pointermove', (e) => {
   }
   if (activePointers.size >= 2) {
     const dist = getPinchDistance();
-    if (dist && lastPinchDist && dist > 10) {
-      zoomByFactor(lastPinchDist / dist);
-    }
+    if (dist && lastPinchDist && dist > 10) zoomByFactor(lastPinchDist / dist);
     lastPinchDist = dist;
     return;
   }
@@ -566,17 +1143,16 @@ window.addEventListener('pointermove', (e) => {
   dragMoved += Math.hypot(dx, dy);
   userYawOffset -= dx * 0.0055;
   userPitchOffset = Math.max(-0.2, Math.min(0.65, userPitchOffset + dy * 0.004));
+  updateRecenterVisibility();
 });
 
 function handlePointerEnd(e) {
   activePointers.delete(e.pointerId);
-  if (activePointers.size < 2) {
-    lastPinchDist = null;
-  }
+  if (activePointers.size < 2) lastPinchDist = null;
   if (!isDragging) return;
   isDragging = false;
 
-  if (!wasPinching && dragMoved < 6 && e.target === renderer.domElement) {
+  if (!wasPinching && dragMoved < 6 && e.target === renderer.domElement && uxState === 'explore') {
     const ndc = new THREE.Vector2(
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1
@@ -587,7 +1163,7 @@ function handlePointerEnd(e) {
       const dist = Math.hypot(hit.x - nav.x, hit.z - nav.z);
       if (dist > 25 && dist < 3500) {
         const { lat, lon } = projection.xzToLatLon(hit.x, hit.z);
-        navigateTo(lat, lon, 'Dropped Pin');
+        previewRouteTo(lat, lon, 'Dropped Pin', `${lat.toFixed(4)}, ${lon.toFixed(4)}`);
       }
     }
   }
@@ -596,14 +1172,17 @@ function handlePointerEnd(e) {
 window.addEventListener('pointerup', handlePointerEnd);
 window.addEventListener('pointercancel', handlePointerEnd);
 
-// ---------- Apple / Google Maps 3D Navigation Camera with Smooth Zoom ----------
+// ---------- Apple / Google Maps 3D Camera (Chase + Route Overview) ----------
 const camPos = new THREE.Vector3(0, 38, 44);
 const camLook = new THREE.Vector3(0, 0, -45);
 
 function updateCamera(dt, snap = false) {
-  if (!isDragging && Math.abs(nav.speedMps) > 1.0) {
+  if (!isDragging && Math.abs(nav.speedMps) > 1.0 && !routeOverviewActive) {
     userYawOffset *= Math.pow(0.22, dt);
     userPitchOffset *= Math.pow(0.22, dt);
+    if (Math.abs(userYawOffset) < 0.02 && Math.abs(userPitchOffset) < 0.02) {
+      updateRecenterVisibility();
+    }
   }
 
   userZoomScale = snap
@@ -611,42 +1190,77 @@ function updateCamera(dt, snap = false) {
     : userZoomScale + (targetZoomScale - userZoomScale) * Math.min(1, dt * 8.5);
   const zScale = userZoomScale;
 
-  // Dynamically extend horizon fog when zoomed out so wide city views stay crystal clear
-  const fogBoost = Math.max(1.0, zScale * 0.85);
-  scene.fog.near = activeTheme.fogNear * fogBoost;
-  scene.fog.far = activeTheme.fogFar * fogBoost;
-
-  const mode = CAMERA_MODES[cameraModeIdx].id;
-  const heading = nav.heading + userYawOffset;
-  const fwdX = Math.sin(heading);
-  const fwdZ = -Math.cos(heading);
-
   const desiredPos = new THREE.Vector3();
   const desiredLook = new THREE.Vector3();
-  let targetFov = 50;
+  let targetFov = 48;
 
-  if (mode === 'chase') {
-    const speedZoom = Math.min(nav.speedMps / 28, 1);
-    const backDist = (52 + speedZoom * 10) * zScale;
-    const height = (46 + userPitchOffset * 34 + speedZoom * 8) * Math.pow(zScale, 1.08);
-    const lookAhead = 28 * Math.min(2.2, 0.5 + 0.5 * zScale);
-    desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * lookAhead, 0, nav.z + fwdZ * lookAhead);
-    targetFov = 48 + speedZoom * 4;
-  } else if (mode === 'drone') {
-    const backDist = 28 * zScale;
-    const height = (115 + userPitchOffset * 45) * zScale;
-    const lookAhead = 26 * Math.min(2.2, 0.5 + 0.5 * zScale);
-    desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * lookAhead, 0, nav.z + fwdZ * lookAhead);
+  if (routeOverviewActive && nav.route && nav.route.points.length >= 2) {
+    // Exact trigonometric FOV framing so origin, entire blue route & destination pin fit cleanly above bottom sheet
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const p of nav.route.points) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    const cx = (minX + maxX) * 0.5;
+    const cz = (minZ + maxZ) * 0.5;
+    const spanX = Math.max(180, maxX - minX);
+    const spanZ = Math.max(220, maxZ - minZ);
+    const halfTanV = Math.tan((46 * Math.PI) / 360);
+    const altZ = (spanZ * 1.72) / (2 * halfTanV);
+    const altX = (spanX * 1.48) / (2 * halfTanV * Math.max(0.45, camera.aspect));
+    const alt = Math.min(2500, Math.max(260, altZ, altX) * zScale);
+    const back = alt * 0.24;
+    desiredPos.set(cx + Math.sin(userYawOffset) * back, alt, cz + Math.cos(userYawOffset) * back + spanZ * 0.14);
+    desiredLook.set(cx, 0, cz + spanZ * 0.12);
     targetFov = 46;
+    const fogMult = Math.max(3.2, alt / 95);
+    scene.fog.near = activeTheme.fogNear * fogMult;
+    scene.fog.far = activeTheme.fogFar * fogMult;
+    world.setFogRange(scene.fog.near, scene.fog.far);
   } else {
-    const backDist = 18 * zScale;
-    const height = (12 + userPitchOffset * 18) * zScale;
-    const lookAhead = 36 * Math.min(2.0, 0.6 + 0.4 * zScale);
-    desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * lookAhead, 2, nav.z + fwdZ * lookAhead);
-    targetFov = 56;
+    const mode = CAMERA_MODES[cameraModeIdx].id;
+    const heading = nav.heading + userYawOffset;
+    const fwdX = Math.sin(heading);
+    const fwdZ = -Math.cos(heading);
+    const speedRatio = Math.min(1, Math.abs(nav.speedMps) / 28);
+    const isIdleExplore = !nav.route && (uxState === 'explore' || uxState === 'search');
+
+    const fogBoost = Math.max(1.0, zScale * (isIdleExplore ? 1.35 : 0.92));
+    scene.fog.near = activeTheme.fogNear * fogBoost;
+    scene.fog.far = activeTheme.fogFar * fogBoost;
+    world.setFogRange(scene.fog.near, scene.fog.far);
+
+    if (isIdleExplore && mode === 'chase') {
+      // Apple/Google Maps Explore mode: elevated 3D neighborhood vista so surrounding streets & blocks breathe cleanly
+      const backDist = 66 * zScale;
+      const height = (96 + userPitchOffset * 40) * zScale;
+      const lookAhead = 14 * zScale;
+      desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
+      desiredLook.set(nav.x + fwdX * lookAhead, 0, nav.z + fwdZ * lookAhead);
+      targetFov = 46;
+    } else if (mode === 'chase') {
+      // Active driving 3D follow: keeps GPS puck cleanly positioned above the bottom arrival pill
+      const backDist = (36 + speedRatio * 10) * zScale;
+      const height = (30 + speedRatio * 6 + userPitchOffset * 28) * zScale;
+      const lookAhead = (29 + speedRatio * 14) * Math.min(2.0, 0.58 + 0.42 * zScale);
+      desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
+      desiredLook.set(nav.x + fwdX * lookAhead, 2.0, nav.z + fwdZ * lookAhead);
+      targetFov = 47 + speedRatio * 4;
+    } else if (mode === 'drone') {
+      const height = 175 * zScale;
+      desiredPos.set(nav.x - fwdX * 14 * zScale, height, nav.z - fwdZ * 14 * zScale);
+      desiredLook.set(nav.x + fwdX * 12 * zScale, 0, nav.z + fwdZ * 12 * zScale);
+      targetFov = 48;
+    } else {
+      const backDist = 18.5 * zScale;
+      const height = (10.2 + userPitchOffset * 12) * zScale;
+      const lookAhead = 30 * Math.min(2.0, 0.6 + 0.4 * zScale);
+      desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
+      desiredLook.set(nav.x + fwdX * lookAhead, 2, nav.z + fwdZ * lookAhead);
+      targetFov = 55;
+    }
   }
 
   const lerpFactor = snap ? 1 : Math.min(1, dt * 6.0);
@@ -670,7 +1284,7 @@ window.NavBridge = {
       world.reset();
       satellite.reset();
       nav.reprojectRoute();
-      if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps);
+      if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps, nav.route.stops);
     }
     gpsDot.classList.add('live');
     locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
@@ -685,28 +1299,13 @@ window.NavBridge = {
     setZoomScale(Number(scale) || 1.0);
   },
   setDestination(lat, lon, label) {
-    return navigateTo(lat, lon, label || 'Destination');
+    return previewRouteTo(lat, lon, label || 'Destination', '', { autoStart: true });
+  },
+  cancelNavigation() {
+    cancelNavigation(true);
   },
   setCamera(modeName) {
-    const idx = CAMERA_MODES.findIndex((m) => m.id === modeName);
-    if (idx >= 0) {
-      cameraModeIdx = idx;
-      btnCamera.textContent = CAMERA_MODES[idx].label;
-    }
-  },
-  setDriveMode(mode) {
-    setDriveMode(mode);
-  },
-  setAvatar(mode) {
-    avatarMode = mode === 'car' ? 'car' : 'puck';
-    vehicle.setAvatarMode(avatarMode);
-  },
-  setPaused(paused) {
-    renderPaused = Boolean(paused);
-    if (!renderPaused) {
-      lastTime = performance.now();
-      requestAnimationFrame(animate);
-    }
+    setCameraModeById(modeName);
   },
 };
 
@@ -716,23 +1315,27 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// ---------- Adaptive Frame-Paced Render Loop ----------
+// ---------- Render Loop ----------
 let lastTime = performance.now();
-let minimapAccum = 0;
 let fpsFrames = 0;
 let fpsAccum = 0;
 let firstCameraSnap = true;
+let snapshotFrames = 0;
 let renderPaused = false;
 
-let totalFramesRendered = 0;
+window.__setPaused = (paused) => {
+  renderPaused = Boolean(paused);
+  if (!renderPaused) {
+    lastTime = performance.now();
+    requestAnimationFrame(animate);
+  }
+};
 
 function scheduleNextFrame(renderDurationMs) {
-  totalFramesRendered++;
-  const minSnapFrames = snapshotMode === 'sat' ? 24 : 14;
-  const minTiles = snapshotMode === 'interchange' ? 1 : 9;
-  const loaded = snapshotMode === 'interchange' ? world._countLoadedTiles() : world.tiles.size;
-  if (snapshotMode && totalFramesRendered >= minSnapFrames && loaded >= minTiles && world.pendingBuilds.length === 0 && nav.route) {
+  const minTiles = snapshotMode === 'interchange' ? 1 : 2;
+  if (snapshotMode && world._countLoadedTiles() >= minTiles && ++snapshotFrames >= 4) {
     renderPaused = true;
+    window.__snapshotReady = true;
     document.body.dataset.snapshotReady = 'true';
     return;
   }
@@ -772,16 +1375,11 @@ function animate(now) {
   skyDome.position.set(nav.x, 0, nav.z);
   world.update(elapsedSec);
 
-  sunLight.position.set(
-    nav.x + activeTheme.sunPos[0],
-    activeTheme.sunPos[1],
-    nav.z + activeTheme.sunPos[2]
-  );
+  sunLight.position.set(nav.x + activeTheme.sunPos[0], activeTheme.sunPos[1], nav.z + activeTheme.sunPos[2]);
   sunLight.target.position.set(nav.x, 0, nav.z);
 
   world.updateAround(nav.lat, nav.lon, nav.x, nav.z);
   satellite.updateAround(nav.lat, nav.lon);
-  const roads = world.getMinimapRoads();
 
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
   routeRenderer.update(elapsedSec, nav.routeProgressDist);
@@ -791,16 +1389,14 @@ function animate(now) {
   renderer.render(scene, camera);
   labelOverlay.render(camera, world.getStreetLabels(), nav.x, nav.z, activeTheme, nav.route);
 
-  // Update Material 3 HUD readouts
+  // Speedometer: cleanly shown during active driving or whenever moving
   const mph = Math.round(hud.speedMps * 2.23694);
   speedValue.textContent = String(mph);
+  const showSpeed = uxState === 'navigating' || uxState === 'along-route' || mph > 0;
+  speedCircle.classList.toggle('hidden', !showSpeed);
 
-  if (hud.hasRoute) {
-    navBannerWrap.classList.remove('hidden');
-    tripEtaGroup.classList.remove('hidden');
-    tripDivider.classList.remove('hidden');
-    btnClearRoute.classList.remove('hidden');
-
+  // Update Active Navigation Turn Card & Arrival Bar readouts
+  if (hud.hasRoute && hud.isNavigating) {
     const shortRoad = (hud.roadName || hud.destLabel || '')
       .replace(/\bStreet\b/g, 'St')
       .replace(/\bAvenue\b/g, 'Ave')
@@ -821,20 +1417,10 @@ function animate(now) {
       thenPill.classList.add('hidden');
     }
 
-    etaValue.textContent = hud.arrived ? '0 min' : formatDuration(hud.remainingSec);
-    remDistValue.textContent = hud.arrived ? '0 ft' : formatDistance(hud.remainingDist);
-    arrivalClock.textContent = formatArrivalClock(hud.remainingSec);
-  } else {
-    navBannerWrap.classList.add('hidden');
-    tripEtaGroup.classList.add('hidden');
-    tripDivider.classList.add('hidden');
-    btnClearRoute.classList.add('hidden');
-  }
-
-  minimapAccum += dt;
-  if (minimapAccum > 0.1) {
-    minimapAccum = 0;
-    minimap.render(nav.x, nav.z, nav.heading, roads, nav.route, activeTheme);
+    etaValue.textContent = hud.arrived ? 'Arrived' : formatDuration(hud.remainingSec);
+    remDistValue.textContent = hud.arrived ? hud.destLabel : formatDistance(hud.remainingDist);
+    arrivalClock.textContent = hud.arrived ? 'Done' : formatArrivalClock(hud.remainingSec);
+    btnEndNav.textContent = hud.arrived ? 'Done' : 'End';
   }
 
   const renderMs = performance.now() - frameStart;
@@ -843,9 +1429,9 @@ function animate(now) {
 
 // ---------- Boot Sequence ----------
 async function boot() {
-  themeIconMoon.classList.toggle('hidden', activeThemeKey === 'night');
-  themeIconSun.classList.toggle('hidden', activeThemeKey === 'day');
-  btnCamera.textContent = CAMERA_MODES[cameraModeIdx].label;
+  setTheme(activeThemeKey);
+  setCameraModeById(CAMERA_MODES[cameraModeIdx].id);
+
   const startPreset =
     snapshotMode === 'waterfront'
       ? PRESET_CITIES.sfWaterfront
@@ -854,29 +1440,77 @@ async function boot() {
         : snapshotMode === 'interchange'
           ? PRESET_CITIES.seattleInterchange
           : PRESET_CITIES.sf;
+
   await teleportTo(startPreset.lat, startPreset.lon, startPreset.label, false);
   if (snapshotMode === 'sat') {
     setSatelliteMode(true, true);
   }
   requestAnimationFrame(animate);
 
-  let alreadyGranted = false;
-  if (!snapshotMode) {
-    try {
-      if (navigator.permissions?.query) {
-        const st = await navigator.permissions.query({ name: 'geolocation' });
-        alreadyGranted = st.state === 'granted';
-      }
-    } catch {
-      alreadyGranted = false;
+  // Deterministic UX snapshot presets for visual & interactive auditing
+  if (snapshotMode) {
+    if (snapshotMode === 'ux-explore') {
+      setUxState('explore');
+      firstCameraSnap = true;
+      return;
     }
+    if (snapshotMode === 'ux-search') {
+      openSearchSheet();
+      firstCameraSnap = true;
+      return;
+    }
+    if (snapshotMode === 'ux-preview') {
+      await previewRouteTo(startPreset.destLat, startPreset.destLon, startPreset.destName, 'Telegraph Hill, San Francisco', {
+        autoStart: false,
+      });
+      firstCameraSnap = true;
+      return;
+    }
+    if (snapshotMode === 'ux-along') {
+      await previewRouteTo(startPreset.destLat, startPreset.destLon, startPreset.destName, '', { autoStart: true });
+      openSearchAlongRoute('coffee', 'coffee');
+      firstCameraSnap = true;
+      return;
+    }
+    if (snapshotMode === 'ux-layers') {
+      setUxState('explore');
+      setLayersOpen(true);
+      firstCameraSnap = true;
+      return;
+    }
+    if (snapshotMode === 'ux-steps') {
+      await previewRouteTo(startPreset.destLat, startPreset.destLon, startPreset.destName, '', { autoStart: true });
+      setStepsOpen(true);
+      firstCameraSnap = true;
+      return;
+    }
+    if (snapshotMode === 'ux-drawer') {
+      await previewRouteTo(startPreset.destLat, startPreset.destLon, startPreset.destName, '', { autoStart: true });
+      setDrawerOpen(true);
+      firstCameraSnap = true;
+      return;
+    }
+    // Standard visual snapshots (day, night, interchange, etc.): active navigation view
+    await previewRouteTo(startPreset.destLat, startPreset.destLon, startPreset.destName, '', { autoStart: true });
+    firstCameraSnap = true;
+    return;
+  }
+
+  // Normal live boot: silently lock onto GPS if already granted, otherwise start in clean Explore mode!
+  let alreadyGranted = false;
+  try {
+    if (navigator.permissions?.query) {
+      const st = await navigator.permissions.query({ name: 'geolocation' });
+      alreadyGranted = st.state === 'granted';
+    }
+  } catch {
+    alreadyGranted = false;
   }
 
   if (alreadyGranted) {
-    const gotGps = await useMyCurrentLocation(true);
-    if (gotGps) return;
+    await useMyCurrentLocation(true);
   }
-  await navigateTo(startPreset.destLat, startPreset.destLon, startPreset.destName);
+  setUxState('explore');
   firstCameraSnap = true;
 }
 

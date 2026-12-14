@@ -77,6 +77,8 @@ export class RouteRenderer {
     this.ribbonMesh = null;
     this.jointMesh = null;
     this.turnMarkers = [];
+    this.stopPins = [];
+    this.candidatePins = [];
     this.pinGroup = null;
   }
 
@@ -91,6 +93,27 @@ export class RouteRenderer {
     if (this.pinGroup) {
       this.pinGroup.userData.pinMat.color.setHex(theme.pinColor);
       this.pinGroup.userData.dotMat.color.setHex(theme.pinInner);
+    }
+  }
+
+  clearCandidatePins() {
+    for (const p of this.candidatePins) {
+      this.group.remove(p);
+      p.traverse((c) => {
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) c.material.dispose();
+      });
+    }
+    this.candidatePins = [];
+  }
+
+  setCandidatePins(candidates = []) {
+    this.clearCandidatePins();
+    for (const c of candidates) {
+      if (!Number.isFinite(c.x) || !Number.isFinite(c.z)) continue;
+      const pin = this._createMiniPin(c.x, c.z, 0x0ea5e9, 0.78);
+      this.group.add(pin);
+      this.candidatePins.push(pin);
     }
   }
 
@@ -114,6 +137,15 @@ export class RouteRenderer {
       });
     }
     this.turnMarkers = [];
+    for (const p of this.stopPins) {
+      this.group.remove(p);
+      p.traverse((c) => {
+        if (c.geometry) c.geometry.dispose();
+        if (c.material) c.material.dispose();
+      });
+    }
+    this.stopPins = [];
+    this.clearCandidatePins();
     if (this.pinGroup) {
       this.group.remove(this.pinGroup);
       this.pinGroup.traverse((c) => {
@@ -124,14 +156,59 @@ export class RouteRenderer {
     }
   }
 
-  setRoute(pointsXZ, maneuvers = []) {
+  setRoute(pointsXZ, maneuvers = [], stops = []) {
     this.clear();
     if (!pointsXZ || pointsXZ.length < 2) return;
 
     this._buildRibbon(pointsXZ);
     this._buildTurnArrows(maneuvers);
+    for (const st of stops) {
+      if (Number.isFinite(st.x) && Number.isFinite(st.z)) {
+        const pin = this._createMiniPin(st.x, st.z, 0xf59e0b, 0.92);
+        this.group.add(pin);
+        this.stopPins.push(pin);
+      }
+    }
     const end = pointsXZ[pointsXZ.length - 1];
     this._buildGooglePin(end.x, end.z);
+  }
+
+  _createMiniPin(x, z, hexColor, scale = 0.85) {
+    const g = new THREE.Group();
+    const pinMat = new THREE.MeshPhysicalMaterial({
+      color: hexColor,
+      roughness: 0.22,
+      metalness: 0.08,
+      clearcoat: 0.9,
+      clearcoatRoughness: 0.14,
+    });
+    const dotMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 });
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(1.7 * scale, 2.3 * scale, 24),
+      new THREE.MeshBasicMaterial({ color: hexColor, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.45;
+    g.add(ring);
+
+    const cone = new THREE.Mesh(new THREE.ConeGeometry(2.2 * scale, 5.2 * scale, 20), pinMat);
+    cone.rotation.x = Math.PI;
+    cone.position.y = 3.5 * scale;
+    g.add(cone);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(2.55 * scale, 20, 16), pinMat);
+    head.position.y = 6.9 * scale;
+    g.add(head);
+
+    const dot = new THREE.Mesh(new THREE.CylinderGeometry(0.95 * scale, 0.95 * scale, 5.2 * scale, 16), dotMat);
+    dot.rotation.x = Math.PI / 2;
+    dot.position.y = 6.9 * scale;
+    g.add(dot);
+
+    g.position.set(x, 0, z);
+    g.renderOrder = 8;
+    return g;
   }
 
   _smoothRoutePoints(rawPts) {

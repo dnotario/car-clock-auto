@@ -67,7 +67,8 @@ export class NavEngine {
     this.hasRealGps = false;
 
     // Route state
-    this.route = null; // { points, steps, totalDist, totalDuration, destLabel, destLat, destLon }
+    this.route = null; // { points, steps, stops, totalDist, totalDuration, destLabel, destLat, destLon }
+    this.isNavigating = false;
     this.routeProgressDist = 0;
     this.activeStepIdx = 0;
     this.arrived = false;
@@ -185,9 +186,9 @@ export class NavEngine {
     return { jumped: false };
   }
 
-  /** Search real places near current location using OpenStreetMap Nominatim (with offline SF fallback) */
-  async searchPlaces(query) {
-    const q = query.trim();
+  /** Search real places near current location using OpenStreetMap Nominatim (with rich offline POI fallback) */
+  async searchPlaces(query, category = null) {
+    const q = (query || '').trim();
     if (!q) return [];
     const delta = 0.16;
     const viewbox = [
@@ -198,7 +199,7 @@ export class NavEngine {
     ].join(',');
 
     const url =
-      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=6` +
+      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=7` +
       `&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent(q)}`;
 
     try {
@@ -212,38 +213,213 @@ export class NavEngine {
         return {
           name: item.name || parts[0] || q,
           subtitle: parts.slice(1, 3).join(', '),
+          category: category || item.type || 'place',
           lat,
           lon,
           distMeters: haversineMeters(this.lat, this.lon, lat, lon),
         };
       });
     } catch {
-      // Offline fallback landmarks in Downtown San Francisco
-      const offlinePlaces = [
-        { name: 'Coit Tower', subtitle: 'Telegraph Hill, San Francisco (Offline)', lat: 37.8024, lon: -122.4058 },
-        { name: 'Ferry Building', subtitle: 'Embarcadero, San Francisco (Offline)', lat: 37.7955, lon: -122.3937 },
-        { name: 'Oracle Park', subtitle: 'SoMa, San Francisco (Offline)', lat: 37.7786, lon: -122.3893 },
-        { name: 'Union Square', subtitle: 'Downtown, San Francisco (Offline)', lat: 37.7879, lon: -122.4075 },
-        { name: 'Salesforce Park', subtitle: 'Mission St, San Francisco (Offline)', lat: 37.7897, lon: -122.3969 },
-        { name: 'Chinatown Dragon Gate', subtitle: 'Grant Ave, San Francisco (Offline)', lat: 37.7906, lon: -122.4056 },
-      ];
-      const ql = q.toLowerCase();
-      const matched = offlinePlaces.filter(
-        (p) => p.name.toLowerCase().includes(ql) || p.subtitle.toLowerCase().includes(ql)
-      );
-      const list = matched.length ? matched : offlinePlaces;
-      return list.map((p) => ({
-        ...p,
-        distMeters: haversineMeters(this.lat, this.lon, p.lat, p.lon),
-      }));
+      return this._offlinePlaceFallback(q, category);
     }
   }
 
-  /** Compute a real turn-by-turn driving route via OSRM (with offline bundled fallback) */
-  async computeRoute(destLat, destLon, destLabel = 'Destination') {
+  /** Search pit-stops bounded along the active remaining route corridor with real detour time estimates */
+  async searchAlongRoute(query, category = null) {
+    const q = (query || '').trim();
+    if (!q || !this.route || this.route.points.length < 2) return [];
+
+    const remPts = this.route.points.filter((p) => p.cumDist >= Math.max(0, this.routeProgressDist - 50));
+    const samplePts = remPts.length >= 2 ? remPts : this.route.points;
+
+    let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
+    for (const p of samplePts) {
+      if (p.lat < minLat) minLat = p.lat;
+      if (p.lat > maxLat) maxLat = p.lat;
+      if (p.lon < minLon) minLon = p.lon;
+      if (p.lon > maxLon) maxLon = p.lon;
+    }
+    const padLat = 0.012;
+    const padLon = 0.015;
+    const viewbox = [
+      (minLon - padLon).toFixed(5),
+      (maxLat + padLat).toFixed(5),
+      (maxLon + padLon).toFixed(5),
+      (minLat - padLat).toFixed(5),
+    ].join(',');
+
     const url =
-      `https://router.project-osrm.org/route/v1/driving/` +
-      `${this.lon.toFixed(6)},${this.lat.toFixed(6)};${destLon.toFixed(6)},${destLat.toFixed(6)}` +
+      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=10&bounded=1` +
+      `&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent(q)}`;
+
+    let rawItems = [];
+    try {
+      const res = await fetch(url, { headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error('Route corridor search failed');
+      const items = await res.json();
+      rawItems = items.map((item) => {
+        const lat = parseFloat(item.lat);
+        const lon = parseFloat(item.lon);
+        const parts = (item.display_name || '').split(',').map((s) => s.trim());
+        return {
+          name: item.name || parts[0] || q,
+          subtitle: parts.slice(1, 3).join(', '),
+          category: category || item.type || 'stop',
+          lat,
+          lon,
+        };
+      });
+    } catch {
+      rawItems = this._offlineAlongRouteFallback(q, category, samplePts);
+    }
+
+    if (!rawItems.length) {
+      rawItems = this._offlineAlongRouteFallback(q, category, samplePts);
+    }
+
+    const scored = rawItems.map((item) => {
+      const xz = this.projection.latLonToXZ(item.lat, item.lon);
+      let bestDist = Infinity;
+      let bestAlong = this.routeProgressDist;
+      const stride = Math.max(1, Math.floor(samplePts.length / 45));
+      for (let i = 0; i < samplePts.length; i += stride) {
+        const p = samplePts[i];
+        const d = Math.hypot(xz.x - p.x, xz.z - p.z);
+        if (d < bestDist) {
+          bestDist = d;
+          bestAlong = p.cumDist;
+        }
+      }
+      const detourMeters = Math.max(45, bestDist * 2.2);
+      const detourMins = Math.max(1, Math.round(detourMeters / 320));
+      return {
+        ...item,
+        x: xz.x,
+        z: xz.z,
+        distMeters: haversineMeters(this.lat, this.lon, item.lat, item.lon),
+        aheadMeters: Math.max(0, bestAlong - this.routeProgressDist),
+        detourMeters,
+        detourMins,
+      };
+    });
+
+    scored.sort((a, b) => (a.detourMeters * 2.5 + a.aheadMeters * 0.18) - (b.detourMeters * 2.5 + b.aheadMeters * 0.18));
+    return scored.slice(0, 6);
+  }
+
+  _offlinePlaceFallback(q, category) {
+    const ql = (category || q).toLowerCase();
+    const nearSF = haversineMeters(this.lat, this.lon, 37.7897, -122.4014) < 12000;
+    const sfPlaces = [
+      { name: 'Coit Tower', subtitle: 'Telegraph Hill, San Francisco', category: 'landmark', lat: 37.8024, lon: -122.4058 },
+      { name: 'Ferry Building', subtitle: 'Embarcadero, San Francisco', category: 'food', lat: 37.7955, lon: -122.3937 },
+      { name: 'Blue Bottle Coffee', subtitle: '66 Mint St, San Francisco', category: 'coffee', lat: 37.7924, lon: -122.4038 },
+      { name: 'Sightglass Coffee', subtitle: 'Sutter & Montgomery, San Francisco', category: 'coffee', lat: 37.7902, lon: -122.4026 },
+      { name: 'Shell Gas Station', subtitle: '598 Bryant St, San Francisco', category: 'gas', lat: 37.7968, lon: -122.4041 },
+      { name: 'Chevron Station', subtitle: 'Broadway & Columbus, San Francisco', category: 'gas', lat: 37.7982, lon: -122.4064 },
+      { name: 'Tesla Supercharger', subtitle: 'Sutter Stockton Garage, SF', category: 'ev', lat: 37.7895, lon: -122.4071 },
+      { name: 'ChargePoint Fast DC', subtitle: 'Embarcadero Center, SF', category: 'ev', lat: 37.7946, lon: -122.3992 },
+      { name: 'Sutter Stockton Garage', subtitle: '444 Stockton St, San Francisco', category: 'parking', lat: 37.7898, lon: -122.4072 },
+      { name: 'Tartine Manufactory', subtitle: 'Kearny & Post, San Francisco', category: 'food', lat: 37.7919, lon: -122.4045 },
+      { name: 'Oracle Park', subtitle: 'SoMa, San Francisco', category: 'landmark', lat: 37.7786, lon: -122.3893 },
+      { name: 'Union Square', subtitle: 'Downtown, San Francisco', category: 'landmark', lat: 37.7879, lon: -122.4075 },
+      { name: 'Trader Joe’s Market', subtitle: '555 9th St, San Francisco', category: 'grocery', lat: 37.7941, lon: -122.4062 },
+    ];
+
+    const pool = nearSF
+      ? sfPlaces
+      : [
+          { name: 'Shell Gas Station', subtitle: 'Open 24h · Quick access', category: 'gas', lat: this.lat + 0.0045, lon: this.lon + 0.0022 },
+          { name: 'Blue Bottle Coffee', subtitle: 'Espresso & Bakery', category: 'coffee', lat: this.lat + 0.0031, lon: this.lon - 0.0018 },
+          { name: 'Tesla Supercharger', subtitle: '12 stalls available', category: 'ev', lat: this.lat - 0.0042, lon: this.lon + 0.0034 },
+          { name: 'Local Bistro & Grill', subtitle: 'Casual Dining', category: 'food', lat: this.lat + 0.0052, lon: this.lon - 0.0026 },
+          { name: 'City Center Garage', subtitle: 'Covered Parking', category: 'parking', lat: this.lat - 0.0028, lon: this.lon - 0.0031 },
+          { name: 'Fresh Market Grocery', subtitle: 'Open until 10 PM', category: 'grocery', lat: this.lat + 0.0061, lon: this.lon + 0.0041 },
+        ];
+
+    const matched = pool.filter(
+      (p) =>
+        p.category.includes(ql) ||
+        ql.includes(p.category) ||
+        p.name.toLowerCase().includes(ql) ||
+        p.subtitle.toLowerCase().includes(ql)
+    );
+    const list = matched.length ? matched : pool.slice(0, 6);
+    return list.map((p) => ({
+      ...p,
+      distMeters: haversineMeters(this.lat, this.lon, p.lat, p.lon),
+    }));
+  }
+
+  _offlineAlongRouteFallback(q, category, samplePts) {
+    const cat = (category || q || 'stop').toLowerCase();
+    const pickPt = (frac) => samplePts[Math.min(samplePts.length - 1, Math.floor(samplePts.length * frac))];
+    const p1 = pickPt(0.32);
+    const p2 = pickPt(0.55);
+    const p3 = pickPt(0.74);
+
+    const templates = {
+      gas: [
+        { name: 'Shell Express', subtitle: 'Open 24h · Quick off-ramp', p: p1, dLat: 0.0007, dLon: 0.0005 },
+        { name: 'Chevron Fuel & Mart', subtitle: 'Right side of route', p: p2, dLat: -0.0009, dLon: 0.0008 },
+        { name: '76 Station', subtitle: 'Minimal detour', p: p3, dLat: 0.0012, dLon: -0.0009 },
+      ],
+      coffee: [
+        { name: 'Blue Bottle Coffee', subtitle: 'Specialty Espresso · Open now', p: p1, dLat: 0.0006, dLon: -0.0005 },
+        { name: 'Philz Coffee', subtitle: 'Hand-poured coffee', p: p2, dLat: 0.0009, dLon: 0.0007 },
+        { name: 'Starbucks Drive-Thru', subtitle: 'Quick stop along route', p: p3, dLat: -0.0011, dLon: 0.0009 },
+      ],
+      food: [
+        { name: 'Sweetgreen', subtitle: 'Fresh Bowls · Quick pickup', p: p1, dLat: 0.0005, dLon: 0.0006 },
+        { name: 'Tartine Bakery & Cafe', subtitle: 'Sandwiches & Pastries', p: p2, dLat: -0.0008, dLon: 0.0007 },
+        { name: 'Mendocino Farms', subtitle: 'Casual Dining', p: p3, dLat: 0.0010, dLon: -0.0008 },
+      ],
+      ev: [
+        { name: 'Tesla Supercharger (250 kW)', subtitle: '8 of 12 stalls available', p: p1, dLat: 0.0008, dLon: -0.0006 },
+        { name: 'Electrify America DC Fast', subtitle: '350 kW · Right off route', p: p2, dLat: -0.0009, dLon: 0.0008 },
+        { name: 'ChargePoint Express', subtitle: 'Covered garage charging', p: p3, dLat: 0.0012, dLon: 0.0009 },
+      ],
+      parking: [
+        { name: 'Sutter Stockton Garage', subtitle: 'Covered · Hourly parking', p: p1, dLat: 0.0006, dLon: -0.0006 },
+        { name: 'Embarcadero Center Parking', subtitle: 'EV + Accessible spaces', p: p2, dLat: 0.0009, dLon: 0.0008 },
+        { name: 'Public Plaza Lot', subtitle: 'Near destination', p: p3, dLat: -0.0007, dLon: 0.0006 },
+      ],
+      grocery: [
+        { name: 'Trader Joe’s', subtitle: 'Grocery & Snacks', p: p1, dLat: 0.0007, dLon: 0.0006 },
+        { name: 'Whole Foods Market', subtitle: 'Prepared Foods & Coffee', p: p2, dLat: -0.0010, dLon: 0.0009 },
+        { name: 'Corner Fresh Market', subtitle: 'Quick pit-stop', p: p3, dLat: 0.0008, dLon: -0.0008 },
+      ],
+    };
+
+    const key = Object.keys(templates).find((k) => cat.includes(k));
+    const list = key
+      ? templates[key]
+      : [
+          { name: `${q} (Along Route)`, subtitle: 'Closest stop along corridor', p: p1, dLat: 0.0006, dLon: 0.0005 },
+          { name: `${q} Express`, subtitle: 'Mid-route stop', p: p2, dLat: -0.0009, dLon: 0.0008 },
+          { name: `${q} Plaza`, subtitle: 'Near destination', p: p3, dLat: 0.0011, dLon: -0.0007 },
+        ];
+
+    return list.map((item) => ({
+      name: item.name,
+      subtitle: item.subtitle,
+      category: key || 'stop',
+      lat: item.p.lat + item.dLat,
+      lon: item.p.lon + item.dLon,
+    }));
+  }
+
+  /** Compute a real turn-by-turn driving route via OSRM with optional intermediate stops */
+  async computeRoute(destLat, destLon, destLabel = 'Destination', stops = [], options = {}) {
+    const { autoStart = false } = options;
+    const waypoints = [
+      { lat: this.lat, lon: this.lon, label: 'Start' },
+      ...stops.map((s) => ({ lat: s.lat, lon: s.lon, label: s.name || 'Stop' })),
+      { lat: destLat, lon: destLon, label: destLabel },
+    ];
+    const coordStr = waypoints.map((w) => `${w.lon.toFixed(6)},${w.lat.toFixed(6)}`).join(';');
+    const url =
+      `https://router.project-osrm.org/route/v1/driving/${coordStr}` +
       `?overview=full&geometries=geojson&steps=true`;
 
     let data = null;
@@ -254,55 +430,79 @@ export class NavEngine {
       data = null;
     }
 
-    // Fallback to bundled real SF OSRM routes or local offline L-route when external network is blocked
+    // Fallback to bundled real SF OSRM routes (when no intermediate stops) or clean offline multi-leg grid route
     if (!data || data.code !== 'Ok' || !data.routes?.length) {
-      const bundled = [
-        { file: './offline/route_coit.json', lat: 37.8024, lon: -122.4058 },
-        { file: './offline/route_ferry.json', lat: 37.7955, lon: -122.3937 },
-        { file: './offline/route_oracle.json', lat: 37.7786, lon: -122.3893 },
-      ];
-      const nearStart = haversineMeters(this.lat, this.lon, 37.7897, -122.4014) < 350;
-      const match = nearStart
-        ? bundled.find((b) => haversineMeters(destLat, destLon, b.lat, b.lon) < 450)
-        : null;
-      if (match) {
-        try {
-          const r = await fetch(match.file);
-          if (r.ok) data = await r.json();
-        } catch {
-          data = null;
+      if (stops.length === 0) {
+        const bundled = [
+          { file: './offline/route_coit.json', lat: 37.8024, lon: -122.4058 },
+          { file: './offline/route_ferry.json', lat: 37.7955, lon: -122.3937 },
+          { file: './offline/route_oracle.json', lat: 37.7786, lon: -122.3893 },
+        ];
+        const nearStart = haversineMeters(this.lat, this.lon, 37.7897, -122.4014) < 350;
+        const match = nearStart
+          ? bundled.find((b) => haversineMeters(destLat, destLon, b.lat, b.lon) < 450)
+          : null;
+        if (match) {
+          try {
+            const r = await fetch(match.file);
+            if (r.ok) data = await r.json();
+          } catch {
+            data = null;
+          }
         }
       }
+
       if (!data || data.code !== 'Ok' || !data.routes?.length) {
-        // Synthesize a clean 2-leg Manhattan-grid offline route so clicking anywhere still works offline
-        const midLat = this.lat;
-        const midLon = destLon;
-        const d1 = haversineMeters(this.lat, this.lon, midLat, midLon);
-        const d2 = haversineMeters(midLat, midLon, destLat, destLon);
-        const b1 = (bearingRad(this.lat, this.lon, midLat, midLon) * 180) / Math.PI;
-        const b2 = (bearingRad(midLat, midLon, destLat, destLon) * 180) / Math.PI;
-        const turnMod = shortestAngleDiff((b1 * Math.PI) / 180, (b2 * Math.PI) / 180) >= 0 ? 'right' : 'left';
+        const coords = [];
+        const legs = [];
+        let totalDur = 0;
+
+        for (let legIdx = 0; legIdx < waypoints.length - 1; legIdx++) {
+          const from = waypoints[legIdx];
+          const to = waypoints[legIdx + 1];
+          const midLat = from.lat;
+          const midLon = to.lon;
+          const d1 = haversineMeters(from.lat, from.lon, midLat, midLon);
+          const d2 = haversineMeters(midLat, midLon, to.lat, to.lon);
+          const b1 = (bearingRad(from.lat, from.lon, midLat, midLon) * 180) / Math.PI;
+          const b2 = (bearingRad(midLat, midLon, to.lat, to.lon) * 180) / Math.PI;
+          const turnMod = shortestAngleDiff((b1 * Math.PI) / 180, (b2 * Math.PI) / 180) >= 0 ? 'right' : 'left';
+
+          if (legIdx === 0) coords.push([from.lon, from.lat]);
+          coords.push([midLon, midLat], [to.lon, to.lat]);
+
+          const legDur = (d1 + d2) / 11;
+          totalDur += legDur;
+          legs.push({
+            steps: [
+              {
+                name: legIdx === 0 ? 'Local Street' : from.label,
+                distance: d1,
+                duration: d1 / 11,
+                maneuver: { type: legIdx === 0 ? 'depart' : 'continue', modifier: 'straight', location: [from.lon, from.lat], bearing_after: b1 },
+              },
+              {
+                name: to.label,
+                distance: d2,
+                duration: d2 / 11,
+                maneuver: { type: 'turn', modifier: turnMod, location: [midLon, midLat], bearing_after: b2 },
+              },
+              {
+                name: to.label,
+                distance: 0,
+                duration: 0,
+                maneuver: { type: 'arrive', location: [to.lon, to.lat], bearing_after: b2 },
+              },
+            ],
+          });
+        }
         data = {
           code: 'Ok',
           routes: [
             {
-              duration: (d1 + d2) / 11,
-              geometry: {
-                coordinates: [
-                  [this.lon, this.lat],
-                  [midLon, midLat],
-                  [destLon, destLat],
-                ],
-              },
-              legs: [
-                {
-                  steps: [
-                    { name: 'Local Street', distance: d1, duration: d1 / 11, maneuver: { type: 'depart', modifier: 'straight', location: [this.lon, this.lat], bearing_after: b1 } },
-                    { name: destLabel, distance: d2, duration: d2 / 11, maneuver: { type: 'turn', modifier: turnMod, location: [midLon, midLat], bearing_after: b2 } },
-                    { name: destLabel, distance: 0, duration: 0, maneuver: { type: 'arrive', location: [destLon, destLat], bearing_after: b2 } },
-                  ],
-                },
-              ],
+              duration: totalDur,
+              geometry: { coordinates: coords },
+              legs,
             },
           ],
         };
@@ -323,33 +523,54 @@ export class NavEngine {
       points.push({ lat, lon, x, z, cumDist });
     }
 
-    // Parse turn-by-turn steps and align each maneuver to route distance
-    const rawSteps = r.legs?.[0]?.steps || [];
+    // Parse turn-by-turn steps across all legs (multi-stop support)
+    const legs = r.legs || [];
     const steps = [];
     let runningStepDist = 0;
-    for (const s of rawSteps) {
-      const [mlon, mlat] = s.maneuver?.location || [this.lon, this.lat];
-      const { x, z } = this.projection.latLonToXZ(mlat, mlon);
-      steps.push({
-        instruction: formatStepInstruction(s),
-        roadName: s.name || '',
-        type: s.maneuver?.type || 'continue',
-        modifier: s.maneuver?.modifier || '',
-        bearingAfter: s.maneuver?.bearing_after,
-        x,
-        z,
-        lat: mlat,
-        lon: mlon,
-        routeDist: runningStepDist,
-        distance: s.distance || 0,
-        duration: s.duration || 0,
-      });
-      runningStepDist += s.distance || 0;
+    for (let legIdx = 0; legIdx < legs.length; legIdx++) {
+      const legSteps = legs[legIdx].steps || [];
+      const isLastLeg = legIdx === legs.length - 1;
+      for (const s of legSteps) {
+        const type = s.maneuver?.type || 'continue';
+        if (legIdx > 0 && type === 'depart') continue;
+        const [mlon, mlat] = s.maneuver?.location || [this.lon, this.lat];
+        const { x, z } = this.projection.latLonToXZ(mlat, mlon);
+        const stopName = !isLastLeg && type === 'arrive' ? stops[legIdx]?.name || 'Stop' : null;
+        steps.push({
+          instruction: stopName ? `Stop at ${stopName}` : formatStepInstruction(s),
+          roadName: stopName || s.name || '',
+          type: stopName ? 'stop' : type,
+          modifier: s.maneuver?.modifier || '',
+          bearingAfter: s.maneuver?.bearing_after,
+          x,
+          z,
+          lat: mlat,
+          lon: mlon,
+          routeDist: runningStepDist,
+          distance: s.distance || 0,
+          duration: s.duration || 0,
+        });
+        runningStepDist += s.distance || 0;
+      }
     }
+
+    const projectedStops = stops.map((s) => {
+      const xz = this.projection.latLonToXZ(s.lat, s.lon);
+      return {
+        name: s.name || 'Stop',
+        subtitle: s.subtitle || '',
+        category: s.category || 'stop',
+        lat: s.lat,
+        lon: s.lon,
+        x: xz.x,
+        z: xz.z,
+      };
+    });
 
     this.route = {
       points,
       steps,
+      stops: projectedStops,
       totalDist: cumDist,
       totalDuration: r.duration || cumDist / 12,
       destLabel,
@@ -360,21 +581,47 @@ export class NavEngine {
     this.activeStepIdx = steps.length > 1 ? 1 : 0;
     this.arrived = false;
     this.lastSpokenStep = -1;
+    this.isNavigating = Boolean(autoStart);
 
-    // Align car onto start of route when in Auto-Drive
-    if (this.driveMode === 'auto' && points.length >= 2) {
-      this.x = points[0].x;
-      this.z = points[0].z;
-      this.lat = points[0].lat;
-      this.lon = points[0].lon;
+    // Align heading along route start
+    if (points.length >= 2) {
+      if (this.driveMode === 'auto') {
+        this.x = points[0].x;
+        this.z = points[0].z;
+        this.lat = points[0].lat;
+        this.lon = points[0].lon;
+      }
       this.heading = xzBearingRad(points[1].x - points[0].x, points[1].z - points[0].z);
-      this.speedMps = 4;
+      this.speedMps = this.isNavigating && this.driveMode === 'auto' ? 4 : 0;
     }
 
     return this.route;
   }
 
-  /** Re-project active route points if projection origin changed */
+  /** Begin active turn-by-turn navigation on the previewed route */
+  startNavigation() {
+    if (!this.route) return;
+    this.isNavigating = true;
+    this.arrived = false;
+    if (this.driveMode === 'auto' && this.speedMps < 2) {
+      this.speedMps = 4;
+    }
+    const first = this.route.steps[this.activeStepIdx];
+    if (first) this._speak(`Starting navigation to ${this.route.destLabel}. ${first.instruction}`);
+  }
+
+  /** Return all upcoming turn-by-turn steps for the Directions list drawer */
+  getRemainingSteps() {
+    if (!this.route) return [];
+    return this.route.steps
+      .slice(Math.max(1, this.activeStepIdx))
+      .map((s) => ({
+        ...s,
+        distFromHere: Math.max(0, s.routeDist - this.routeProgressDist),
+      }));
+  }
+
+  /** Re-project active route points & stops if projection origin changed */
   reprojectRoute() {
     if (!this.route) return;
     let cumDist = 0;
@@ -393,10 +640,16 @@ export class NavEngine {
       s.x = xz.x;
       s.z = xz.z;
     }
+    for (const st of this.route.stops || []) {
+      const xz = this.projection.latLonToXZ(st.lat, st.lon);
+      st.x = xz.x;
+      st.z = xz.z;
+    }
   }
 
   clearRoute() {
     this.route = null;
+    this.isNavigating = false;
     this.routeProgressDist = 0;
     this.activeStepIdx = 0;
     this.arrived = false;
@@ -493,7 +746,7 @@ export class NavEngine {
   }
 
   _updateAutoDrive(dt) {
-    if (!this.route || this.arrived) {
+    if (!this.route || !this.isNavigating || this.arrived) {
       this.speedMps = Math.max(0, this.speedMps - 12 * dt);
       this.steer *= 0.85;
       this.braking = this.speedMps > 0.5;
@@ -634,8 +887,8 @@ export class NavEngine {
     const step = steps[nextIdx] || steps[steps.length - 1];
     const distToTurn = Math.max(0, (step?.routeDist ?? this.route.totalDist) - this.routeProgressDist);
 
-    // Optional spoken turn callout within 120m
-    if (distToTurn < 120 && nextIdx !== this.lastSpokenStep && !this.arrived && step) {
+    // Optional spoken turn callout within 120m during active navigation
+    if (this.isNavigating && distToTurn < 120 && nextIdx !== this.lastSpokenStep && !this.arrived && step) {
       this.lastSpokenStep = nextIdx;
       this._speak(`In ${Math.round(distToTurn)} meters, ${step.instruction}`);
     }
@@ -647,8 +900,10 @@ export class NavEngine {
 
     return {
       hasRoute: true,
+      isNavigating: this.isNavigating,
       arrived: this.arrived,
       destLabel: this.route.destLabel,
+      stops: this.route.stops || [],
       instruction: this.arrived ? `Arrived at ${this.route.destLabel}` : step?.instruction || 'Follow route',
       roadName: step?.roadName || '',
       maneuverType: this.arrived ? 'arrive' : step?.type || 'continue',

@@ -29,12 +29,12 @@ export class MapLabelOverlay {
     ctx.clearRect(0, 0, this.w, this.h);
     camera.updateMatrixWorld();
 
-    // Reserve HUD exclusion zones so street labels never collide with UI cards or zoom pill
+    // Reserve compact HUD exclusion zones matching the clean Apple/Google Maps layout
     const placed = [
-      { x: 0, y: 0, w: Math.min(395, this.w * 0.42), h: 245 },    // Top-left turn card + search
-      { x: this.w - 280, y: 0, w: 280, h: 430 },                  // Top-right status + FAB stack + zoom pill
-      { x: 0, y: this.h - 250, w: 195, h: 250 },                  // Bottom-left speed + minimap
-      { x: this.w * 0.5 - 240, y: this.h - 95, w: 480, h: 95 },   // Bottom-center trip sheet
+      { x: 0, y: 0, w: Math.min(410, this.w * 0.44), h: 155 },    // Top-left search pill or emerald turn card
+      { x: this.w - 80, y: 0, w: 80, h: 320 },                    // Top-right minimalist FAB rail
+      { x: 0, y: this.h - 105, w: 96, h: 105 },                   // Bottom-left compact speedometer
+      { x: this.w * 0.5 - 220, y: this.h - 92, w: 440, h: 92 },   // Bottom-center arrival pill or route preview
     ];
 
     const candidates = [];
