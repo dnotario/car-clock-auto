@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.carclock.auto.AppLog
+import com.carclock.auto.BuildConfig
 import com.carclock.auto.nav.CarLocationProvider
 import com.carclock.auto.nav.CarNavAssets
 import com.carclock.auto.nav.CarNavHub
@@ -71,8 +72,10 @@ private sealed interface NavVoicePhase {
  * Embedded Three.js Drive3D navigation view running directly inside CarClock's
  * [com.carclock.auto.video.ProjectionDisplay] (`VirtualDisplay`) and [CarPreviewActivity].
  *
- * - Loads bundled Drive3D assets locally via `https://nav.carclock.local/` ([CarNavAssets])
+ * - By default loads bundled Drive3D assets locally via `https://nav.carclock.local/` ([CarNavAssets])
  *   while streaming live OpenFreeMap vector tiles, OSRM routes, Nominatim search, and Esri aerials.
+ * - Also supports live web overrides (GitHub Pages or local Vite dev server via `adb reverse`)
+ *   configured from the phone companion app for rapid iteration without rebuilding the APK.
  * - Streams live Android GPS fixes ([CarLocationProvider] → `window.NavBridge.setGps`).
  * - Syncs car Day/Night headlight sensor changes (`window.NavBridge.setTheme`).
  * - Supports hands-free Voice Destination Search via car microphone + on-device
@@ -92,12 +95,18 @@ internal fun NavigationPage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    remember(context) { CarNavHub.initPrefs(context) }
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageReady by remember { mutableStateOf(false) }
     val gpsFix by CarNavHub.gpsFix.collectAsState()
     val pendingDest by CarNavHub.pendingDestination.collectAsState()
+    val navSourceUrl by CarNavHub.navSourceUrl.collectAsState()
+    val navReloadToken by CarNavHub.navReloadToken.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
+
+    var loadedSourceUrl by remember { mutableStateOf<String?>(null) }
+    var loadedReloadToken by remember { mutableLongStateOf(-1L) }
 
     var voicePhase by remember { mutableStateOf<NavVoicePhase>(NavVoicePhase.Idle) }
     var micLevel by remember { mutableFloatStateOf(0f) }
@@ -259,6 +268,24 @@ internal fun NavigationPage(
         CarNavHub.consumeDestination(req.id)
     }
 
+    // Reload Drive3D WebView whenever the user switches Nav Web Source (Bundled / GitHub Pages / Local Vite) or taps Reload
+    LaunchedEffect(navSourceUrl, navReloadToken, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (loadedReloadToken == navReloadToken && loadedSourceUrl == navSourceUrl) return@LaunchedEffect
+        loadedSourceUrl = navSourceUrl
+        loadedReloadToken = navReloadToken
+        pageReady = false
+        if (BuildConfig.DEBUG || navSourceUrl != null) {
+            runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+        }
+        val targetUrl = CarNavAssets.startUrl(nightMode, navSourceUrl)
+        if (navSourceUrl != null) {
+            wv.clearCache(true)
+        }
+        AppLog.i("Reloading Drive3D Navigation tab: $targetUrl")
+        wv.loadUrl(targetUrl)
+    }
+
     // Forward hardware Back button to cancel active voice capture or dismiss Drive3D sheets cleanly
     BackHandler(enabled = active && (pageReady || voicePhase !is NavVoicePhase.Idle)) {
         if (voicePhase is NavVoicePhase.Streaming) {
@@ -290,6 +317,9 @@ internal fun NavigationPage(
                 }
             },
             factory = { ctx ->
+                if (BuildConfig.DEBUG || CarNavHub.navSourceUrl.value != null) {
+                    runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+                }
                 WebView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -325,12 +355,12 @@ internal fun NavigationPage(
                             view: WebView?,
                             request: WebResourceRequest?,
                         ): Boolean {
-                            val host = request?.url?.host
-                            return !CarNavAssets.isVirtualHost(host)
+                            val target = request?.url?.toString()
+                            return !CarNavAssets.isAllowedUrl(target, CarNavHub.navSourceUrl.value)
                         }
 
                         override fun onPageFinished(view: WebView?, url: String?) {
-                            if (url != null && url.startsWith(CarNavAssets.ORIGIN)) {
+                            if (CarNavAssets.isAllowedUrl(url, CarNavHub.navSourceUrl.value)) {
                                 pageReady = true
                                 AppLog.i("Drive3D Navigation loaded ($url)")
                             }
@@ -342,8 +372,7 @@ internal fun NavigationPage(
                             origin: String?,
                             callback: GeolocationPermissions.Callback?,
                         ) {
-                            val allowed = origin != null &&
-                                origin.startsWith(CarNavAssets.ORIGIN) &&
+                            val allowed = CarNavAssets.isAllowedUrl(origin, CarNavHub.navSourceUrl.value) &&
                                 CarLocationProvider.hasLocationPermission(ctx)
                             callback?.invoke(origin, allowed, false)
                         }
@@ -356,7 +385,10 @@ internal fun NavigationPage(
                         }
                     }
 
-                    val initialUrl = CarNavAssets.startUrl(nightMode)
+                    val activeSource = CarNavHub.navSourceUrl.value
+                    loadedSourceUrl = activeSource
+                    loadedReloadToken = CarNavHub.navReloadToken.value
+                    val initialUrl = CarNavAssets.startUrl(nightMode, activeSource)
                     AppLog.i("Launching Drive3D Navigation tab: $initialUrl")
                     loadUrl(initialUrl)
                     webViewRef = this

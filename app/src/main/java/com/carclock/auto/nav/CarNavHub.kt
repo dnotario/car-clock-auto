@@ -1,9 +1,11 @@
 package com.carclock.auto.nav
 
+import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -11,6 +13,9 @@ import java.util.concurrent.atomic.AtomicLong
  * projected 3D Navigation tab ([com.carclock.auto.ui.NavigationPage]).
  */
 object CarNavHub {
+
+    private const val PREFS_NAME = "carclock_nav_prefs"
+    private const val KEY_NAV_SOURCE_URL = "nav_source_url"
 
     data class DestinationRequest(
         val id: Long,
@@ -22,6 +27,7 @@ object CarNavHub {
     )
 
     private val seq = AtomicLong(1L)
+    private val prefsLoaded = AtomicBoolean(false)
 
     private val _gpsFix = MutableStateFlow<CarGpsFix?>(null)
     val gpsFix: StateFlow<CarGpsFix?> = _gpsFix.asStateFlow()
@@ -32,6 +38,57 @@ object CarNavHub {
     /** Incremented whenever the phone companion asks the car screen to switch straight to the Nav tab. */
     private val _openNavTabToken = MutableStateFlow(0L)
     val openNavTabToken: StateFlow<Long> = _openNavTabToken.asStateFlow()
+
+    /**
+     * Optional override URL for Drive3D (`null` = bundled offline APK assets at `https://nav.carclock.local/`).
+     * Can be pointed at GitHub Pages (`https://dnotario.github.io/my-auto/`) or a local Vite dev server
+     * (`http://127.0.0.1:5173/` via `adb reverse tcp:5173 tcp:5173`) for instant iteration without APK rebuilds.
+     */
+    private val _navSourceUrl = MutableStateFlow<String?>(null)
+    val navSourceUrl: StateFlow<String?> = _navSourceUrl.asStateFlow()
+
+    /** Incremented to force a clean reload of the Drive3D WebView. */
+    private val _navReloadToken = MutableStateFlow(0L)
+    val navReloadToken: StateFlow<Long> = _navReloadToken.asStateFlow()
+
+    fun initPrefs(context: Context) {
+        if (!prefsLoaded.compareAndSet(false, true)) return
+        val saved = context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_NAV_SOURCE_URL, null)
+        _navSourceUrl.value = CarNavAssets.normalizeBaseUrl(saved)
+    }
+
+    /**
+     * Updates the active Drive3D web source. Pass `null` or blank to revert to bundled APK assets.
+     * Returns `false` if [rawUrl] is non-blank but not a valid `http://` or `https://` URL.
+     */
+    fun setNavSourceUrl(context: Context?, rawUrl: String?): Boolean {
+        val trimmed = rawUrl?.trim().orEmpty()
+        val normalized = if (trimmed.isEmpty()) {
+            null
+        } else {
+            CarNavAssets.normalizeBaseUrl(trimmed) ?: return false
+        }
+        _navSourceUrl.value = normalized
+        _navReloadToken.value = seq.getAndIncrement()
+        if (context != null) {
+            prefsLoaded.set(true)
+            context.applicationContext
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .apply {
+                    if (normalized == null) remove(KEY_NAV_SOURCE_URL)
+                    else putString(KEY_NAV_SOURCE_URL, normalized)
+                }
+                .apply()
+        }
+        return true
+    }
+
+    fun requestNavReload() {
+        _navReloadToken.value = seq.getAndIncrement()
+    }
 
     fun updateGpsFix(fix: CarGpsFix) {
         _gpsFix.value = fix
@@ -77,9 +134,12 @@ object CarNavHub {
     }
 
     fun clearForTests() {
+        prefsLoaded.set(false)
         _gpsFix.value = null
         _pendingDestination.value = null
         _openNavTabToken.value = 0L
+        _navSourceUrl.value = null
+        _navReloadToken.value = 0L
     }
 
     /** Formats a safe JavaScript snippet invoking `window.NavBridge.search` or `setDestination`. */

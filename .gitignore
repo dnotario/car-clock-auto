@@ -13,5 +13,7 @@ keystore.properties
 carclock-signing.properties
 carclock-release-keystore.b64
 .DS_Store
+.kotlin/
 nav-web/node_modules/
 nav-web/dist/
+nav-web/.vite/

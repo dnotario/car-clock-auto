@@ -98,4 +98,55 @@ class CarNavigationTest {
         assertEquals("Space Needle", CarNavHub.extractDestinationQuery("Find Space Needle"))
         assertEquals("123 Main Street", CarNavHub.extractDestinationQuery("  123   Main Street. "))
     }
+
+    @Test
+    fun navAssetsNormalizesAndValidatesLiveSourceOverrides() {
+        assertNull(CarNavAssets.normalizeBaseUrl(null))
+        assertNull(CarNavAssets.normalizeBaseUrl("   "))
+        assertNull(CarNavAssets.normalizeBaseUrl("javascript:alert(1)"))
+        assertNull(CarNavAssets.normalizeBaseUrl("file:///etc/passwd"))
+
+        assertEquals(
+            "https://dnotario.github.io/my-auto/",
+            CarNavAssets.normalizeBaseUrl("  HTTPS://DNOTARIO.GITHUB.IO/my-auto/#section  "),
+        )
+        assertEquals(
+            "http://127.0.0.1:5173/",
+            CarNavAssets.normalizeBaseUrl("http://127.0.0.1:5173"),
+        )
+
+        assertEquals(
+            "https://dnotario.github.io/my-auto/?theme=night",
+            CarNavAssets.startUrl(nightMode = true, customBaseUrl = CarNavAssets.LIVE_PAGES_URL),
+        )
+        assertEquals(
+            "http://127.0.0.1:5173/?fps=1&theme=day",
+            CarNavAssets.startUrl(nightMode = false, customBaseUrl = "http://127.0.0.1:5173/?fps=1"),
+        )
+
+        assertTrue(CarNavAssets.isAllowedUrl("https://nav.carclock.local/index.html", null))
+        assertFalse(CarNavAssets.isAllowedUrl("https://evil.example/phish", null))
+        assertTrue(CarNavAssets.isAllowedUrl("https://dnotario.github.io/my-auto/assets/app.js", CarNavAssets.LIVE_PAGES_URL))
+        assertFalse(CarNavAssets.isAllowedUrl("https://evil.example/", CarNavAssets.LIVE_PAGES_URL))
+        assertTrue(CarNavAssets.isAllowedUrl("http://127.0.0.1:5173/src/main.js", CarNavAssets.LOCAL_DEV_URL))
+        assertFalse(CarNavAssets.isAllowedUrl("http://127.0.0.1:9999/", CarNavAssets.LOCAL_DEV_URL))
+    }
+
+    @Test
+    fun navHubTracksLiveWebSourceOverrideAndReloads() {
+        assertNull(CarNavHub.navSourceUrl.value)
+        assertFalse(CarNavHub.setNavSourceUrl(null, "not-a-url"))
+        assertNull(CarNavHub.navSourceUrl.value)
+
+        assertTrue(CarNavHub.setNavSourceUrl(null, CarNavAssets.LOCAL_DEV_URL))
+        assertEquals("http://127.0.0.1:5173/", CarNavHub.navSourceUrl.value)
+        val firstReload = CarNavHub.navReloadToken.value
+        assertTrue(firstReload > 0L)
+
+        CarNavHub.requestNavReload()
+        assertTrue(CarNavHub.navReloadToken.value > firstReload)
+
+        assertTrue(CarNavHub.setNavSourceUrl(null, ""))
+        assertNull(CarNavHub.navSourceUrl.value)
+    }
 }

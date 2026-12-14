@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -36,6 +37,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -80,6 +82,7 @@ import com.carclock.auto.media.SpotifyAppRemoteConfig
 import com.carclock.auto.media.SpotifyRemoteBridge
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.nav.CarLocationProvider
+import com.carclock.auto.nav.CarNavAssets
 import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
@@ -208,9 +211,12 @@ private fun CompanionScreen(
     var locationGranted by remember {
         mutableStateOf(CarLocationProvider.hasLocationPermission(context))
     }
+    remember(context) { CarNavHub.initPrefs(context) }
     var navDestinationInput by remember { mutableStateOf("") }
     var navStatusMessage by remember { mutableStateOf<String?>(null) }
     val latestGpsFix by CarNavHub.gpsFix.collectAsState()
+    val navSourceUrl by CarNavHub.navSourceUrl.collectAsState()
+    var customNavUrlInput by remember(navSourceUrl) { mutableStateOf(navSourceUrl.orEmpty()) }
     val btMediaStatus by CarBluetoothMediaManager.status.collectAsState()
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -698,6 +704,159 @@ private fun CompanionScreen(
             if (navStatusMessage != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(navStatusMessage!!, color = Color(0xFF38BDF8), fontSize = 12.sp)
+            }
+
+            Spacer(Modifier.height(12.dp))
+            HorizontalDivider(color = Color(0xFF1E293B))
+            Spacer(Modifier.height(10.dp))
+
+            val activeSourceSummary = when (navSourceUrl) {
+                null -> "Bundled in APK (offline • auto-synced from nav-web/)"
+                CarNavAssets.LIVE_PAGES_URL -> "GitHub Pages (live standalone web)"
+                CarNavAssets.LOCAL_DEV_URL -> "Local Vite Dev Server (127.0.0.1:5173)"
+                else -> "Custom live URL: $navSourceUrl"
+            }
+            Text(
+                "Drive3D Web Source",
+                color = Color(0xFFE2E8F0),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                activeSourceSummary,
+                color = if (navSourceUrl == null) Color(0xFF4ADE80) else Color(0xFF38BDF8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val isBundled = navSourceUrl == null
+                val isPages = navSourceUrl == CarNavAssets.LIVE_PAGES_URL
+                val isLocal = navSourceUrl == CarNavAssets.LOCAL_DEV_URL
+                if (isBundled) {
+                    Button(
+                        onClick = {
+                            CarNavHub.setNavSourceUrl(context, null)
+                            navStatusMessage = "Using bundled APK Drive3D assets"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Bundled", fontSize = 12.sp)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            CarNavHub.setNavSourceUrl(context, null)
+                            navStatusMessage = "Switched to bundled APK Drive3D assets"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Bundled", fontSize = 12.sp)
+                    }
+                }
+                if (isPages) {
+                    Button(
+                        onClick = {
+                            CarNavHub.setNavSourceUrl(context, CarNavAssets.LIVE_PAGES_URL)
+                            navStatusMessage = "Reloading GitHub Pages Drive3D"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("GH Pages", fontSize = 12.sp)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            CarNavHub.setNavSourceUrl(context, CarNavAssets.LIVE_PAGES_URL)
+                            navStatusMessage = "Switched to live GitHub Pages Drive3D"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("GH Pages", fontSize = 12.sp)
+                    }
+                }
+                if (isLocal) {
+                    Button(
+                        onClick = {
+                            CarNavHub.setNavSourceUrl(context, CarNavAssets.LOCAL_DEV_URL)
+                            navStatusMessage = "Reloading local Vite dev server"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Vite Dev", fontSize = 12.sp)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = {
+                            CarNavHub.setNavSourceUrl(context, CarNavAssets.LOCAL_DEV_URL)
+                            navStatusMessage = "Switched to local Vite (run: adb reverse tcp:5173 tcp:5173)"
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text("Vite Dev", fontSize = 12.sp)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = customNavUrlInput,
+                    onValueChange = { customNavUrlInput = it },
+                    label = { Text("Custom Drive3D URL (blank = Bundled)") },
+                    placeholder = { Text("http://127.0.0.1:5173/ or https://…") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(
+                    onClick = {
+                        val ok = CarNavHub.setNavSourceUrl(context, customNavUrlInput)
+                        navStatusMessage = if (ok) {
+                            if (customNavUrlInput.isBlank()) {
+                                "Reverted to bundled APK assets"
+                            } else {
+                                "Loaded live URL: ${CarNavHub.navSourceUrl.value}"
+                            }
+                        } else {
+                            "Invalid URL — use http:// or https://"
+                        }
+                    },
+                ) {
+                    Text("Use")
+                }
+            }
+            if (navSourceUrl != null) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (navSourceUrl == CarNavAssets.LOCAL_DEV_URL) {
+                            "Tip: adb reverse tcp:5173 tcp:5173 && cd nav-web && npm run dev"
+                        } else {
+                            "Live web mode active (Chrome DevTools enabled)"
+                        },
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    OutlinedButton(
+                        onClick = {
+                            CarNavHub.requestNavReload()
+                            navStatusMessage = "Reloading Drive3D map…"
+                        },
+                    ) {
+                        Text("Reload", fontSize = 12.sp)
+                    }
+                }
             }
         }
 

@@ -7,7 +7,10 @@
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "vite build --base=./",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
-    "sync-android": "npm run build && rm -rf ../app/src/main/assets/nav && mkdir -p ../app/src/main/assets/nav && cp dist/index.html ../app/src/main/assets/nav/ && cp -r dist/assets ../app/src/main/assets/nav/"
+    "deploy:pages": "bash ../scripts/deploy-pages.sh",
+    "android:reverse": "adb reverse tcp:5173 tcp:5173",
+    "android:debug": "../gradlew -p .. :app:assembleDebug",
+    "android:release": "../gradlew -p .. :app:assembleRelease"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^2.0.3",
