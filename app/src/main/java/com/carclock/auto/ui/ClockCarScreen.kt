@@ -70,8 +70,8 @@ import kotlin.math.sin
 
 private enum class ClockStyle { DIGITAL, ANALOG }
 
-private const val PAGE_CLOCK = 0
-private const val PAGE_NAV = 1
+private const val PAGE_NAV = 0
+private const val PAGE_CLOCK = 1
 private const val PAGE_WEB = 2
 private const val PAGE_MEDIA = 3
 private const val PAGE_MESSAGES = 4
@@ -89,13 +89,11 @@ private class CarViewConfiguration(
 /**
  * The custom UI projected to the car's screen over the Android Auto protocol.
  *
- * - When parked (`!state.drivingRestricted`): renders a 5-page experience:
- *   Page 0 = Clock (Digital/Analog), Page 1 = Drive3D Navigation (Three.js 3D maps + GPS),
- *   Page 2 = First-class Web Apps / PWAs, Page 3 = Media Apps & Controls,
- *   Page 4 = SMS & WhatsApp Messages with local Gemma speech recognition voice replies.
- * - When driving (`state.drivingRestricted`): closes/pauses parked-only web apps while allowing
- *   the Navigation tab to stay live (or be opened from the driving gate) with a distraction-free
- *   status header.
+ * - Opens directly on **Nav** (Page 0 = Drive3D Three.js 3D Navigation with GPS & Car Mic Gemini
+ *   Nano voice destination search), alongside Clock (Page 1), Web Apps / PWAs (Page 2), Media Apps
+ *   & Controls (Page 3), and SMS & WhatsApp Messages with Gemini Nano voice replies (Page 4).
+ * - When driving (`state.drivingRestricted`): closes/pauses parked-only web apps while keeping
+ *   3D Navigation live with hands-free voice destination search and a distraction-free header.
  */
 @Composable
 fun ClockCarScreen(
@@ -123,10 +121,12 @@ private fun ClockCarScreenContent(
     var use24Hour by remember { mutableStateOf(false) }
     var showSeconds by remember { mutableStateOf(true) }
     var style by remember { mutableStateOf(ClockStyle.DIGITAL) }
-    val pagerState = rememberPagerState(initialPage = PAGE_CLOCK, pageCount = { PAGE_COUNT })
+    val pagerState = rememberPagerState(initialPage = PAGE_NAV, pageCount = { PAGE_COUNT })
     val scope = rememberCoroutineScope()
-    var hasVisitedNav by remember { mutableStateOf(false) }
-    var drivingNavActive by remember { mutableStateOf(false) }
+    var hasVisitedNav by remember { mutableStateOf(true) }
+    var drivingNavActive by remember { mutableStateOf(true) }
+    var navVoiceTriggerToken by remember { mutableLongStateOf(0L) }
+    var navVoiceListening by remember { mutableStateOf(false) }
     val activeWebApp by WebAppStore.activeCarWebApp.collectAsState()
     val unreadMessages by CarMessageStore.conversations.collectAsState()
     val openNavToken by CarNavHub.openNavTabToken.collectAsState()
@@ -206,12 +206,14 @@ private fun ClockCarScreenContent(
                     state = state,
                     pagerState = pagerState,
                     unreadCount = unreadMessages.size,
+                    voiceListening = navVoiceListening,
                     palette = palette,
                     compact = compact,
                     wideHeader = wideHeader,
                     onSelectPage = { target ->
                         scope.launch { pagerState.animateScrollToPage(target) }
                     },
+                    onVoiceSearch = { navVoiceTriggerToken++ },
                     onExitToCar = onExitToCar,
                 )
                 Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
@@ -219,8 +221,10 @@ private fun ClockCarScreenContent(
                 DrivingNavTopBar(
                     speedKmh = state.speedKmh,
                     nightMode = state.nightMode,
+                    voiceListening = navVoiceListening,
                     palette = palette,
                     compact = compact,
+                    onVoiceSearch = { navVoiceTriggerToken++ },
                     onPauseNav = { drivingNavActive = false },
                     onExitToCar = onExitToCar,
                 )
@@ -268,12 +272,16 @@ private fun ClockCarScreenContent(
                     )
                 }
 
-                // Keep Drive3D WebView mounted once visited so active routes survive tab & Park/Drive switches
+                // Keep Drive3D WebView mounted so active routes survive tab & Park/Drive switches
                 if (hasVisitedNav) {
                     NavigationPage(
                         nightMode = state.nightMode,
                         active = navActive,
                         roundedCorners = !compact,
+                        voiceTriggerToken = navVoiceTriggerToken,
+                        palette = palette,
+                        compact = compact,
+                        onVoiceListeningChanged = { listening -> navVoiceListening = listening },
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -298,10 +306,12 @@ private fun ParkedTopBar(
     state: CarUiState,
     pagerState: PagerState,
     unreadCount: Int,
+    voiceListening: Boolean,
     palette: ClockPalette,
     compact: Boolean,
     wideHeader: Boolean,
     onSelectPage: (Int) -> Unit,
+    onVoiceSearch: () -> Unit,
     onExitToCar: (() -> Unit)?,
 ) {
     Row(
@@ -341,15 +351,30 @@ private fun ParkedTopBar(
             onSelectPage = onSelectPage,
         )
 
-        if (onExitToCar != null) {
-            CarPillButton(
-                label = if (wideHeader) "Exit to Car" else "Exit",
-                active = false,
-                palette = palette,
-                compact = compact,
-                icon = CarIcons.ExitToApp,
-                onClick = onExitToCar,
-            )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (pagerState.currentPage == PAGE_NAV) {
+                CarPillButton(
+                    label = if (voiceListening) "Stop" else if (wideHeader) "Voice" else "Mic",
+                    active = voiceListening,
+                    palette = palette,
+                    compact = compact,
+                    icon = CarIcons.Mic,
+                    onClick = onVoiceSearch,
+                )
+            }
+            if (onExitToCar != null) {
+                CarPillButton(
+                    label = if (wideHeader) "Exit to Car" else "Exit",
+                    active = false,
+                    palette = palette,
+                    compact = compact,
+                    icon = CarIcons.ExitToApp,
+                    onClick = onExitToCar,
+                )
+            }
         }
     }
 }
@@ -358,8 +383,10 @@ private fun ParkedTopBar(
 private fun DrivingNavTopBar(
     speedKmh: Int?,
     nightMode: Boolean,
+    voiceListening: Boolean,
     palette: ClockPalette,
     compact: Boolean,
+    onVoiceSearch: () -> Unit,
     onPauseNav: () -> Unit,
     onExitToCar: (() -> Unit)?,
 ) {
@@ -396,6 +423,14 @@ private fun DrivingNavTopBar(
             horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            CarPillButton(
+                label = if (voiceListening) "Listening…" else if (compact) "Speak" else "Voice Dest",
+                active = true,
+                palette = palette,
+                compact = compact,
+                icon = CarIcons.Mic,
+                onClick = onVoiceSearch,
+            )
             CarPillButton(
                 label = "Park Gate",
                 active = false,
@@ -446,6 +481,9 @@ private fun ParkedPagerBody(
                 .fillMaxWidth(),
         ) { page ->
             when (page) {
+                // Persistent NavigationPage overlays this slot when PAGE_NAV is selected
+                PAGE_NAV -> Box(modifier = Modifier.fillMaxSize())
+
                 PAGE_CLOCK -> Column(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.SpaceBetween,
@@ -508,9 +546,6 @@ private fun ParkedPagerBody(
                     }
                 }
 
-                // Persistent NavigationPage overlays this slot when PAGE_NAV is selected
-                PAGE_NAV -> Box(modifier = Modifier.fillMaxSize())
-
                 PAGE_WEB -> WebAppsPage(
                     palette = palette,
                     compact = compact,
@@ -560,8 +595,8 @@ private fun ParkedPagerBody(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = when (pagerState.currentPage) {
-                        PAGE_CLOCK -> "Swipe or tap Nav, Web, Media & Messages"
-                        PAGE_WEB -> "Swipe for Nav, Media or Messages"
+                        PAGE_CLOCK -> "Tap Nav for 3D Maps, or swipe Web, Media & Messages"
+                        PAGE_WEB -> "Swipe for Clock, Media or Messages"
                         PAGE_MEDIA -> "Swipe for Web Apps or Messages"
                         else -> "SMS & WhatsApp with Gemini Nano ASR"
                     },
@@ -592,20 +627,20 @@ private fun CarPageSwitcher(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CarPageTab(
-            label = "Clock",
-            icon = CarIcons.AccessTime,
-            selected = currentPage == PAGE_CLOCK,
-            palette = palette,
-            compact = compact,
-            onClick = { onSelectPage(PAGE_CLOCK) },
-        )
-        CarPageTab(
             label = "Nav",
             icon = CarIcons.Navigation,
             selected = currentPage == PAGE_NAV,
             palette = palette,
             compact = compact,
             onClick = { onSelectPage(PAGE_NAV) },
+        )
+        CarPageTab(
+            label = "Clock",
+            icon = CarIcons.AccessTime,
+            selected = currentPage == PAGE_CLOCK,
+            palette = palette,
+            compact = compact,
+            onClick = { onSelectPage(PAGE_CLOCK) },
         )
         CarPageTab(
             label = "Web",

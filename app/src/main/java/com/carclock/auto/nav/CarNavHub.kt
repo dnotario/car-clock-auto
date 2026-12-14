@@ -100,6 +100,24 @@ object CarNavHub {
         return "window.NavBridge&&window.NavBridge.search('$escapedQuery',${req.autoPreview});"
     }
 
+    /**
+     * Extracts a clean place/address query from a raw voice transcript, stripping natural
+     * spoken navigation prefixes (e.g. "Navigate to Pike Place Market." -> "Pike Place Market").
+     */
+    fun extractDestinationQuery(rawTranscript: String): String {
+        var text = rawTranscript
+            .replace('\n', ' ')
+            .replace('\r', ' ')
+            .trim()
+        val prefixRegex = Regex(
+            pattern = "^(?:please\\s+)?(?:hey\\s+car\\s*,?\\s*|ok\\s+car\\s*,?\\s*)?(?:navigate\\s+to|take\\s+me\\s+to|drive\\s+(?:me\\s+)?to|get\\s+directions\\s+to|directions\\s+to|route\\s+(?:me\\s+)?to|go\\s+to|search\\s+for|search|find\\s+me|find)\\s+",
+            option = RegexOption.IGNORE_CASE,
+        )
+        text = text.replaceFirst(prefixRegex, "").trim()
+        text = text.trim('"', '\'', ' ', '.', ',', '!', '?')
+        return text.replace(Regex("\\s+"), " ")
+    }
+
     internal fun escapeJsString(input: String): String = buildString(input.length + 8) {
         for (ch in input) {
             when (ch) {
