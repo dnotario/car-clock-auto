@@ -1,26 +1,27 @@
 /**
- * Crisp heading-up 2D Tactical Radar Minimap rendered onto a <canvas>.
- * Clicking anywhere on the radar converts the point to lat/lon and triggers navigation!
+ * Wide GTA VI-style heading-up GPS Radar Minimap.
+ * Clicking anywhere on the radar routes immediately to that coordinate.
  */
 export class TacticalMinimap {
   constructor(canvas, onPickXZ) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.onPickXZ = onPickXZ;
-    this.rangeMeters = 360; // radius visible from center to edge
+    this.rangeMeters = 320;
     this.lastCenter = { x: 0, z: 0, heading: 0 };
 
     this._setupDpi();
     canvas.addEventListener('click', (e) => this._handleClick(e));
+    window.addEventListener('resize', () => this._setupDpi());
   }
 
   _setupDpi() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const rect = this.canvas.getBoundingClientRect();
-    const size = Math.max(120, Math.round(rect.width || 168));
-    this.size = size;
-    this.canvas.width = size * dpr;
-    this.canvas.height = size * dpr;
+    this.w = Math.max(150, Math.round(rect.width || 240));
+    this.h = Math.max(96, Math.round(rect.height || 142));
+    this.canvas.width = this.w * dpr;
+    this.canvas.height = this.h * dpr;
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
@@ -28,16 +29,14 @@ export class TacticalMinimap {
     if (!this.onPickXZ) return;
     const rect = this.canvas.getBoundingClientRect();
     const cx = rect.width * 0.5;
-    const cy = rect.height * 0.5;
+    const cy = rect.height * 0.62;
     const px = e.clientX - rect.left - cx;
     const py = e.clientY - rect.top - cy;
 
-    const scale = this.rangeMeters / (rect.width * 0.48);
-    // Screen local (rx, rz) where screen-up (-py) = car forward (-Z)
-    const rx = px * scale;
-    const rz = py * scale;
+    const pxPerMeter = (rect.height * 0.52) / this.rangeMeters;
+    const rx = px / pxPerMeter;
+    const rz = py / pxPerMeter;
 
-    // Rotate from heading-up screen space back to world XZ
     const h = this.lastCenter.heading;
     const cosH = Math.cos(h);
     const sinH = Math.sin(h);
@@ -50,24 +49,18 @@ export class TacticalMinimap {
   render(carX, carZ, heading, roads, route, theme) {
     this.lastCenter = { x: carX, z: carZ, heading };
     const ctx = this.ctx;
-    const s = this.size;
-    const cx = s * 0.5;
-    const cy = s * 0.54;
-    const pxPerMeter = (s * 0.48) / this.rangeMeters;
+    const w = this.w;
+    const h = this.h;
+    const cx = w * 0.5;
+    const cy = h * 0.62;
+    const pxPerMeter = (h * 0.52) / this.rangeMeters;
 
     const isDay = theme.id === 'day';
-    ctx.clearRect(0, 0, s, s);
+    ctx.clearRect(0, 0, w, h);
 
-    // Background radar fill
-    ctx.fillStyle = isDay ? 'rgba(241, 245, 249, 0.92)' : 'rgba(8, 15, 28, 0.88)';
-    ctx.fillRect(0, 0, s, s);
-
-    // Subtle radar range ring
-    ctx.strokeStyle = isDay ? 'rgba(15, 23, 42, 0.1)' : 'rgba(148, 163, 184, 0.16)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.arc(cx, cy, s * 0.3, 0, Math.PI * 2);
-    ctx.stroke();
+    // GTA-style clean dark map slate background
+    ctx.fillStyle = isDay ? '#d8e4ed' : '#0b101c';
+    ctx.fillRect(0, 0, w, h);
 
     const cosH = Math.cos(-heading);
     const sinH = Math.sin(-heading);
@@ -75,29 +68,27 @@ export class TacticalMinimap {
     const worldToRadar = (wx, wz) => {
       const dx = wx - carX;
       const dz = wz - carZ;
-      // Rotate world so car's heading points straight up (-Y on canvas)
       const rx = dx * cosH - dz * sinH;
       const rz = dx * sinH + dz * cosH;
       return [cx + rx * pxPerMeter, cy + rz * pxPerMeter];
     };
 
-    // Draw OSM roads
+    // Draw OSM street network with GTA high-contrast road casing
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
     for (const r of roads) {
       if (r.pts.length < 2) continue;
-      // Quick bounds cull on first point
       const dx0 = r.pts[0].x - carX;
       const dz0 = r.pts[0].z - carZ;
-      if (Math.abs(dx0) > this.rangeMeters * 1.8 && Math.abs(dz0) > this.rangeMeters * 1.8) continue;
+      if (Math.abs(dx0) > this.rangeMeters * 2.4 && Math.abs(dz0) > this.rangeMeters * 2.4) continue;
 
       ctx.strokeStyle =
         r.tier === 'highway'
-          ? isDay ? '#64748b' : '#475f82'
+          ? isDay ? '#64748b' : '#586985'
           : r.tier === 'major'
-          ? isDay ? '#94a3b8' : '#314461'
-          : isDay ? '#cbd5e1' : '#1f2e45';
-      ctx.lineWidth = r.tier === 'highway' ? 2.6 : r.tier === 'major' ? 1.8 : 1.0;
+          ? isDay ? '#8899ad' : '#3a4861'
+          : isDay ? '#b8c7d6' : '#222d42';
+      ctx.lineWidth = r.tier === 'highway' ? 3.2 : r.tier === 'major' ? 2.1 : 1.1;
 
       ctx.beginPath();
       for (let i = 0; i < r.pts.length; i++) {
@@ -108,11 +99,11 @@ export class TacticalMinimap {
       ctx.stroke();
     }
 
-    // Draw active OSRM route
+    // Active GPS route path (iconic bold glowing Vice cyan/pink GPS line)
     if (route && route.points.length >= 2) {
       const routeHex = '#' + theme.routePrimary.toString(16).padStart(6, '0');
-      ctx.strokeStyle = routeHex;
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = isDay ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0.65)';
+      ctx.lineWidth = 6.2;
       ctx.beginPath();
       for (let i = 0; i < route.points.length; i++) {
         const [sx, sy] = worldToRadar(route.points[i].x, route.points[i].z);
@@ -121,61 +112,55 @@ export class TacticalMinimap {
       }
       ctx.stroke();
 
-      // Destination dot (clamped to edge if off-radar)
+      ctx.strokeStyle = routeHex;
+      ctx.lineWidth = 3.8;
+      ctx.stroke();
+
+      // Waypoint blip (clamped to border if outside radar)
       const end = route.points[route.points.length - 1];
       let [ex, ey] = worldToRadar(end.x, end.z);
-      const vx = ex - cx;
-      const vy = ey - cy;
-      const maxR = s * 0.44;
-      const dist = Math.hypot(vx, vy);
-      if (dist > maxR) {
-        ex = cx + (vx / dist) * maxR;
-        ey = cy + (vy / dist) * maxR;
-      }
-      ctx.fillStyle = routeHex;
+      ex = Math.max(10, Math.min(w - 10, ex));
+      ey = Math.max(10, Math.min(h - 10, ey));
+      ctx.fillStyle = '#' + theme.routeSecondary.toString(16).padStart(6, '0');
       ctx.beginPath();
-      ctx.arc(ex, ey, 5, 0, Math.PI * 2);
+      ctx.arc(ex, ey, 5.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.8;
       ctx.stroke();
     }
 
-    // North indicator on rim
-    const [nx, ny] = worldToRadar(carX, carZ - 100);
+    // North blip clamped to top/edges
+    const [nx, ny] = worldToRadar(carX, carZ - 200);
     const nvx = nx - cx;
     const nvy = ny - cy;
-    const nl = Math.hypot(nvx, nvy) || 1;
-    const nRimX = cx + (nvx / nl) * (s * 0.43);
-    const nRimY = cy + (nvy / nl) * (s * 0.43);
-    ctx.fillStyle = '#ef4444';
-    ctx.font = '700 10px Inter, system-ui, sans-serif';
+    const scaleX = nvx !== 0 ? (w * 0.45) / Math.abs(nvx) : Infinity;
+    const scaleY = nvy !== 0 ? (h * 0.42) / Math.abs(nvy) : Infinity;
+    const t = Math.min(scaleX, scaleY, 1);
+    const nEdgeX = cx + nvx * t;
+    const nEdgeY = cy + nvy * t;
+
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(nEdgeX, nEdgeY, 7.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ff4d6d';
+    ctx.font = '800 9px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('N', nRimX, nRimY);
+    ctx.fillText('N', nEdgeX, nEdgeY + 0.5);
 
-    // Player heading cone
-    const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy - 16, 26);
-    grad.addColorStop(0, isDay ? 'rgba(0, 122, 255, 0.35)' : 'rgba(0, 240, 181, 0.35)');
-    grad.addColorStop(1, 'rgba(0, 240, 181, 0)');
-    ctx.fillStyle = grad;
+    // Classic GTA white-outlined player cursor blip
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#090d16';
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.arc(cx, cy, 26, -Math.PI * 0.72, -Math.PI * 0.28);
-    ctx.closePath();
-    ctx.fill();
-
-    // Player chevron
-    ctx.fillStyle = '#e63946';
-    ctx.strokeStyle = '#ffffff';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy - 7);
-    ctx.lineTo(cx + 5.5, cy + 6);
+    ctx.moveTo(cx, cy - 8);
+    ctx.lineTo(cx + 6.5, cy + 6.5);
     ctx.lineTo(cx, cy + 3);
-    ctx.lineTo(cx - 5.5, cy + 6);
+    ctx.lineTo(cx - 6.5, cy + 6.5);
     ctx.closePath();
-    ctx.fill();
     ctx.stroke();
+    ctx.fill();
   }
 }

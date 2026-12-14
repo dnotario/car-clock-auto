@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 
 /**
- * Video-game holographic route ribbon, floating 3D turn chevrons, and destination beacon.
+ * GTA VI / Vice City HDR holographic route ribbon, glowing floating turn gates,
+ * and towering destination beacon designed to pair with UnrealBloomPass.
  */
 export class RouteRenderer {
   constructor(scene, theme) {
@@ -13,6 +14,7 @@ export class RouteRenderer {
     this.ribbonMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
+      toneMapped: false,
       side: THREE.DoubleSide,
       uniforms: {
         uTime: { value: 0 },
@@ -33,20 +35,20 @@ export class RouteRenderer {
         varying vec2 vUv;
 
         void main() {
-          // vUv.x: across road width [0, 1], vUv.y: distance along route in meters
-          float cx = abs(vUv.x - 0.5) * 2.0; // 0 at center, 1 at edge
-          float edgeGlow = smoothstep(0.68, 0.96, cx) * (1.0 - smoothstep(0.96, 1.0, cx));
+          float cx = abs(vUv.x - 0.5) * 2.0;
+          float edgeRail = smoothstep(0.76, 0.94, cx) * (1.0 - smoothstep(0.95, 1.0, cx));
 
-          // Animated forward-flowing holographic chevrons
-          float chevronPhase = fract((vUv.y * 0.11) - (uTime * 1.15) - cx * 0.42);
-          float chevron = smoothstep(0.0, 0.14, chevronPhase) * (1.0 - smoothstep(0.24, 0.42, chevronPhase));
-          chevron *= (1.0 - smoothstep(0.75, 0.95, cx));
+          // Crisp forward-scrolling holographic racing chevrons
+          float chevronPhase = fract((vUv.y * 0.12) - (uTime * 1.35) - cx * 0.45);
+          float chevron = smoothstep(0.0, 0.12, chevronPhase) * (1.0 - smoothstep(0.22, 0.36, chevronPhase));
+          chevron *= (1.0 - smoothstep(0.72, 0.92, cx));
 
-          // Soft base body
-          float baseAlpha = 0.24 * (1.0 - smoothstep(0.85, 1.0, cx));
-          float alpha = clamp(baseAlpha + chevron * 0.65 + edgeGlow * 0.85, 0.0, 0.95);
+          float baseAlpha = 0.2 * (1.0 - smoothstep(0.84, 1.0, cx));
+          float alpha = clamp(baseAlpha + chevron * 0.72 + edgeRail * 0.92, 0.0, 0.96);
 
-          vec3 col = mix(uColorSecondary, uColorPrimary, clamp(chevron + edgeGlow * 0.7, 0.0, 1.0));
+          // HDR boost on chevrons & side rails for crisp UnrealBloom glow
+          vec3 col = mix(uColorSecondary, uColorPrimary, clamp(chevron + edgeRail * 0.6, 0.0, 1.0));
+          col *= (1.05 + chevron * 0.75 + edgeRail * 0.95);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -62,12 +64,12 @@ export class RouteRenderer {
     this.ribbonMat.uniforms.uColorPrimary.value.setHex(theme.routePrimary);
     this.ribbonMat.uniforms.uColorSecondary.value.setHex(theme.routeSecondary);
     for (const m of this.turnMarkers) {
-      if (m.userData.mat) m.userData.mat.color.setHex(theme.routePrimary);
+      if (m.userData.mat) m.userData.mat.color.setHex(theme.routePrimary).multiplyScalar(1.8);
     }
     if (this.beacon) {
-      this.beacon.userData.beamMat.color.setHex(theme.routePrimary);
-      this.beacon.userData.diamondMat.color.setHex(theme.routePrimary);
-      this.beacon.userData.ringMat.color.setHex(theme.routeSecondary);
+      this.beacon.userData.beamMat.color.setHex(theme.routeSecondary).multiplyScalar(1.4);
+      this.beacon.userData.diamondMat.color.setHex(theme.routePrimary).multiplyScalar(2.0);
+      this.beacon.userData.ringMat.color.setHex(theme.routePrimary).multiplyScalar(1.8);
     }
   }
 
@@ -95,11 +97,6 @@ export class RouteRenderer {
     }
   }
 
-  /**
-   * Build the 3D holographic ribbon, turn gates, and destination beacon.
-   * @param {Array<{x: number, z: number}>} pointsXZ - Route polyline in local meters
-   * @param {Array<{x: number, z: number, modifier?: string, type?: string, bearingAfter?: number}>} maneuvers
-   */
   setRoute(pointsXZ, maneuvers = []) {
     this.clear();
     if (!pointsXZ || pointsXZ.length < 2) return;
@@ -111,8 +108,8 @@ export class RouteRenderer {
   }
 
   _buildRibbon(pts) {
-    const halfWidth = 2.6;
-    const y = 0.46;
+    const halfWidth = 2.4;
+    const y = 0.44;
     const positions = [];
     const uvs = [];
     const indices = [];
@@ -140,9 +137,7 @@ export class RouteRenderer {
     }
 
     for (let i = 0; i < pts.length; i++) {
-      if (i > 0) {
-        dist += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
-      }
+      if (i > 0) dist += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z);
       const { nx, nz } = normals[i];
       const p = pts[i];
       positions.push(p.x - nx * halfWidth, y, p.z - nz * halfWidth);
@@ -170,34 +165,32 @@ export class RouteRenderer {
       if (m.type === 'depart' || m.type === 'arrive') continue;
       const g = new THREE.Group();
       const mat = new THREE.MeshBasicMaterial({
-        color: this.theme.routePrimary,
+        color: new THREE.Color(this.theme.routePrimary).multiplyScalar(1.8),
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
+        toneMapped: false,
         side: THREE.DoubleSide,
       });
 
-      // Holographic floating chevron ring
-      const ring = new THREE.Mesh(new THREE.RingGeometry(2.6, 3.2, 24), mat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.8, 3.3, 28), mat);
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.55;
+      ring.position.y = 0.52;
       g.add(ring);
 
-      // Floating directional arrow crystal pointing in bearingAfter
-      const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.1, 2.8, 4), mat);
+      const arrow = new THREE.Mesh(new THREE.ConeGeometry(1.05, 2.7, 4), mat);
       arrow.rotation.x = -Math.PI / 2;
-      arrow.position.y = 4.2;
+      arrow.position.y = 3.8;
       if (Number.isFinite(m.bearingAfter)) {
-        arrow.rotation.z = 0;
-        const arrowPivot = new THREE.Group();
-        arrowPivot.add(arrow);
-        arrowPivot.rotation.y = -(m.bearingAfter * Math.PI) / 180;
-        g.add(arrowPivot);
+        const pivot = new THREE.Group();
+        pivot.add(arrow);
+        pivot.rotation.y = -(m.bearingAfter * Math.PI) / 180;
+        g.add(pivot);
       } else {
         g.add(arrow);
       }
 
       g.position.set(m.x, 0, m.z);
-      g.userData = { mat, baseY: 0, phase: Math.random() * Math.PI * 2 };
+      g.userData = { mat, phase: Math.random() * Math.PI * 2 };
       this.group.add(g);
       this.turnMarkers.push(g);
     }
@@ -207,35 +200,36 @@ export class RouteRenderer {
     const g = new THREE.Group();
 
     const beamMat = new THREE.MeshBasicMaterial({
-      color: this.theme.routePrimary,
+      color: new THREE.Color(this.theme.routeSecondary).multiplyScalar(1.4),
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.25,
       depthWrite: false,
+      toneMapped: false,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
     });
-    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 3.4, 95, 20, 1, true), beamMat);
-    beam.position.y = 48;
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.5, 3.6, 120, 20, 1, true), beamMat);
+    beam.position.y = 60;
     g.add(beam);
 
     const diamondMat = new THREE.MeshBasicMaterial({
-      color: this.theme.routePrimary,
-      transparent: true,
-      opacity: 0.92,
+      color: new THREE.Color(this.theme.routePrimary).multiplyScalar(2.0),
+      toneMapped: false,
     });
-    const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(2.6, 0), diamondMat);
+    const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(2.5, 0), diamondMat);
     diamond.position.y = 10;
     g.add(diamond);
 
     const ringMat = new THREE.MeshBasicMaterial({
-      color: this.theme.routeSecondary,
+      color: new THREE.Color(this.theme.routePrimary).multiplyScalar(1.8),
       transparent: true,
-      opacity: 0.75,
+      opacity: 0.82,
+      toneMapped: false,
       side: THREE.DoubleSide,
     });
-    const ring = new THREE.Mesh(new THREE.RingGeometry(4.2, 5.4, 32), ringMat);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(4.4, 5.4, 32), ringMat);
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.6;
+    ring.position.y = 0.56;
     g.add(ring);
 
     g.position.set(x, 0, z);
@@ -247,7 +241,7 @@ export class RouteRenderer {
   update(elapsedSec) {
     this.ribbonMat.uniforms.uTime.value = elapsedSec;
     for (const m of this.turnMarkers) {
-      m.position.y = Math.sin(elapsedSec * 2.8 + m.userData.phase) * 0.45;
+      m.position.y = Math.sin(elapsedSec * 2.8 + m.userData.phase) * 0.42;
     }
     if (this.beacon) {
       const { diamond, ring } = this.beacon.userData;
