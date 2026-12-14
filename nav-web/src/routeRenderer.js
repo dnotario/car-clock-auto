@@ -249,37 +249,51 @@ export class RouteRenderer {
       arrowMesh.rotation.y = rotY;
       g.add(arrowMesh);
 
-      // Floating 3D directional turn-ahead chevron beacon hovering above the upcoming turn
+      // Floating 3D directional turn-ahead chevron beacon hovering cleanly above upcoming turn
       const beaconGroup = new THREE.Group();
       const beaconShape = new THREE.Shape();
-      beaconShape.moveTo(0, 1.6);
-      beaconShape.lineTo(1.25, -0.95);
-      beaconShape.lineTo(0, -0.4);
-      beaconShape.lineTo(-1.25, -0.95);
+      beaconShape.moveTo(0, 1.75);
+      beaconShape.lineTo(1.32, -1.0);
+      beaconShape.lineTo(0, -0.42);
+      beaconShape.lineTo(-1.32, -1.0);
       beaconShape.closePath();
 
       const beaconGeo = new THREE.ExtrudeGeometry(beaconShape, {
-        depth: 0.28,
+        depth: 0.30,
         bevelEnabled: true,
-        bevelThickness: 0.06,
+        bevelThickness: 0.07,
         bevelSize: 0.06,
         bevelSegments: 2,
       });
       beaconGeo.rotateX(-Math.PI / 2);
-      const beaconMat = new THREE.MeshStandardMaterial({
-        color: 0xffffff,
+      const beaconMat = new THREE.MeshPhysicalMaterial({
+        color: this.theme.routeFill,
         emissive: this.theme.routeFill,
-        emissiveIntensity: 0.45,
-        roughness: 0.22,
+        emissiveIntensity: 0.55,
+        roughness: 0.18,
         metalness: 0.12,
+        clearcoat: 1.0,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.94,
       });
       const beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
       beaconMesh.rotation.y = rotY;
       beaconGroup.add(beaconMesh);
-      beaconGroup.position.y = 3.6;
+      beaconGroup.position.y = 4.6;
       g.add(beaconGroup);
+
+      // Slim translucent light-beam stem anchoring floating turn beacon to road medallion
+      const stemMesh = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.22, 4.1, 8),
+        new THREE.MeshBasicMaterial({
+          color: this.theme.routeFill,
+          transparent: true,
+          opacity: 0.28,
+          depthWrite: false,
+        })
+      );
+      stemMesh.position.y = 2.4;
+      g.add(stemMesh);
 
       g.userData = { beaconGroup };
       g.position.set(m.x, 0, m.z);
@@ -364,7 +378,7 @@ export class RouteRenderer {
     for (let i = 0; i < this.turnMarkers.length; i++) {
       const bg = this.turnMarkers[i].userData?.beaconGroup;
       if (bg) {
-        bg.position.y = 3.55 + Math.sin(elapsedSec * 2.8 + i * 1.1) * 0.42;
+        bg.position.y = 4.55 + Math.sin(elapsedSec * 2.8 + i * 1.1) * 0.42;
       }
     }
     if (this.pinGroup) {

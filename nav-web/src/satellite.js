@@ -14,7 +14,7 @@ import { latLonToTile, tilePointToLatLon } from './geo.js';
 const LOD_TIERS = [
   { z: 16, radius: 3, y: 0.014, order: 0, minBytes: 1200 },
   { z: 18, radius: 3, y: 0.032, order: 1, minBytes: 2800 },
-  { z: 19, radius: 2, y: 0.048, order: 2, minBytes: 3000 },
+  { z: 19, radius: 3, y: 0.048, order: 2, minBytes: 3000 },
 ];
 
 export class SatelliteLayer {
@@ -140,6 +140,7 @@ export class SatelliteLayer {
       geo.rotateX(-Math.PI / 2);
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
+        toneMapped: false,
         polygonOffset: true,
         polygonOffsetFactor: -tier.order,
         polygonOffsetUnits: -tier.order,
