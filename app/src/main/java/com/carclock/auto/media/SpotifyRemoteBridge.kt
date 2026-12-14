@@ -1,6 +1,9 @@
 package com.carclock.auto.media
 
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
@@ -24,6 +27,9 @@ import com.spotify.protocol.types.Image
 import com.spotify.protocol.types.ImageUri
 import com.spotify.protocol.types.ListItem
 import com.spotify.protocol.types.PlayerState
+import com.spotify.sdk.android.auth.AuthorizationClient
+import com.spotify.sdk.android.auth.AuthorizationRequest
+import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -114,6 +120,7 @@ object SpotifyRemoteBridge {
         onFailure: (String, Throwable?) -> Unit = { _, _ -> },
     ) {
         val appCtx = context.applicationContext
+        val connectCtx = if (showAuthView) context else appCtx
         main.post {
             val cfg = SpotifyAppRemoteConfig.ensureLoaded(appCtx)
             val installed = isSpotifyInstalled(appCtx)
@@ -203,7 +210,7 @@ object SpotifyRemoteBridge {
             try {
                 AppLog.i("Connecting to Spotify App Remote (showAuthView=$showAuthView)")
                 SpotifyAppRemote.connect(
-                    appCtx,
+                    connectCtx,
                     params,
                     object : Connector.ConnectionListener {
                         override fun onConnected(remote: SpotifyAppRemote) {
@@ -457,6 +464,43 @@ object SpotifyRemoteBridge {
         return true
     }
 
+    /**
+     * Creates a foreground Spotify Authorization Activity intent (`com.spotify.android:auth:5.0.0`)
+     * requesting the `app-remote-control` scope.
+     *
+     * On Android 14+, Spotify's background App Remote service is blocked from popping up its own
+     * consent dialog via `showAuthView(true)`; launching auth from our foreground [Activity] avoids
+     * Android's Background Activity Launch restrictions.
+     */
+    fun createForegroundAuthIntent(
+        activity: Activity,
+        clientId: String,
+        redirectUri: String,
+    ): Result<Intent> = runCatching {
+        val cleanClientId = SpotifyAppRemoteConfig.normalizeClientId(clientId)
+        val cleanRedirectUri = SpotifyAppRemoteConfig.normalizeRedirectUri(redirectUri)
+        val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanRedirectUri)).apply {
+            setPackage(activity.packageName)
+        }
+        val resolved = activity.packageManager.queryIntentActivities(viewIntent, 0)
+        val handlesRedirect = resolved.any {
+            it.activityInfo?.name == "com.spotify.sdk.android.auth.browser.RedirectUriReceiverActivity"
+        }
+        require(handlesRedirect) {
+            "Redirect URI must be '${SpotifyAppRemoteConfig.DEFAULT_REDIRECT_URI}' for Spotify foreground login (also add it in Spotify Developer Dashboard)."
+        }
+
+        val request = AuthorizationRequest.Builder(
+            cleanClientId,
+            AuthorizationResponse.Type.TOKEN,
+            cleanRedirectUri,
+        )
+            .setScopes(arrayOf("app-remote-control"))
+            .setShowDialog(true)
+            .build()
+        AuthorizationClient.createLoginActivityIntent(activity, request)
+    }
+
     /** Pure helper: constructs a stable non-blank browse ID for a Spotify [ListItem]. */
     fun buildBrowseId(id: String?, uri: String?, title: String?): String =
         id?.trim().takeUnless { it.isNullOrEmpty() }
@@ -474,13 +518,21 @@ object SpotifyRemoteBridge {
 
         is UserNotAuthorizedException ->
             if (showAuthView) {
-                "Spotify authorization was canceled or denied."
+                val detail = error.message?.trim().orEmpty()
+                if (detail.isNotEmpty()) {
+                    "Spotify requires foreground authorization ($detail). Use 'Spotify Login' to approve."
+                } else {
+                    "Spotify requires explicit authorization. Tap 'Spotify Login' to approve."
+                }
             } else {
                 "Spotify needs one-time approval on your phone — open CarClock Auto and tap 'Connect & Authorize Spotify'."
             }
 
-        is AuthenticationFailedException ->
-            "Spotify rejected the Client ID, Redirect URI, or Android package/SHA-1 fingerprint — verify your Spotify Developer Dashboard settings."
+        is AuthenticationFailedException -> {
+            val detail = error.message?.trim().orEmpty()
+            val suffix = if (detail.isNotEmpty()) " ($detail)" else ""
+            "Spotify rejected the Client ID, Redirect URI, or Android package/SHA-1 fingerprint — verify your Spotify Developer Dashboard settings$suffix."
+        }
 
         is OfflineModeException ->
             "Spotify is in Offline Mode — turn off Offline Mode to browse your library."

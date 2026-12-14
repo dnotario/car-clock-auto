@@ -11,6 +11,7 @@
 -keep class com.google.gson.** { *; }
 -keep class com.spotify.android.appremote.** { *; }
 -keep class com.spotify.protocol.** { *; }
+-keep class com.spotify.sdk.android.auth.** { *; }
 -dontwarn com.fasterxml.jackson.**
 -dontwarn com.spotify.base.annotations.**
 -dontwarn javax.annotation.**

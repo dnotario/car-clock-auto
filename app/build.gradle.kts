@@ -204,8 +204,8 @@ android {
         applicationId = "com.carclock.auto"
         minSdk = 26
         targetSdk = 36
-        versionCode = 19
-        versionName = "0.15.1"
+        versionCode = 20
+        versionName = "0.15.2"
     }
 
     signingConfigs {
@@ -293,6 +293,7 @@ dependencies {
     implementation("com.google.code.gson:gson:2.11.0") {
         exclude(group = "com.google.errorprone", module = "error_prone_annotations")
     }
+    implementation("com.spotify.android:auth:5.0.0")
     implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
     testImplementation(libs.junit)
     testImplementation(project(":headunit"))

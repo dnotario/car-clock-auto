@@ -87,6 +87,9 @@ import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import com.carclock.auto.transport.HeadUnitServer
+import com.spotify.android.appremote.api.error.UserNotAuthorizedException
+import com.spotify.sdk.android.auth.AuthorizationClient
+import com.spotify.sdk.android.auth.AuthorizationResponse
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1108,6 +1111,86 @@ private fun CompanionScreen(
                 spotifyFeedback = "Copied $label to clipboard."
             }
 
+            fun connectAndVerifySpotify(
+                showAuthView: Boolean,
+                onNeedsForegroundAuth: (() -> Unit)? = null,
+            ) {
+                SpotifyRemoteBridge.connect(
+                    context = context,
+                    showAuthView = showAuthView,
+                    onConnected = { remote ->
+                        spotifyFeedback = "Connected! Checking Spotify library sections…"
+                        SpotifyRemoteBridge.loadRootItems(
+                            remote = remote,
+                            onLoaded = { items ->
+                                spotifyFeedback = "Authorized & connected! Found ${items.size} Spotify browse section(s) ready for the car screen."
+                            },
+                            onError = { err ->
+                                spotifyFeedback = "Authorized & connected, but root browse returned: $err"
+                            },
+                        )
+                    },
+                    onFailure = { msg, err ->
+                        if (err is UserNotAuthorizedException && onNeedsForegroundAuth != null) {
+                            AppLog.i("Spotify App Remote requested explicit auth — launching foreground Spotify Auth flow")
+                            onNeedsForegroundAuth()
+                        } else {
+                            spotifyFeedback = msg
+                        }
+                    },
+                )
+            }
+
+            val spotifyAuthLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.StartActivityForResult(),
+            ) { result ->
+                val response = AuthorizationClient.getResponse(result.resultCode, result.data)
+                when (response.type) {
+                    AuthorizationResponse.Type.TOKEN,
+                    AuthorizationResponse.Type.CODE -> {
+                        AppLog.i("Spotify foreground auth succeeded (${response.type}); connecting App Remote")
+                        spotifyFeedback = "Spotify approved! Connecting to Spotify App Remote…"
+                        connectAndVerifySpotify(showAuthView = false, onNeedsForegroundAuth = null)
+                    }
+
+                    AuthorizationResponse.Type.ERROR -> {
+                        val errText = response.error?.takeIf { it.isNotBlank() } ?: "unknown error"
+                        AppLog.w("Spotify foreground auth error: $errText")
+                        spotifyFeedback = "Spotify login error: $errText"
+                    }
+
+                    AuthorizationResponse.Type.CANCELLED,
+                    AuthorizationResponse.Type.EMPTY -> {
+                        AppLog.i("Spotify foreground auth canceled (${response.type})")
+                        spotifyFeedback = "Spotify login was canceled."
+                    }
+
+                    else -> {
+                        AppLog.w("Spotify foreground auth returned ${response.type} (${response.error})")
+                        spotifyFeedback = "Spotify login did not complete (${response.error ?: response.type})."
+                    }
+                }
+            }
+
+            fun launchForegroundSpotifyAuth(cfg: SpotifyAppRemoteConfig.Config) {
+                val activity = context as? Activity
+                if (activity == null) {
+                    spotifyFeedback = "Cannot launch Spotify login outside MainActivity."
+                    return
+                }
+                val intentRes = SpotifyRemoteBridge.createForegroundAuthIntent(
+                    activity = activity,
+                    clientId = cfg.clientId,
+                    redirectUri = cfg.redirectUri,
+                )
+                intentRes.onSuccess { authIntent ->
+                    spotifyFeedback = "Opening Spotify login…"
+                    spotifyAuthLauncher.launch(authIntent)
+                }.onFailure { e ->
+                    spotifyFeedback = e.message ?: "Could not start Spotify login"
+                }
+            }
+
             Text(
                 "Spotify blocks third-party MediaBrowser clients. Enter your own Spotify Developer Dashboard Client ID to browse Spotify playlists, podcasts, and recommendations directly on the car screen via the official Spotify Android App Remote SDK.",
                 color = Color(0xFF94A3B8),
@@ -1251,33 +1334,36 @@ private fun CompanionScreen(
                         val saved = runCatching {
                             SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
                         }
-                        if (saved.isFailure) {
+                        val cfg = saved.getOrNull()
+                        if (cfg == null) {
                             spotifyFeedback = saved.exceptionOrNull()?.message ?: "Enter a valid Spotify Client ID first"
                             return@Button
                         }
-                        spotifyFeedback = "Opening Spotify authorization…"
-                        SpotifyRemoteBridge.connect(
-                            context = context,
+                        spotifyFeedback = "Connecting to Spotify…"
+                        connectAndVerifySpotify(
                             showAuthView = true,
-                            onConnected = { remote ->
-                                spotifyFeedback = "Connected! Checking Spotify library sections…"
-                                SpotifyRemoteBridge.loadRootItems(
-                                    remote = remote,
-                                    onLoaded = { items ->
-                                        spotifyFeedback = "Authorized & connected! Found ${items.size} Spotify browse section(s) ready for the car screen."
-                                    },
-                                    onError = { err ->
-                                        spotifyFeedback = "Authorized & connected, but root browse returned: $err"
-                                    },
-                                )
-                            },
-                            onFailure = { msg, _ ->
-                                spotifyFeedback = msg
-                            },
+                            onNeedsForegroundAuth = { launchForegroundSpotifyAuth(cfg) },
                         )
                     },
                 ) {
                     Text(if (spotifyBridgeState.connecting) "Authorizing…" else "Connect & Authorize Spotify")
+                }
+
+                OutlinedButton(
+                    enabled = !spotifyBridgeState.connecting,
+                    onClick = {
+                        val saved = runCatching {
+                            SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
+                        }
+                        val cfg = saved.getOrNull()
+                        if (cfg == null) {
+                            spotifyFeedback = saved.exceptionOrNull()?.message ?: "Enter a valid Spotify Client ID first"
+                            return@OutlinedButton
+                        }
+                        launchForegroundSpotifyAuth(cfg)
+                    },
+                ) {
+                    Text("Spotify Login")
                 }
 
                 if (spotifyBridgeState.connected) {

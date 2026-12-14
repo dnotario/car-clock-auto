@@ -227,7 +227,7 @@ class MediaAndWebAppTest {
         )
         assertTrue(
             SpotifyRemoteBridge.describeConnectionError(UserNotAuthorizedException("unauth", null), showAuthView = true)
-                .contains("canceled or denied"),
+                .contains("Spotify Login"),
         )
         assertTrue(
             SpotifyRemoteBridge.describeConnectionError(AuthenticationFailedException("bad client", null), showAuthView = true)
