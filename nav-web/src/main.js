@@ -131,7 +131,7 @@ renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1,
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = activeTheme.isDark ? 1.18 : 1.06;
+renderer.toneMappingExposure = activeTheme.isDark ? 1.24 : 1.22;
 viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -174,7 +174,7 @@ function setTheme(themeKey) {
   activeThemeKey = themeKey;
   activeTheme = THEMES[themeKey];
   document.documentElement.setAttribute('data-theme', themeKey);
-  renderer.toneMappingExposure = activeTheme.isDark ? 1.18 : 1.06;
+  renderer.toneMappingExposure = activeTheme.isDark ? 1.24 : 1.22;
 
   themeIconMoon.classList.toggle('hidden', themeKey === 'night');
   themeIconSun.classList.toggle('hidden', themeKey === 'day');
