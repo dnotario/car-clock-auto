@@ -6,6 +6,12 @@ local.properties
 *.iml
 *.apk
 *.h264
+*.keystore
+*.jks
+*.p12
+keystore.properties
+carclock-signing.properties
+carclock-release-keystore.b64
 .DS_Store
 nav-web/node_modules/
 nav-web/dist/
