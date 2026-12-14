@@ -414,13 +414,11 @@ export class TileWorld {
       buildingWall: this.buildingWallMat,
       buildingRoof: new THREE.MeshLambertMaterial({
         color: theme.buildingRoof,
-        transparent: true,
-        opacity: 0.94,
       }),
       buildingEdge: new THREE.LineBasicMaterial({
         color: theme.buildingEdge,
         transparent: true,
-        opacity: 0.72,
+        opacity: 0.78,
       }),
     };
   }
@@ -467,24 +465,6 @@ export class TileWorld {
     wu.uFogColor.value.setHex(theme.fogColor);
     wu.uFogNear.value = theme.fogNear;
     wu.uFogFar.value = theme.fogFar;
-
-    // Rebuild street label sprites cleanly for the new theme
-    for (const entry of this.tiles.values()) {
-      if (!entry.labels || !entry.group) continue;
-      for (let i = 0; i < entry.labels.length; i++) {
-        const old = entry.labels[i];
-        const pos = old.position.clone();
-        const text = old.userData.labelText;
-        entry.group.remove(old);
-        old.material.map?.dispose();
-        old.material.dispose();
-
-        const next = createStreetLabelSprite(text, theme);
-        next.position.copy(pos);
-        entry.group.add(next);
-        entry.labels[i] = next;
-      }
-    }
   }
 
   update(elapsedSec) {
@@ -565,15 +545,25 @@ export class TileWorld {
   getMinimapRoads() {
     if (this._roadsDirty) {
       const out = [];
+      const lbls = [];
       for (const entry of this.tiles.values()) {
         if (entry.roads) {
           for (const r of entry.roads) out.push(r);
         }
+        if (entry.labels) {
+          for (const l of entry.labels) lbls.push(l);
+        }
       }
       this._cachedRoads = out;
+      this._cachedLabels = lbls;
       this._roadsDirty = false;
     }
     return this._cachedRoads;
+  }
+
+  getStreetLabels() {
+    if (this._roadsDirty) this.getMinimapRoads();
+    return this._cachedLabels || [];
   }
 
   async _loadTile(z, tx, ty, key) {
@@ -772,7 +762,7 @@ export class TileWorld {
     }
     entry.roads = minimapRoads;
 
-    // 4. MINIMALIST GOOGLE MAPS 3D ARCHITECTURAL BUILDINGS + CRISP ROOF RIMS
+    // 4. SCULPTED GOOGLE MAPS 3D ARCHITECTURAL BUILDINGS (Clean Driving-Mode Proportions + Corner Creases + Rooftop Setbacks)
     const buildingLayer = tile.layers.building;
     if (buildingLayer) {
       for (let i = 0; i < buildingLayer.length; i++) {
@@ -787,9 +777,9 @@ export class TileWorld {
           const hSeed = coordHash(outer[0].x, outer[0].z);
           const minH = Number(f.properties.render_min_height) || 0;
           const rawH = Number(f.properties.render_height);
-          // Harmonized modern Google Maps proportions
-          const height = rawH > 1 ? Math.min(rawH * 0.85, 165) : 7.5 + hSeed * 11;
-          const topY = Math.max(minH + 3.2, height);
+          // Logarithmic Google Maps Driving-Mode scale: preserves skyline variety (6m..27m) without giant canyon walls
+          const height = rawH > 1 ? Math.min(4.2 + Math.log1p(rawH) * 4.8, 27) : 5.2 + hSeed * 5.2;
+          const topY = Math.max(minH + 3.0, height);
 
           for (let rIdx = 0; rIdx < ringsXZ.length; rIdx++) {
             const ring = ringsXZ[rIdx];
@@ -816,31 +806,81 @@ export class TileWorld {
               wallBuilder.addWallQuad(a.x, minH, a.z, b.x, minH, b.z, topY, nx, nz, hSeed);
 
               if (isOuter) {
+                // Crisp architectural roof rim
                 roofEdgePositions.push(a.x, topY + 0.04, a.z, b.x, topY + 0.04, b.z);
+
+                // Subtle vertical corner crease where adjacent walls turn > 35 deg
+                const pPrev = ring[(k - 1 + ring.length) % ring.length];
+                const pdx = pA.x - pPrev.x;
+                const pdz = pA.z - pPrev.z;
+                const plen = Math.hypot(pdx, pdz);
+                if (plen > 0.25) {
+                  const dot = ((pB.x - pA.x) * pdx + (pB.z - pA.z) * pdz) / (segLen * plen);
+                  if (dot < 0.82) {
+                    roofEdgePositions.push(pA.x, minH + 0.05, pA.z, pA.x, topY + 0.04, pA.z);
+                  }
+                }
               }
             }
           }
 
           addFlatPolygon(roofBuilder, ringsXZ, topY);
+
+          // Subtle architectural rooftop setback on larger buildings so roofs have clean 3D depth
+          if (topY > 11.5 && outer.length >= 4) {
+            let cx = 0, cz = 0;
+            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+            for (const p of outer) {
+              cx += p.x;
+              cz += p.z;
+              if (p.x < minX) minX = p.x;
+              if (p.x > maxX) maxX = p.x;
+              if (p.z < minZ) minZ = p.z;
+              if (p.z > maxZ) maxZ = p.z;
+            }
+            cx /= outer.length;
+            cz /= outer.length;
+            const spanX = maxX - minX;
+            const spanZ = maxZ - minZ;
+            if (spanX > 15 && spanZ > 15) {
+              const hx = Math.min(spanX * 0.24, 7.5);
+              const hz = Math.min(spanZ * 0.24, 7.5);
+              const capTop = topY + 2.0 + hSeed * 1.4;
+              const cPts = [
+                { x: cx - hx, z: cz - hz },
+                { x: cx + hx, z: cz - hz },
+                { x: cx + hx, z: cz + hz },
+                { x: cx - hx, z: cz + hz },
+              ];
+              for (let c = 0; c < 4; c++) {
+                const a = cPts[c];
+                const b = cPts[(c + 1) % 4];
+                const dx = b.x - a.x;
+                const dz = b.z - a.z;
+                const sl = Math.hypot(dx, dz) || 1;
+                wallBuilder.addWallQuad(a.x, topY, a.z, b.x, topY, b.z, capTop, dz / sl, -dx / sl, hSeed);
+                roofEdgePositions.push(a.x, capTop + 0.04, a.z, b.x, capTop + 0.04, b.z);
+              }
+              addFlatPolygon(roofBuilder, [cPts], capTop);
+            }
+          }
         }
       }
     }
 
-    // 5. FLOATING COLLISION-CULLED STREET NAME LABELS (from real OSM transportation_name)
+    // 5. STRUCTURED STREET LABEL ANCHORS (rendered crisply by 2D MapLabelOverlay)
     const nameLayer = tile.layers.transportation_name;
     const labels = [];
     if (nameLayer) {
-      const seenNames = new Set();
       const placedCells = new Set();
-      const MAX_LABELS_PER_TILE = 14;
+      const PRIORITY = { motorway: 5, trunk: 4, primary: 3, secondary: 2, tertiary: 1 };
 
-      for (let i = 0; i < nameLayer.length && labels.length < MAX_LABELS_PER_TILE; i++) {
+      for (let i = 0; i < nameLayer.length; i++) {
         const f = nameLayer.feature(i);
         if (f.type !== 2) continue;
         const cls = f.properties.class;
         const rawName = (f.properties.name || f.properties.name_en || '').trim();
         if (!rawName || !LABEL_CLASSES.has(cls)) continue;
-        if (seenNames.has(rawName)) continue;
 
         const lines = f.loadGeometry();
         if (!lines.length || lines[0].length < 2) continue;
@@ -848,14 +888,10 @@ export class TileWorld {
         const mid = line[Math.floor(line.length / 2)];
         const xz = toXZ(mid, f.extent);
 
-        // Grid spacing ~150m so floating street pills stay clean and never overlap
-        const cellKey = `${Math.round(xz.x / 150)},${Math.round(xz.z / 150)}`;
+        const cellKey = `${rawName}|${Math.round(xz.x / 120)},${Math.round(xz.z / 120)}`;
         if (placedCells.has(cellKey)) continue;
-
-        seenNames.add(rawName);
         placedCells.add(cellKey);
 
-        // Shorten verbose suffixes like Google Maps ("Street" -> "St", "Avenue" -> "Ave")
         const shortName = rawName
           .replace(/\bStreet\b/g, 'St')
           .replace(/\bAvenue\b/g, 'Ave')
@@ -863,10 +899,13 @@ export class TileWorld {
           .replace(/\bDrive\b/g, 'Dr')
           .replace(/\bRoad\b/g, 'Rd');
 
-        const sprite = createStreetLabelSprite(shortName, this.theme);
-        sprite.position.set(xz.x, 3.0, xz.z);
-        tileGroup.add(sprite);
-        labels.push(sprite);
+        labels.push({
+          name: shortName,
+          x: xz.x,
+          z: xz.z,
+          priority: PRIORITY[cls] || 1,
+          isHighway: cls === 'motorway' || cls === 'trunk',
+        });
       }
     }
     entry.labels = labels;

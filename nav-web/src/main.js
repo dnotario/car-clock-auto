@@ -7,6 +7,7 @@ import { HeroVehicle } from './vehicle.js';
 import { RouteRenderer } from './routeRenderer.js';
 import { NavEngine } from './navEngine.js';
 import { TacticalMinimap } from './minimap.js';
+import { MapLabelOverlay } from './labels.js';
 
 const PRESET_CITIES = {
   sf: { lat: 37.7897, lon: -122.4014, label: 'San Francisco', destLat: 37.8024, destLon: -122.4058, destName: 'Coit Tower' },
@@ -128,6 +129,7 @@ const minimap = new TacticalMinimap(minimapCanvas, (wx, wz) => {
   const { lat, lon } = projection.xzToLatLon(wx, wz);
   navigateTo(lat, lon, 'Dropped Pin');
 });
+const labelOverlay = new MapLabelOverlay(document.getElementById('labels-canvas'));
 
 // ---------- Theme Switching (Day / Dark) ----------
 function setTheme(themeKey) {
@@ -475,13 +477,13 @@ function updateCamera(dt, snap = false) {
   let targetFov = 50;
 
   if (mode === 'chase') {
-    // Classic Google Maps 3D navigation tilt: clear multi-block forward visibility
+    // Classic Google Maps 3D navigation tilt: open multi-block view + puck comfortably above trip sheet
     const speedZoom = Math.min(nav.speedMps / 28, 1);
-    const backDist = 36 + speedZoom * 10;
-    const height = 34 + userPitchOffset * 34 + speedZoom * 8;
+    const backDist = 44 + speedZoom * 10;
+    const height = 48 + userPitchOffset * 34 + speedZoom * 8;
     desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * 48, 0, nav.z + fwdZ * 48);
-    targetFov = 50 + speedZoom * 4;
+    desiredLook.set(nav.x + fwdX * 64, 0, nav.z + fwdZ * 64);
+    targetFov = 48 + speedZoom * 4;
   } else if (mode === 'drone') {
     // Elevated top-down overview
     const backDist = 28;
@@ -604,6 +606,7 @@ function animate(now) {
   firstCameraSnap = false;
 
   renderer.render(scene, camera);
+  labelOverlay.render(camera, world.getStreetLabels(), nav.x, nav.z, activeTheme);
 
   // Update Material 3 HUD readouts
   const mph = Math.round(hud.speedMps * 2.23694);
@@ -615,9 +618,17 @@ function animate(now) {
     tripDivider.classList.remove('hidden');
     btnClearRoute.classList.remove('hidden');
 
+    const shortRoad = (hud.roadName || hud.destLabel || '')
+      .replace(/\bStreet\b/g, 'St')
+      .replace(/\bAvenue\b/g, 'Ave')
+      .replace(/\bBoulevard\b/g, 'Blvd');
+    const shortSub = hud.roadName
+      ? hud.instruction.replace(new RegExp(`\\s+onto\\s+${hud.roadName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i'), '')
+      : hud.instruction;
+
     maneuverDist.textContent = hud.arrived ? 'Arrived' : formatDistance(hud.distToTurn);
-    maneuverRoad.textContent = hud.roadName || hud.destLabel;
-    maneuverSub.textContent = hud.instruction;
+    maneuverRoad.textContent = shortRoad;
+    maneuverSub.textContent = shortSub;
     maneuverIcon.innerHTML = maneuverSvg(hud.maneuverType, hud.maneuverModifier, 34);
 
     if (hud.thenType && !hud.arrived) {

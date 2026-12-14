@@ -57,6 +57,7 @@ export class RouteRenderer {
           // Anti-aliased soft outer edge
           float alpha = (1.0 - smoothstep(0.94, 1.0, cx)) * 0.96;
           gl_FragColor = vec4(col, alpha);
+          #include <colorspace_fragment>
         }
       `,
     });
