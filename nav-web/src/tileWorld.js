@@ -418,7 +418,7 @@ export class TileWorld {
       waterShore: new THREE.MeshBasicMaterial({
         color: theme.waterShallow,
         transparent: true,
-        opacity: 0.48,
+        opacity: 0.34,
       }),
       park: new THREE.MeshBasicMaterial({ color: theme.parkColor }),
       parkPath: new THREE.MeshBasicMaterial({ color: theme.parkPathColor }),
@@ -736,7 +736,7 @@ export class TileWorld {
             const p = smoothedOuter[k];
             if (isTileEdge(p)) {
               if (coastPts.length >= 2) {
-                addFlatCappedRibbon(waterShoreBuilder, coastPts, 8.5, -0.11);
+                addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
               }
               coastPts.length = 0;
             } else {
@@ -744,7 +744,7 @@ export class TileWorld {
             }
           }
           if (coastPts.length >= 2) {
-            addFlatCappedRibbon(waterShoreBuilder, coastPts, 8.5, -0.11);
+            addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
           }
         }
       }
@@ -762,7 +762,7 @@ export class TileWorld {
 
     // 2. LUSH APPLE MAPS PARKS & SCULPTED BOTANICAL TREE GROVES (strictly point-in-polygon verified)
     const treeSpots = [];
-    const MAX_PARK_TREES = 180;
+    const MAX_PARK_TREES = 280;
     const pointInPoly = (px, pz, ring) => {
       let inside = false;
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -799,13 +799,13 @@ export class TileWorld {
             const span = Math.min(spanX, spanZ);
             if (span > 10) {
               const areaEst = spanX * spanZ;
-              const target = Math.min(44, Math.max(4, Math.floor(areaEst / 150)));
+              const target = Math.min(44, Math.max(5, Math.floor(areaEst / 160)));
               let added = 0;
-              for (let t = 0; t < target * 4 && added < target && treeSpots.length < MAX_PARK_TREES; t++) {
+              for (let t = 0; t < target * 10 && added < target && treeSpots.length < MAX_PARK_TREES; t++) {
                 const h1 = coordHash(minX + t * 19.3, minZ + t * 37.1);
                 const h2 = coordHash(minZ + t * 23.7, minX + t * 41.9);
-                const px = minX + (0.08 + h1 * 0.84) * spanX;
-                const pz = minZ + (0.08 + h2 * 0.84) * spanZ;
+                const px = minX + (0.05 + h1 * 0.9) * spanX;
+                const pz = minZ + (0.05 + h2 * 0.9) * spanZ;
                 if (!pointInPoly(px, pz, outer)) continue;
                 // Natural Apple Maps botanical grove spacing
                 let tooClose = false;
