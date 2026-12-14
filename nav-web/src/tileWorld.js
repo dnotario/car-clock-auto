@@ -507,16 +507,19 @@ export class TileWorld {
     const bu = this.buildingWallMat.uniforms;
     bu.uBaseColor.value.setHex(theme.buildingBase);
     bu.uTopColor.value.setHex(theme.buildingTop);
+    bu.uSkyColor.value.setHex(theme.skyTop);
     bu.uSunDir.value.set(...theme.sunPos).normalize();
     bu.uFogColor.value.setHex(theme.fogColor);
     bu.uFogNear.value = theme.fogNear;
     bu.uFogFar.value = theme.fogFar;
+    bu.uIsDark.value = theme.isDark ? 1.0 : 0.0;
 
     const ru = this.buildingRoofMat.uniforms;
     ru.uRoofColor.value.setHex(theme.buildingRoof);
     ru.uFogColor.value.setHex(theme.fogColor);
     ru.uFogNear.value = theme.fogNear;
     ru.uFogFar.value = theme.fogFar;
+    ru.uIsDark.value = theme.isDark ? 1.0 : 0.0;
 
     const tu = this.treeCanopyMat.uniforms;
     tu.uHighlight.value.setHex(theme.treeHighlight);
@@ -1090,6 +1093,48 @@ export class TileWorld {
           }
 
           addFlatPolygon(roofBuilder, ringsXZ, topY);
+
+          // Stepped architectural rooftop penthouse / mechanical crown on mid-rise & high-rise towers
+          if (topY >= 9.2 && outer.length >= 4 && ringsXZ.length === 1) {
+            let bMinX = Infinity, bMaxX = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity;
+            for (const p of outer) {
+              if (p.x < bMinX) bMinX = p.x;
+              if (p.x > bMaxX) bMaxX = p.x;
+              if (p.z < bMinZ) bMinZ = p.z;
+              if (p.z > bMaxZ) bMaxZ = p.z;
+            }
+            const bSpanX = bMaxX - bMinX;
+            const bSpanZ = bMaxZ - bMinZ;
+            if (bSpanX > 14 && bSpanZ > 14) {
+              const cx = (bMinX + bMaxX) * 0.5;
+              const cz = (bMinZ + bMaxZ) * 0.5;
+              const hw = Math.min(bSpanX * 0.22, 8.5);
+              const hd = Math.min(bSpanZ * 0.22, 8.5);
+              const pRing = [
+                { x: cx - hw, z: cz - hd },
+                { x: cx + hw, z: cz - hd },
+                { x: cx + hw, z: cz + hd },
+                { x: cx - hw, z: cz + hd },
+              ];
+              // Only add penthouse if all 4 corners lie strictly inside the main roof polygon
+              if (pRing.every((pt) => pointInPoly(pt.x, pt.z, outer))) {
+                const phTop = topY + 2.0 + hSeed * 1.8;
+                // pRing has positive XZ shoelace (outward CCW when walking p0->p1->p2->p3)
+                for (let k = 0; k < 4; k++) {
+                  const a = pRing[k];
+                  const b = pRing[(k + 1) % 4];
+                  const dx = b.x - a.x;
+                  const dz = b.z - a.z;
+                  const sl = Math.hypot(dx, dz);
+                  const nx = dz / sl;
+                  const nz = -dx / sl;
+                  wallBuilder.addWallQuad(a.x, topY, a.z, b.x, topY, b.z, phTop, nx, nz, hSeed * 0.92);
+                  roofEdgePositions.push(a.x, phTop + 0.04, a.z, b.x, phTop + 0.04, b.z);
+                }
+                addFlatPolygon(roofBuilder, [pRing], phTop);
+              }
+            }
+          }
         }
       }
     }

@@ -264,8 +264,11 @@ export function createSkyDome(theme) {
 }
 
 /**
- * Crisp architectural 3D building wall material with soft vertical AO,
- * directional face contrast, subtle floor bands, and optional satellite hybrid translucency.
+ * Procedural architectural 3D building facade shader:
+ *  - Distinct architectural archetypes per building (warm limestone, modern concrete, glass curtain-wall)
+ *  - World-space window grids & mullions with subtle sky-reflective glass in Daylight
+ *  - Cozy deterministic warm-amber & soft-white lit office windows in Moonlit Dark Mode
+ *  - Ground-floor lobby plinth + base contact AO + optional Satellite Hybrid translucency
  */
 export function createBuildingMaterial(theme) {
   return new THREE.ShaderMaterial({
@@ -274,10 +277,12 @@ export function createBuildingMaterial(theme) {
     uniforms: {
       uBaseColor: { value: new THREE.Color(theme.buildingBase) },
       uTopColor: { value: new THREE.Color(theme.buildingTop) },
+      uSkyColor: { value: new THREE.Color(theme.skyTop) },
       uSunDir: { value: new THREE.Vector3(...theme.sunPos).normalize() },
       uFogColor: { value: new THREE.Color(theme.fogColor) },
       uFogNear: { value: theme.fogNear },
       uFogFar: { value: theme.fogFar },
+      uIsDark: { value: theme.isDark ? 1.0 : 0.0 },
       uOpacity: { value: 1.0 },
     },
     vertexShader: `
@@ -299,26 +304,91 @@ export function createBuildingMaterial(theme) {
     fragmentShader: `
       uniform vec3 uBaseColor;
       uniform vec3 uTopColor;
+      uniform vec3 uSkyColor;
       uniform vec3 uSunDir;
       uniform vec3 uFogColor;
       uniform float uFogNear;
       uniform float uFogFar;
+      uniform float uIsDark;
       uniform float uOpacity;
       varying vec3 vNormal;
       varying vec3 vWorldPos;
       varying float vHeightRatio;
       varying float vTint;
 
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
       void main() {
+        vec3 N = normalize(vNormal);
+        vec3 V = normalize(cameraPosition - vWorldPos);
+        vec3 L = normalize(uSunDir);
+
+        // Soft vertical gradient + strong base contact ambient occlusion
         float ao = smoothstep(0.0, 0.85, vHeightRatio);
+        float baseAO = mix(0.84, 1.0, smoothstep(0.0, 2.8, vWorldPos.y));
         vec3 baseCol = mix(uBaseColor, uTopColor, ao);
-        baseCol *= (0.955 + vTint * 0.09);
 
-        float ndl = dot(normalize(vNormal), normalize(uSunDir));
-        float light = 0.74 + 0.34 * (ndl * 0.5 + 0.5);
+        // Subtle architectural material archetype tinting (warm stone / crisp concrete / cool glass)
+        vec3 warmTint = mix(vec3(0.95, 0.92, 0.87), vec3(0.27, 0.30, 0.38), uIsDark);
+        vec3 coolGlass = mix(vec3(0.80, 0.88, 0.95), vec3(0.18, 0.26, 0.38), uIsDark);
+        float isWarm = 1.0 - smoothstep(0.28, 0.40, vTint);
+        float isGlassTower = smoothstep(0.68, 0.78, vTint);
+        baseCol = mix(baseCol, baseCol * warmTint * (uIsDark > 0.5 ? 2.8 : 1.02), isWarm * 0.35);
+        baseCol = mix(baseCol, coolGlass, isGlassTower * (uIsDark > 0.5 ? 0.25 : 0.22));
+        baseCol *= (0.96 + vTint * 0.08);
 
-        float floorLine = smoothstep(0.90, 0.98, fract(vWorldPos.y / 3.8));
-        vec3 col = baseCol * light * (1.0 - floorLine * 0.045);
+        // Crisp directional sunlight + gentle sky rim bounce
+        float ndl = dot(N, L);
+        float light = 0.72 + 0.36 * (ndl * 0.5 + 0.5);
+        float fresnel = pow(1.0 - max(dot(N, V), 0.0), 2.4);
+
+        // World-space architectural window grid (tangent coordinate along facade)
+        float wallU = vWorldPos.x * abs(N.z) + vWorldPos.z * abs(N.x);
+        float floorH = mix(3.4, 3.1, isGlassTower);
+        float colW = mix(2.8, 2.2, isGlassTower);
+        float fy = fract(vWorldPos.y / floorH);
+        float fx = fract(wallU / colW);
+
+        // Keep ground-floor lobby plinth and top cornice clean
+        float abovePlinth = smoothstep(2.4, 3.0, vWorldPos.y);
+        float belowRoof = 1.0 - smoothstep(0.92, 0.97, vHeightRatio);
+        float winY = smoothstep(0.22, 0.28, fy) * (1.0 - smoothstep(0.76, 0.82, fy));
+        float winX = isGlassTower > 0.5
+          ? smoothstep(0.06, 0.12, fx) * (1.0 - smoothstep(0.88, 0.94, fx))
+          : smoothstep(0.18, 0.24, fx) * (1.0 - smoothstep(0.76, 0.82, fx));
+        float winMask = winX * winY * abovePlinth * belowRoof;
+
+        // Subtle parapet/floor spandrel band
+        float spandrel = smoothstep(0.90, 0.97, fy);
+        vec3 col = baseCol * light * baseAO * (1.0 - spandrel * 0.055);
+
+        // Subtle lobby plinth darkening on ground floor
+        float plinthMask = 1.0 - smoothstep(2.2, 2.8, vWorldPos.y);
+        col *= (1.0 - plinthMask * 0.065);
+
+        // Window shading: soft sky-reflective glass in Day; warm-lit + moonlit windows in Dark
+        vec2 winId = vec2(floor(wallU / colW), floor(vWorldPos.y / floorH));
+        float wHash = hash21(winId + vec2(vTint * 37.0, vTint * 19.0));
+
+        if (uIsDark < 0.5) {
+          vec3 dayGlass = mix(vec3(0.56, 0.67, 0.78), uSkyColor, 0.35 + fresnel * 0.45);
+          dayGlass *= (0.86 + 0.18 * (ndl * 0.5 + 0.5) + wHash * 0.08);
+          float glassStrength = mix(0.28, 0.52, isGlassTower);
+          col = mix(col, dayGlass, winMask * glassStrength);
+        } else {
+          vec3 darkGlass = mix(vec3(0.09, 0.13, 0.20), uSkyColor * 0.75, 0.2 + fresnel * 0.4);
+          float isLit = step(0.64, wHash);
+          vec3 warmGlow = mix(vec3(0.96, 0.82, 0.54), vec3(0.84, 0.90, 1.0), step(0.86, wHash));
+          vec3 nightWin = mix(darkGlass, warmGlow * (0.58 + 0.25 * fract(wHash * 13.7)), isLit);
+          col = mix(col, nightWin, winMask * mix(0.52, 0.72, isGlassTower));
+        }
+
+        // Gentle sky specular rim on glass towers
+        col += uSkyColor * fresnel * isGlassTower * (uIsDark > 0.5 ? 0.14 : 0.12);
 
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
@@ -332,7 +402,7 @@ export function createBuildingMaterial(theme) {
 }
 
 /**
- * Sunlit architectural building roof material matching wall fog and sRGB color space.
+ * Sunlit architectural building roof material with subtle concrete membrane panel detail.
  */
 export function createRoofMaterial(theme) {
   return new THREE.ShaderMaterial({
@@ -343,6 +413,7 @@ export function createRoofMaterial(theme) {
       uFogColor: { value: new THREE.Color(theme.fogColor) },
       uFogNear: { value: theme.fogNear },
       uFogFar: { value: theme.fogFar },
+      uIsDark: { value: theme.isDark ? 1.0 : 0.0 },
       uOpacity: { value: 1.0 },
     },
     vertexShader: `
@@ -358,13 +429,20 @@ export function createRoofMaterial(theme) {
       uniform vec3 uFogColor;
       uniform float uFogNear;
       uniform float uFogFar;
+      uniform float uIsDark;
       uniform float uOpacity;
       varying vec3 vWorldPos;
 
       void main() {
+        // Subtle architectural roof membrane grid + soft surface micro-variation
+        vec2 g = abs(fract(vWorldPos.xz / 8.5) - 0.5);
+        float seam = smoothstep(0.46, 0.495, max(g.x, g.y));
+        float subtlePatch = sin(vWorldPos.x * 0.09) * cos(vWorldPos.z * 0.09) * 0.02;
+        vec3 col = uRoofColor * (1.0 + subtlePatch - seam * (uIsDark > 0.5 ? 0.07 : 0.032));
+
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
-        vec3 col = mix(uRoofColor, uFogColor, fogF);
+        col = mix(col, uFogColor, fogF);
         gl_FragColor = vec4(col, uOpacity);
         #include <colorspace_fragment>
       }
