@@ -82,6 +82,25 @@ object MediaAppDiscovery {
             }
         }
 
+        // Ensure Spotify always appears when installed, even on builds whose MediaBrowserService
+        // isn't exported, since CarClock Auto browses Spotify via the official App Remote SDK.
+        if (apps.none { SpotifyAppRemoteConfig.isSpotifyPackage(it.packageName) } &&
+            SpotifyRemoteBridge.isSpotifyInstalled(context)
+        ) {
+            runCatching {
+                val appInfo = getAppInfo(pm, SPOTIFY_PACKAGE)
+                val label = appInfo.loadLabel(pm).toString().trim().ifBlank { "Spotify" }
+                val icon = runCatching { loadIconBitmap(appInfo.loadIcon(pm), SPOTIFY_PACKAGE, ICON_SIZE_PX) }.getOrNull()
+                apps += MediaAppEntry(
+                    packageName = SPOTIFY_PACKAGE,
+                    label = label,
+                    browserService = null,
+                    isCarMedia = true,
+                    icon = icon,
+                )
+            }
+        }
+
         return sortMediaApps(apps)
     }
 

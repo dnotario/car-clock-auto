@@ -6,6 +6,13 @@ import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.media.MediaAppDiscovery
 import com.carclock.auto.media.MediaAppDiscovery.MediaAppEntry
+import com.carclock.auto.media.SpotifyAppRemoteConfig
+import com.carclock.auto.media.SpotifyRemoteBridge
+import com.spotify.android.appremote.api.error.AuthenticationFailedException
+import com.spotify.android.appremote.api.error.CouldNotFindSpotifyApp
+import com.spotify.android.appremote.api.error.NotLoggedInException
+import com.spotify.android.appremote.api.error.OfflineModeException
+import com.spotify.android.appremote.api.error.UserNotAuthorizedException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -168,5 +175,67 @@ class MediaAndWebAppTest {
         assertEquals("YouTube Installed", merged.first().name)
         assertEquals("Home Assistant", merged[1].name)
         assertEquals(1, merged.count { it.url.trimEnd('/') == "https://m.youtube.com" })
+    }
+
+    @Test
+    fun validatesSpotifyClientIdRedirectUriAndPackageMatching() {
+        assertTrue(SpotifyAppRemoteConfig.isValidClientId("0123456789abcdef0123456789abcdef"))
+        assertTrue(SpotifyAppRemoteConfig.isValidClientId("  0123456789abcdef0123456789abcdef  "))
+        assertFalse(SpotifyAppRemoteConfig.isValidClientId(""))
+        assertFalse(SpotifyAppRemoteConfig.isValidClientId("too-short"))
+        assertFalse(SpotifyAppRemoteConfig.isValidClientId("0123456789abcdef with spaces"))
+
+        assertEquals(
+            SpotifyAppRemoteConfig.DEFAULT_REDIRECT_URI,
+            SpotifyAppRemoteConfig.normalizeRedirectUri("   "),
+        )
+        assertTrue(SpotifyAppRemoteConfig.isValidRedirectUri("carclockauto://spotify-callback"))
+        assertTrue(SpotifyAppRemoteConfig.isValidRedirectUri("https://example.com/callback"))
+        assertFalse(SpotifyAppRemoteConfig.isValidRedirectUri("not a valid uri"))
+
+        assertTrue(SpotifyAppRemoteConfig.isSpotifyPackage("com.spotify.music"))
+        assertTrue(SpotifyAppRemoteConfig.isSpotifyPackage("com.spotify.music.canary"))
+        assertFalse(SpotifyAppRemoteConfig.isSpotifyPackage("org.videolan.vlc"))
+        assertFalse(SpotifyAppRemoteConfig.isSpotifyPackage(null))
+    }
+
+    @Test
+    fun formatsApkSha1FingerprintInColonHex() {
+        // SHA-1("abc") = A9993E364706816ABA3E25717850C26C9CD0D89D
+        val sha1 = SpotifyAppRemoteConfig.formatSha1Fingerprint("abc".toByteArray(Charsets.UTF_8))
+        assertEquals("A9:99:3E:36:47:06:81:6A:BA:3E:25:71:78:50:C2:6C:9C:D0:D8:9D", sha1)
+    }
+
+    @Test
+    fun buildsStableSpotifyBrowseIdsAndActionableConnectionErrors() {
+        assertEquals("playlist-1", SpotifyRemoteBridge.buildBrowseId("playlist-1", "spotify:playlist:1", "Road Trip"))
+        assertEquals("spotify:playlist:1", SpotifyRemoteBridge.buildBrowseId("  ", "spotify:playlist:1", "Road Trip"))
+        assertEquals("Road Trip", SpotifyRemoteBridge.buildBrowseId(null, null, "Road Trip"))
+        assertEquals("spotify-item", SpotifyRemoteBridge.buildBrowseId(null, "", " "))
+
+        assertTrue(
+            SpotifyRemoteBridge.describeConnectionError(CouldNotFindSpotifyApp(), showAuthView = false)
+                .contains("not installed"),
+        )
+        assertTrue(
+            SpotifyRemoteBridge.describeConnectionError(NotLoggedInException("not logged in", null), showAuthView = false)
+                .contains("Sign in"),
+        )
+        assertTrue(
+            SpotifyRemoteBridge.describeConnectionError(UserNotAuthorizedException("unauth", null), showAuthView = false)
+                .contains("Connect & Authorize Spotify"),
+        )
+        assertTrue(
+            SpotifyRemoteBridge.describeConnectionError(UserNotAuthorizedException("unauth", null), showAuthView = true)
+                .contains("canceled or denied"),
+        )
+        assertTrue(
+            SpotifyRemoteBridge.describeConnectionError(AuthenticationFailedException("bad client", null), showAuthView = true)
+                .contains("SHA-1"),
+        )
+        assertTrue(
+            SpotifyRemoteBridge.describeConnectionError(OfflineModeException("offline", null), showAuthView = false)
+                .contains("Offline Mode"),
+        )
     }
 }

@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -45,16 +45,18 @@ import com.carclock.auto.media.CarMediaHub.BrowseItem
 import com.carclock.auto.media.CarMediaHub.BrowserState
 import com.carclock.auto.media.CarMediaHub.PlaybackSnapshot
 import com.carclock.auto.media.MediaAppDiscovery.MediaAppEntry
+import com.carclock.auto.media.SpotifyAppRemoteConfig
 import com.carclock.auto.service.ProjectionService
 
 /**
  * Car-native Media Apps & Controls page (Page 2 of [ClockCarScreen]).
  *
  * Lists apps discovered through Android's Media Enumeration (`MediaBrowserService` /
- * `MediaLibraryService`) and Media Control (`MediaSessionManager` / `MediaController`) APIs,
- * lets the user browse playlists/albums/podcasts inside the car display, provides a dedicated
- * session controls panel for apps that restrict third-party browsing, and surfaces live audio
- * routing/action status—without ever launching apps on the phone screen.
+ * `MediaLibraryService`), Media Control (`MediaSessionManager` / `MediaController`), and
+ * Spotify's App Remote SDK (`SpotifyRemoteBridge`), lets the user browse playlists/albums/podcasts
+ * inside the car display, provides a dedicated session controls panel for apps that restrict
+ * third-party browsing, and surfaces live audio routing/action status—without ever launching apps
+ * on the phone screen.
  */
 @Composable
 internal fun MediaAppsPage(
@@ -69,6 +71,7 @@ internal fun MediaAppsPage(
     val sessionAccessGranted by CarMediaHub.sessionAccessGranted.collectAsState()
     val actionStatus by CarMediaHub.actionStatus.collectAsState()
     val serviceState by ProjectionService.state.collectAsState()
+    val spotifyConfig by SpotifyAppRemoteConfig.config.collectAsState()
 
     LaunchedEffect(Unit) {
         CarMediaHub.refresh(context)
@@ -110,6 +113,7 @@ internal fun MediaAppsPage(
             MediaAppGridView(
                 apps = apps,
                 sessionAccessGranted = sessionAccessGranted,
+                spotifyConfigured = spotifyConfig.isConfigured,
                 actionStatus = actionStatus,
                 hasNowPlaying = nowPlaying != null,
                 palette = palette,
@@ -270,6 +274,7 @@ private fun TransportButton(
 private fun MediaAppGridView(
     apps: List<MediaAppEntry>,
     sessionAccessGranted: Boolean,
+    spotifyConfigured: Boolean,
     actionStatus: String?,
     hasNowPlaying: Boolean,
     palette: ClockPalette,
@@ -422,6 +427,7 @@ private fun MediaAppGridView(
                 items(apps, key = { it.packageName }) { app ->
                     MediaAppTile(
                         app = app,
+                        spotifyConfigured = spotifyConfigured,
                         palette = palette,
                         compact = compact,
                         onClick = { onSelectApp(app) },
@@ -435,18 +441,24 @@ private fun MediaAppGridView(
 @Composable
 private fun MediaAppTile(
     app: MediaAppEntry,
+    spotifyConfigured: Boolean,
     palette: ClockPalette,
     compact: Boolean,
     onClick: () -> Unit,
 ) {
     val iconSize = if (compact) 40.dp else 52.dp
+    val isSpotify = SpotifyAppRemoteConfig.isSpotifyPackage(app.packageName)
     val badgeText = when {
         app.isPlaying -> "Playing"
+        isSpotify && spotifyConfigured -> "Spotify SDK"
+        isSpotify -> "Setup SDK"
         app.canBrowse -> "Browse"
         else -> "Controls"
     }
     val badgeColor = when {
         app.isPlaying -> Color(0xFF22C55E)
+        isSpotify && spotifyConfigured -> palette.accent
+        isSpotify -> Color(0xFFF59E0B)
         app.canBrowse -> palette.accent
         else -> Color(0xFFF59E0B)
     }
@@ -660,7 +672,7 @@ private fun MediaBrowserView(
                         color = if (state.error != null) Color(0xFFFBBF24) else palette.secondaryText,
                         fontSize = if (compact) 12.sp else 14.sp,
                         textAlign = TextAlign.Center,
-                        maxLines = 2,
+                        maxLines = 4,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Row(
@@ -709,7 +721,7 @@ private fun MediaBrowserView(
                     verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
                     contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
-                    items(state.items, key = { it.mediaId }) { item ->
+                    itemsIndexed(state.items, key = { idx, item -> "${item.mediaId}#$idx" }) { _, item ->
                         MediaBrowseRow(
                             item = item,
                             palette = palette,

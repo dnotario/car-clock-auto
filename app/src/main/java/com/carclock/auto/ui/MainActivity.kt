@@ -76,6 +76,8 @@ import com.carclock.auto.cert.CertificateUrlImporter
 import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.media.CarMediaNotificationListener
+import com.carclock.auto.media.SpotifyAppRemoteConfig
+import com.carclock.auto.media.SpotifyRemoteBridge
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
@@ -161,6 +163,8 @@ private fun CompanionScreen(
     val scope = rememberCoroutineScope()
     val serviceState by ProjectionService.state.collectAsState()
     val mediaApps by CarMediaHub.mediaApps.collectAsState()
+    val spotifyConfig by SpotifyAppRemoteConfig.config.collectAsState()
+    val spotifyBridgeState by SpotifyRemoteBridge.state.collectAsState()
     val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
     val unreadThreads by CarMessageStore.conversations.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
@@ -169,6 +173,7 @@ private fun CompanionScreen(
     val activeCarWebApp by WebAppStore.activeCarWebApp.collectAsState()
     val logs by AppLog.lines.collectAsState()
     var lanEnabled by remember { mutableStateOf(false) }
+    var appSigningSha1 by remember { mutableStateOf<String?>(null) }
     var certInfo by remember {
         mutableStateOf(
             CertificateStore.ActiveCertInfo(
@@ -180,9 +185,11 @@ private fun CompanionScreen(
     }
     LaunchedEffect(certStore) {
         certInfo = withContext(Dispatchers.IO) { certStore.activeInfo() }
+        appSigningSha1 = withContext(Dispatchers.IO) { SpotifyAppRemoteConfig.getAppSigningSha1(context) }
         withContext(Dispatchers.IO) {
             WebAppStore.ensureLoaded(context)
             WebAppStore.discoverInstalledPwas(context)
+            SpotifyAppRemoteConfig.ensureLoaded(context)
         }
         CarMediaHub.refresh(context)
         GeminiNanoSpeechEngine.prepareAsync(context)
@@ -816,8 +823,14 @@ private fun CompanionScreen(
                 )
             } else {
                 mediaApps.take(8).forEach { app ->
+                    val isSpotify = SpotifyAppRemoteConfig.isSpotifyPackage(app.packageName)
                     val caps = listOfNotNull(
-                        "Browse".takeIf { app.canBrowse },
+                        when {
+                            isSpotify && spotifyConfig.isConfigured -> "Spotify SDK"
+                            isSpotify -> "Setup SDK"
+                            app.canBrowse -> "Browse"
+                            else -> null
+                        },
                         "Playing".takeIf { app.isPlaying } ?: "Session".takeIf { app.hasActiveSession },
                     ).joinToString(" • ")
                     Text(
@@ -835,6 +848,230 @@ private fun CompanionScreen(
                         fontSize = 12.sp,
                     )
                 }
+            }
+        }
+
+        // Spotify App Remote SDK Setup Card (native Spotify library browsing without root)
+        SectionCard(title = "Spotify Browse (App Remote SDK)") {
+            var clientIdInput by remember(spotifyConfig.clientId) { mutableStateOf(spotifyConfig.clientId) }
+            var redirectUriInput by remember(spotifyConfig.redirectUri) { mutableStateOf(spotifyConfig.redirectUri) }
+            var spotifyFeedback by remember { mutableStateOf<String?>(null) }
+            val copyToClipboard: (String, String) -> Unit = { label, value ->
+                val cm = context.getSystemService(ClipboardManager::class.java)
+                cm?.setPrimaryClip(ClipData.newPlainText(label, value))
+                spotifyFeedback = "Copied $label to clipboard."
+            }
+
+            Text(
+                "Spotify blocks third-party MediaBrowser clients. Enter your own Spotify Developer Dashboard Client ID to browse Spotify playlists, podcasts, and recommendations directly on the car screen via the official Spotify Android App Remote SDK.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+
+            val statusColor = when {
+                spotifyBridgeState.connected -> Color(0xFF4ADE80)
+                spotifyBridgeState.authorized && spotifyConfig.isConfigured -> Color(0xFF38BDF8)
+                spotifyBridgeState.lastError != null -> Color(0xFFF87171)
+                else -> Color(0xFFFBBF24)
+            }
+            Text(
+                text = "Status: ${spotifyBridgeState.statusText}",
+                color = statusColor,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "Spotify Developer Dashboard Values (developer.spotify.com/dashboard):",
+                color = Color(0xFFCBD5E1),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(4.dp))
+
+            val sha1 = appSigningSha1 ?: "Computing…"
+            val effectiveRedirect = SpotifyAppRemoteConfig.normalizeRedirectUri(redirectUriInput)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0B1120), RoundedCornerShape(8.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Android Package Name", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text(
+                            context.packageName,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    TextButton(onClick = { copyToClipboard("Package Name", context.packageName) }) {
+                        Text("Copy")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("SHA-1 Fingerprint (this APK)", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text(
+                            sha1,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    TextButton(
+                        enabled = appSigningSha1 != null,
+                        onClick = { appSigningSha1?.let { copyToClipboard("SHA-1 Fingerprint", it) } },
+                    ) {
+                        Text("Copy")
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Redirect URI", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                        Text(
+                            effectiveRedirect,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    TextButton(onClick = { copyToClipboard("Redirect URI", effectiveRedirect) }) {
+                        Text("Copy")
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = clientIdInput,
+                onValueChange = { clientIdInput = it },
+                label = { Text("Spotify Client ID") },
+                placeholder = { Text("e.g. 0123456789abcdef0123456789abcdef") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = redirectUriInput,
+                onValueChange = { redirectUriInput = it },
+                label = { Text("Redirect URI") },
+                placeholder = { Text(SpotifyAppRemoteConfig.DEFAULT_REDIRECT_URI) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
+                        }.onSuccess {
+                            SpotifyRemoteBridge.refreshStatus(context)
+                            spotifyFeedback = "Saved Spotify credentials. Tap 'Connect & Authorize Spotify' to approve once."
+                            AppLog.i("Saved Spotify App Remote Client ID")
+                        }.onFailure { e ->
+                            spotifyFeedback = e.message ?: "Invalid Spotify credentials"
+                        }
+                    },
+                ) {
+                    Text("Save")
+                }
+
+                Button(
+                    enabled = !spotifyBridgeState.connecting,
+                    onClick = {
+                        val saved = runCatching {
+                            SpotifyAppRemoteConfig.save(context, clientIdInput, redirectUriInput)
+                        }
+                        if (saved.isFailure) {
+                            spotifyFeedback = saved.exceptionOrNull()?.message ?: "Enter a valid Spotify Client ID first"
+                            return@Button
+                        }
+                        spotifyFeedback = "Opening Spotify authorization…"
+                        SpotifyRemoteBridge.connect(
+                            context = context,
+                            showAuthView = true,
+                            onConnected = { remote ->
+                                spotifyFeedback = "Connected! Checking Spotify library sections…"
+                                SpotifyRemoteBridge.loadRootItems(
+                                    remote = remote,
+                                    onLoaded = { items ->
+                                        spotifyFeedback = "Authorized & connected! Found ${items.size} Spotify browse section(s) ready for the car screen."
+                                    },
+                                    onError = { err ->
+                                        spotifyFeedback = "Authorized & connected, but root browse returned: $err"
+                                    },
+                                )
+                            },
+                            onFailure = { msg, _ ->
+                                spotifyFeedback = msg
+                            },
+                        )
+                    },
+                ) {
+                    Text(if (spotifyBridgeState.connecting) "Authorizing…" else "Connect & Authorize Spotify")
+                }
+
+                if (spotifyBridgeState.connected) {
+                    OutlinedButton(
+                        onClick = {
+                            SpotifyRemoteBridge.disconnect(context)
+                            spotifyFeedback = "Disconnected from Spotify App Remote."
+                        },
+                    ) {
+                        Text("Disconnect")
+                    }
+                }
+
+                if (spotifyConfig.isConfigured) {
+                    TextButton(
+                        onClick = {
+                            SpotifyRemoteBridge.disconnect(context)
+                            SpotifyAppRemoteConfig.clear(context)
+                            SpotifyRemoteBridge.refreshStatus(context)
+                            clientIdInput = ""
+                            redirectUriInput = SpotifyAppRemoteConfig.DEFAULT_REDIRECT_URI
+                            spotifyFeedback = "Cleared saved Spotify credentials."
+                        },
+                    ) {
+                        Text("Clear")
+                    }
+                }
+            }
+
+            spotifyFeedback?.let { msg ->
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = msg,
+                    color = if (msg.startsWith("Authorized") || msg.startsWith("Saved") || msg.startsWith("Copied")) {
+                        Color(0xFF4ADE80)
+                    } else {
+                        Color(0xFFFBBF24)
+                    },
+                    fontSize = 12.sp,
+                )
             }
         }
 

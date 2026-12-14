@@ -821,6 +821,7 @@ class CarClockSession(
         main.removeCallbacks(silentMediaCheck)
         CarMediaHub.onUserPlaybackRequested = null
         CarMediaHub.onNowPlayingUpdated = null
+        CarMediaHub.onProjectionEnded(context)
         micProvider?.let(CarMicBridge::detach)
         micProvider = null
         micOpenedCb = null
