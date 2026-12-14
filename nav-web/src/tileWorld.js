@@ -504,6 +504,9 @@ export class TileWorld {
         transparent: true,
         opacity: 0.34,
       }),
+      seawall: new THREE.MeshBasicMaterial({
+        color: theme.isDark ? 0x354154 : 0xd8d5cc,
+      }),
       park: this.parkMat,
       parkPath: new THREE.MeshBasicMaterial({ color: theme.parkPathColor }),
       treeTrunk: new THREE.MeshLambertMaterial({ color: theme.treeTrunk }),
@@ -555,12 +558,13 @@ export class TileWorld {
     this.scene.add(this.groundMesh);
   }
 
-  /** Toggle Satellite Hybrid mode: lets live Esri aerial photography shine under crisp translucent 3D buildings */
+  /** Toggle Satellite Hybrid mode: lets Ultra-HD z19 Esri aerials shine under crisp translucent 3D building silhouettes */
   setSatelliteMode(on) {
     this.satelliteMode = Boolean(on);
     this.groundMesh.visible = !this.satelliteMode;
     this.materials.water.visible = !this.satelliteMode;
     this.materials.waterShore.visible = !this.satelliteMode;
+    this.materials.seawall.visible = !this.satelliteMode;
     this.materials.park.visible = !this.satelliteMode;
     this.materials.parkPath.visible = !this.satelliteMode;
     this.materials.sidewalk.visible = !this.satelliteMode;
@@ -573,8 +577,8 @@ export class TileWorld {
     this.materials.buildingShadow.visible = !this.satelliteMode;
     this.materials.nightLampPool.visible = !this.satelliteMode && Boolean(this.theme.isDark);
 
-    // Make 3D buildings softly translucent architectural silhouettes in Satellite Hybrid mode
-    const op = this.satelliteMode ? 0.48 : 1.0;
+    // Crisp translucent architectural silhouettes so Ultra-HD z19 aerial streets & roofs stay crystal-clear
+    const op = this.satelliteMode ? 0.30 : 1.0;
     this.buildingWallMat.transparent = this.satelliteMode;
     this.buildingWallMat.uniforms.uOpacity.value = op;
     this.buildingRoofMat.transparent = this.satelliteMode;
@@ -587,6 +591,7 @@ export class TileWorld {
     this.theme = theme;
     this.materials.ground.color.setHex(theme.groundColor);
     this.materials.waterShore.color.setHex(theme.waterShallow);
+    this.materials.seawall.color.setHex(theme.isDark ? 0x354154 : 0xd8d5cc);
     this.parkMat.uniforms.uParkColor.value.setHex(theme.parkColor);
     this.parkMat.uniforms.uFogColor.value.setHex(theme.fogColor);
     this.parkMat.uniforms.uFogNear.value = theme.fogNear;
@@ -813,6 +818,7 @@ export class TileWorld {
 
     const waterBuilder = new MeshBuilder();
     const waterShoreBuilder = new MeshBuilder();
+    const seawallBuilder = new MeshBuilder();
     const parkBuilder = new MeshBuilder();
     const parkPathBuilder = new MeshBuilder();
 
@@ -834,7 +840,7 @@ export class TileWorld {
       return this.projection.latLonToXZ(lat, lon);
     };
 
-    // 1. SMOOTH ORGANIC WATER (Chaikin corner-cutting coastline smoothing + soft shallow shoreline apron)
+    // 1. SMOOTH ORGANIC WATER (Chaikin corner-cutting coastline smoothing + seawall + soft shallow apron)
     const waterCoastSamples = [];
     const waterLayer = tile.layers.water;
     if (waterLayer) {
@@ -847,7 +853,7 @@ export class TileWorld {
           const ringsXZ = [smoothedOuter, ...smoothedHoles].map((r) => r.map((p) => toXZ(p, f.extent)));
           addFlatPolygon(waterBuilder, ringsXZ, -0.14);
 
-          // Soft shallow shoreline band along non-boundary coastline edges
+          // Soft shallow shoreline band + architectural stone seawall promenade edge along coastlines
           const isTileEdge = (p) => p.x <= 4 || p.x >= f.extent - 4 || p.y <= 4 || p.y >= f.extent - 4;
           const coastPts = [];
           for (let k = 0; k < smoothedOuter.length; k++) {
@@ -855,6 +861,7 @@ export class TileWorld {
             if (isTileEdge(p)) {
               if (coastPts.length >= 2) {
                 addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
+                addFlatCappedRibbon(seawallBuilder, coastPts, 1.9, -0.045);
               }
               coastPts.length = 0;
             } else {
@@ -865,6 +872,7 @@ export class TileWorld {
           }
           if (coastPts.length >= 2) {
             addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
+            addFlatCappedRibbon(seawallBuilder, coastPts, 1.9, -0.045);
           }
         }
       }
@@ -1537,6 +1545,7 @@ export class TileWorld {
 
     addMesh(waterBuilder, this.materials.water);
     addMesh(waterShoreBuilder, this.materials.waterShore);
+    addMesh(seawallBuilder, this.materials.seawall);
     addMesh(parkBuilder, this.materials.park);
     addMesh(parkPathBuilder, this.materials.parkPath);
 

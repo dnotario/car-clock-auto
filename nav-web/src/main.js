@@ -154,7 +154,7 @@ scene.add(sunLight.target);
 const projection = new LocalProjection(PRESET_CITIES.sf.lat, PRESET_CITIES.sf.lon);
 const nav = new NavEngine(projection);
 const world = new TileWorld(scene, projection, activeTheme);
-const satellite = new SatelliteLayer(scene, projection);
+const satellite = new SatelliteLayer(scene, projection, renderer.capabilities.getMaxAnisotropy());
 const vehicle = new HeroVehicle(scene);
 const routeRenderer = new RouteRenderer(scene, activeTheme);
 

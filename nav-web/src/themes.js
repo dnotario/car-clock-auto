@@ -570,23 +570,27 @@ export function createWaterMaterial(theme) {
       varying vec3 vWorldPos;
 
       void main() {
-        vec2 p = vWorldPos.xz * 0.045;
-        float w1 = sin(p.x * 1.3 + uTime * 0.75) * cos(p.y * 1.15 - uTime * 0.55);
-        float w2 = sin((p.x * 0.8 - p.y * 1.4) * 2.1 + uTime * 1.05) * 0.45;
-        float w3 = cos((p.x + p.y) * 3.4 - uTime * 1.3) * 0.22;
-        float wave = w1 + w2 + w3;
+        vec2 p = vWorldPos.xz * 0.048;
+        float w1 = sin(p.x * 1.35 + uTime * 0.72) * cos(p.y * 1.18 - uTime * 0.52);
+        float w2 = sin((p.x * 0.85 - p.y * 1.45) * 2.3 + uTime * 1.05) * 0.45;
+        float w3 = cos((p.x + p.y) * 4.2 - uTime * 1.4) * 0.24;
+        float micro = sin(vWorldPos.x * 0.65 + uTime * 1.8) * cos(vWorldPos.z * 0.72 - uTime * 1.5) * 0.14;
+        float wave = w1 + w2 + w3 + micro;
 
-        vec3 n = normalize(vec3(wave * 0.055, 1.0, (w1 - w2) * 0.055));
+        // Large-scale bathymetric coastal color variation
+        float depthPatch = sin(vWorldPos.x * 0.0085 + 1.2) * cos(vWorldPos.z * 0.009 - 0.5) * 0.5 + 0.5;
+        vec3 n = normalize(vec3(wave * 0.075, 1.0, (w1 - w2 + micro * 1.4) * 0.075));
         vec3 viewDir = normalize(cameraPosition - vWorldPos);
-        float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.2);
+        float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.0);
 
-        vec3 base = mix(uDeep, uShallow, 0.35 + 0.16 * wave);
-        vec3 col = mix(base, uReflect, clamp(fresnel * 0.42, 0.0, 0.45));
+        vec3 base = mix(uDeep, uShallow, clamp(0.24 + depthPatch * 0.28 + 0.14 * wave, 0.0, 1.0));
+        vec3 col = mix(base, uReflect, clamp(fresnel * 0.48, 0.0, 0.52));
 
-        // Gentle specular sky glint
+        // Crisp sunlit wave specular glints + broad water sheen
         vec3 halfV = normalize(normalize(uSunDir) + viewDir);
-        float spec = pow(max(dot(n, halfV), 0.0), 72.0);
-        col += uReflect * spec * 0.38;
+        float specBroad = pow(max(dot(n, halfV), 0.0), 36.0);
+        float specSparkle = pow(max(dot(n, halfV), 0.0), 180.0);
+        col += uReflect * (specBroad * 0.22 + specSparkle * 0.65);
 
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
