@@ -1477,6 +1477,50 @@ window.NavBridge = {
   setCamera(modeName) {
     setCameraModeById(modeName);
   },
+  setPaused(paused) {
+    window.__setPaused?.(Boolean(paused));
+  },
+  async search(query, autoPreview = false) {
+    const q = String(query || '').trim();
+    if (!q) return false;
+    if (autoPreview) {
+      const items = await nav.searchPlaces(q, null);
+      if (items.length > 0) {
+        selectSearchDestination(items[0]);
+        return true;
+      }
+    }
+    openSearchSheet(q);
+    return true;
+  },
+  handleBack() {
+    if (layersOpen) {
+      setLayersOpen(false);
+      return true;
+    }
+    if (stepsOpen) {
+      setStepsOpen(false);
+      return true;
+    }
+    if (drawerOpen) {
+      setDrawerOpen(false);
+      return true;
+    }
+    if (uxState === 'along-route') {
+      routeRenderer.clearCandidatePins();
+      setUxState(returnStateFromAlong);
+      return true;
+    }
+    if (uxState === 'search') {
+      setUxState(nav.route ? (nav.isNavigating ? 'navigating' : 'preview') : 'explore');
+      return true;
+    }
+    if (uxState === 'preview') {
+      cancelNavigation(true);
+      return true;
+    }
+    return false;
+  },
 };
 
 window.addEventListener('resize', () => {
