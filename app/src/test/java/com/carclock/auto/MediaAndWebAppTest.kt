@@ -8,6 +8,7 @@ import com.carclock.auto.media.MediaAppDiscovery
 import com.carclock.auto.media.MediaAppDiscovery.MediaAppEntry
 import com.carclock.auto.media.SpotifyAppRemoteConfig
 import com.carclock.auto.media.SpotifyRemoteBridge
+import com.carclock.auto.media.SpotifyWebApi
 import com.spotify.android.appremote.api.error.AuthenticationFailedException
 import com.spotify.android.appremote.api.error.CouldNotFindSpotifyApp
 import com.spotify.android.appremote.api.error.NotLoggedInException
@@ -223,11 +224,11 @@ class MediaAndWebAppTest {
         )
         assertTrue(
             SpotifyRemoteBridge.describeConnectionError(UserNotAuthorizedException("unauth", null), showAuthView = false)
-                .contains("Connect & Authorize Spotify"),
+                .contains("Sign In with Spotify (Browser)"),
         )
         assertTrue(
             SpotifyRemoteBridge.describeConnectionError(UserNotAuthorizedException("unauth", null), showAuthView = true)
-                .contains("canceled or denied"),
+                .contains("Sign In with Spotify (Browser)"),
         )
         assertTrue(
             SpotifyRemoteBridge.describeConnectionError(AuthenticationFailedException("bad client", null), showAuthView = true)
@@ -237,5 +238,136 @@ class MediaAndWebAppTest {
             SpotifyRemoteBridge.describeConnectionError(OfflineModeException("offline", null), showAuthView = false)
                 .contains("Offline Mode"),
         )
+    }
+
+    @Test
+    fun computesRfc7636PkceChallengeAndBuildsAuthorizeUrl() {
+        // RFC 7636 Appendix B test vector
+        val verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+        assertEquals(
+            "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            SpotifyWebApi.computeCodeChallenge(verifier),
+        )
+
+        val url = SpotifyWebApi.buildAuthorizeUrl(
+            clientId = "0123456789abcdef0123456789abcdef",
+            redirectUri = "carclockauto://spotify-callback",
+            codeChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+            state = "state123",
+        )
+        assertTrue(url.startsWith("https://accounts.spotify.com/authorize?"))
+        assertTrue(url.contains("client_id=0123456789abcdef0123456789abcdef"))
+        assertTrue(url.contains("response_type=code"))
+        assertTrue(url.contains("code_challenge_method=S256"))
+        assertTrue(url.contains("redirect_uri=carclockauto%3A%2F%2Fspotify-callback"))
+        assertTrue(url.contains("playlist-read-private"))
+        assertTrue(url.contains("app-remote-control"))
+    }
+
+    @Test
+    fun parsesSpotifyCallbackQueryForCodeAndErrors() {
+        val ok = SpotifyWebApi.parseCallbackQuery("code=AQD123&state=xyz987")
+        assertEquals("AQD123", ok.code)
+        assertEquals("xyz987", ok.state)
+        assertNull(ok.error)
+
+        val denied = SpotifyWebApi.parseCallbackQuery("error=access_denied&error_description=User+declined&state=xyz987")
+        assertNull(denied.code)
+        assertEquals("access_denied", denied.error)
+        assertEquals("User declined", denied.errorDescription)
+    }
+
+    @Test
+    fun parsesSpotify2026PlaylistsAndPlaylistItemsJson() {
+        val playlistsJson = """
+            {
+              "items": [
+                {
+                  "id": "pl1",
+                  "name": "Road Trip",
+                  "uri": "spotify:playlist:pl1",
+                  "owner": { "display_name": "Diego" },
+                  "items": { "total": 42 },
+                  "images": [
+                    { "url": "https://img/640.jpg", "width": 640 },
+                    { "url": "https://img/300.jpg", "width": 300 }
+                  ]
+                },
+                {
+                  "id": "pl2",
+                  "name": "Legacy Count",
+                  "uri": "spotify:playlist:pl2",
+                  "owner": { "display_name": "Alex" },
+                  "tracks": { "total": 10 }
+                }
+              ]
+            }
+        """.trimIndent()
+        val playlists = SpotifyWebApi.parsePlaylistsJson(playlistsJson)
+        assertEquals(2, playlists.size)
+        assertEquals("Road Trip", playlists[0].title)
+        assertEquals("Diego • 42 items", playlists[0].subtitle)
+        assertEquals("https://img/300.jpg", playlists[0].imageUrl)
+        assertTrue(playlists[0].isBrowsable)
+        assertEquals("web:playlist:pl1", playlists[0].nextNodeId)
+        assertEquals("Alex • 10 items", playlists[1].subtitle)
+
+        val itemsJson = """
+            {
+              "items": [
+                {
+                  "item": {
+                    "id": "tr1",
+                    "type": "track",
+                    "name": "Midnight City",
+                    "uri": "spotify:track:tr1",
+                    "artists": [{ "name": "M83" }],
+                    "album": { "name": "Hurry Up", "images": [{ "url": "https://img/alb.jpg", "width": 300 }] }
+                  }
+                },
+                {
+                  "track": {
+                    "id": "tr2",
+                    "type": "track",
+                    "name": "Fallback Field Track",
+                    "uri": "spotify:track:tr2",
+                    "artists": [{ "name": "Artist B" }]
+                  }
+                }
+              ]
+            }
+        """.trimIndent()
+        val items = SpotifyWebApi.parsePlaylistItemsJson(itemsJson, "pl1")
+        assertEquals(3, items.size) // Play All + 2 tracks
+        assertEquals("Play All", items[0].title)
+        assertEquals("spotify:playlist:pl1", items[0].contextUri)
+        assertEquals("Midnight City", items[1].title)
+        assertEquals("M83 • Hurry Up", items[1].subtitle)
+        assertEquals("spotify:track:tr1", items[1].spotifyUri)
+        assertEquals("spotify:playlist:pl1", items[1].contextUri)
+        assertEquals("Fallback Field Track", items[2].title)
+    }
+
+    @Test
+    fun selectsBestSpotifyDeviceAndBuildsPlayRequestBody() {
+        val devices = SpotifyWebApi.parseDevicesJson(
+            """
+            {
+              "devices": [
+                { "id": "tv1", "name": "Living Room TV", "type": "TV", "is_active": false, "is_restricted": false },
+                { "id": "phone1", "name": "Pixel", "type": "Smartphone", "is_active": false, "is_restricted": false },
+                { "id": "restricted1", "name": "Locked", "type": "Speaker", "is_active": true, "is_restricted": true }
+              ]
+            }
+            """.trimIndent(),
+        )
+        assertEquals("phone1", SpotifyWebApi.pickPlaybackDevice(devices)?.id)
+
+        val withOffset = SpotifyWebApi.buildPlayRequestBody("spotify:track:abc", "spotify:playlist:pl1")
+        assertTrue(withOffset.contains("\"context_uri\":\"spotify:playlist:pl1\""))
+        assertTrue(withOffset.contains("\"offset\":{\"uri\":\"spotify:track:abc\"}"))
+
+        val singleTrack = SpotifyWebApi.buildPlayRequestBody("spotify:track:abc", null)
+        assertTrue(singleTrack.contains("\"uris\":[\"spotify:track:abc\"]"))
     }
 }
