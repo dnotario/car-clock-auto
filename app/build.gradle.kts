@@ -1,7 +1,67 @@
+import java.util.Base64
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+data class ReleaseSigningSpec(
+    val storeFile: File,
+    val storePassword: String,
+    val keyAlias: String,
+    val keyPassword: String,
+)
+
+fun resolveReleaseSigning(): ReleaseSigningSpec? {
+    val envPath = System.getenv("CARCLOCK_KEYSTORE_PATH")?.trim().orEmpty()
+    val envStorePass = System.getenv("CARCLOCK_KEYSTORE_PASSWORD")?.trim().orEmpty()
+    val envAlias = System.getenv("CARCLOCK_KEY_ALIAS")?.trim().orEmpty()
+    val envKeyPass = System.getenv("CARCLOCK_KEY_PASSWORD")?.trim().orEmpty().ifEmpty { envStorePass }
+    if (envPath.isNotEmpty() && envStorePass.isNotEmpty() && envAlias.isNotEmpty()) {
+        val f = File(envPath)
+        if (f.isFile) {
+            return ReleaseSigningSpec(f, envStorePass, envAlias, envKeyPass)
+        }
+    }
+
+    val candidateProps = listOf(
+        rootProject.file("keystore.properties"),
+        File("/home/antigravity/upload/carclock-signing.properties"),
+    )
+    for (propsFile in candidateProps) {
+        if (!propsFile.isFile) continue
+        val props = Properties().apply { propsFile.inputStream().use(::load) }
+        val storePath = props.getProperty("storeFile")?.trim().orEmpty()
+        val storePass = props.getProperty("storePassword")?.trim().orEmpty()
+        val alias = props.getProperty("keyAlias")?.trim().orEmpty()
+        val keyPass = props.getProperty("keyPassword")?.trim().orEmpty().ifEmpty { storePass }
+        if (storePath.isEmpty() || storePass.isEmpty() || alias.isEmpty()) continue
+
+        val directFile = File(storePath).let { if (it.isAbsolute) it else File(propsFile.parentFile, storePath) }
+        if (directFile.isFile) {
+            return ReleaseSigningSpec(directFile, storePass, alias, keyPass)
+        }
+
+        val b64Candidates = listOf(
+            File(propsFile.parentFile, "carclock-release-keystore.b64"),
+            File(propsFile.parentFile, "$storePath.b64"),
+        )
+        val b64File = b64Candidates.firstOrNull { it.isFile }
+        if (b64File != null) {
+            val decoded = layout.buildDirectory.file("signing/carclock-release.keystore").get().asFile
+            decoded.parentFile?.mkdirs()
+            val bytes = Base64.getMimeDecoder().decode(b64File.readText(Charsets.UTF_8).trim())
+            if (!decoded.isFile || !decoded.readBytes().contentEquals(bytes)) {
+                decoded.writeBytes(bytes)
+            }
+            return ReleaseSigningSpec(decoded, storePass, alias, keyPass)
+        }
+    }
+    return null
+}
+
+val releaseSigning = resolveReleaseSigning()
 
 android {
     namespace = "com.carclock.auto"
@@ -11,8 +71,19 @@ android {
         applicationId = "com.carclock.auto"
         minSdk = 26
         targetSdk = 36
-        versionCode = 12
-        versionName = "0.12.0"
+        versionCode = 13
+        versionName = "0.12.1"
+    }
+
+    signingConfigs {
+        if (releaseSigning != null) {
+            create("release") {
+                storeFile = releaseSigning.storeFile
+                storePassword = releaseSigning.storePassword
+                keyAlias = releaseSigning.keyAlias
+                keyPassword = releaseSigning.keyPassword
+            }
+        }
     }
 
     buildTypes {
@@ -23,7 +94,11 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (releaseSigning != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
