@@ -20,7 +20,7 @@ const ROAD_SPECS = {
   path: { width: 2.0, casing: 0.0, tier: 'local', centerLine: false },
 };
 
-const LABEL_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
+const LABEL_CLASSES = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor']);
 
 function coordHash(x, z) {
   const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
@@ -88,14 +88,15 @@ class BuildingWallBuilder {
   }
 
   addWallQuad(ax, ay0, az, bx, by0, bz, topY, nx, nz, tint) {
-    // 2 triangles: (a0, b0, b1) and (a0, b1, a1)
+    // Outward-facing CCW triangles: (a0, b1, b0) and (a0, a1, b1)
+    // Cross product (b1-a0)x(b0-a0) = (+dz*H, 0, -dx*H), matching outward normal (nx, 0, nz).
     this.pos.push(
       ax, ay0, az,
+      bx, topY, bz,
       bx, by0, bz,
-      bx, topY, bz,
       ax, ay0, az,
-      bx, topY, bz,
-      ax, topY, az
+      ax, topY, az,
+      bx, topY, bz
     );
     this.norm.push(
       nx, 0, nz,
@@ -105,7 +106,7 @@ class BuildingWallBuilder {
       nx, 0, nz,
       nx, 0, nz
     );
-    this.heightRatio.push(0, 0, 1, 0, 1, 1);
+    this.heightRatio.push(0, 1, 0, 0, 1, 1);
     this.tint.push(tint, tint, tint, tint, tint, tint);
   }
 
@@ -417,8 +418,6 @@ export class TileWorld {
       }),
       buildingEdge: new THREE.LineBasicMaterial({
         color: theme.buildingEdge,
-        transparent: true,
-        opacity: 0.78,
       }),
     };
   }
@@ -762,7 +761,7 @@ export class TileWorld {
     }
     entry.roads = minimapRoads;
 
-    // 4. SCULPTED GOOGLE MAPS 3D ARCHITECTURAL BUILDINGS (Clean Driving-Mode Proportions + Corner Creases + Rooftop Setbacks)
+    // 4. SOLID SCULPTED GOOGLE MAPS 3D BUILDINGS (Exact Outward Winding + Corner Creases)
     const buildingLayer = tile.layers.building;
     if (buildingLayer) {
       for (let i = 0; i < buildingLayer.length; i++) {
@@ -777,18 +776,21 @@ export class TileWorld {
           const hSeed = coordHash(outer[0].x, outer[0].z);
           const minH = Number(f.properties.render_min_height) || 0;
           const rawH = Number(f.properties.render_height);
-          // Logarithmic Google Maps Driving-Mode scale: preserves skyline variety (6m..27m) without giant canyon walls
-          const height = rawH > 1 ? Math.min(4.2 + Math.log1p(rawH) * 4.8, 27) : 5.2 + hSeed * 5.2;
+          // Clean Google Maps Driving-Mode proportions (5.5m..24m)
+          const height = rawH > 1 ? Math.min(4.2 + Math.log1p(rawH) * 4.4, 24) : 5.2 + hSeed * 4.8;
           const topY = Math.max(minH + 3.0, height);
 
           for (let rIdx = 0; rIdx < ringsXZ.length; rIdx++) {
             const ring = ringsXZ[rIdx];
-            let areaXZ = 0;
-            for (let k = 0, l = ring.length - 1; k < ring.length; l = k++) {
-              areaXZ += (ring[l].x - ring[k].x) * (ring[k].z + ring[l].z);
+            // Exact shoelace area in XZ: positive => (dz, -dx) points OUTWARD on outer rings
+            let shoelaceXZ = 0;
+            for (let k = 0; k < ring.length; k++) {
+              const p1 = ring[k];
+              const p2 = ring[(k + 1) % ring.length];
+              shoelaceXZ += p1.x * p2.z - p2.x * p1.z;
             }
             const isOuter = rIdx === 0;
-            const flip = (isOuter && areaXZ < 0) || (!isOuter && areaXZ > 0);
+            const flip = (isOuter && shoelaceXZ < 0) || (!isOuter && shoelaceXZ > 0);
 
             for (let k = 0; k < ring.length; k++) {
               const pA = ring[k];
@@ -825,55 +827,16 @@ export class TileWorld {
           }
 
           addFlatPolygon(roofBuilder, ringsXZ, topY);
-
-          // Subtle architectural rooftop setback on larger buildings so roofs have clean 3D depth
-          if (topY > 11.5 && outer.length >= 4) {
-            let cx = 0, cz = 0;
-            let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-            for (const p of outer) {
-              cx += p.x;
-              cz += p.z;
-              if (p.x < minX) minX = p.x;
-              if (p.x > maxX) maxX = p.x;
-              if (p.z < minZ) minZ = p.z;
-              if (p.z > maxZ) maxZ = p.z;
-            }
-            cx /= outer.length;
-            cz /= outer.length;
-            const spanX = maxX - minX;
-            const spanZ = maxZ - minZ;
-            if (spanX > 15 && spanZ > 15) {
-              const hx = Math.min(spanX * 0.24, 7.5);
-              const hz = Math.min(spanZ * 0.24, 7.5);
-              const capTop = topY + 2.0 + hSeed * 1.4;
-              const cPts = [
-                { x: cx - hx, z: cz - hz },
-                { x: cx + hx, z: cz - hz },
-                { x: cx + hx, z: cz + hz },
-                { x: cx - hx, z: cz + hz },
-              ];
-              for (let c = 0; c < 4; c++) {
-                const a = cPts[c];
-                const b = cPts[(c + 1) % 4];
-                const dx = b.x - a.x;
-                const dz = b.z - a.z;
-                const sl = Math.hypot(dx, dz) || 1;
-                wallBuilder.addWallQuad(a.x, topY, a.z, b.x, topY, b.z, capTop, dz / sl, -dx / sl, hSeed);
-                roofEdgePositions.push(a.x, capTop + 0.04, a.z, b.x, capTop + 0.04, b.z);
-              }
-              addFlatPolygon(roofBuilder, [cPts], capTop);
-            }
-          }
         }
       }
     }
 
-    // 5. STRUCTURED STREET LABEL ANCHORS (rendered crisply by 2D MapLabelOverlay)
+    // 5. MULTI-SAMPLE STREET LABEL ANCHORS (rendered crisply by 2D MapLabelOverlay)
     const nameLayer = tile.layers.transportation_name;
     const labels = [];
     if (nameLayer) {
       const placedCells = new Set();
-      const PRIORITY = { motorway: 5, trunk: 4, primary: 3, secondary: 2, tertiary: 1 };
+      const PRIORITY = { motorway: 6, trunk: 5, primary: 4, secondary: 3, tertiary: 2, minor: 1 };
 
       for (let i = 0; i < nameLayer.length; i++) {
         const f = nameLayer.feature(i);
@@ -882,16 +845,6 @@ export class TileWorld {
         const rawName = (f.properties.name || f.properties.name_en || '').trim();
         if (!rawName || !LABEL_CLASSES.has(cls)) continue;
 
-        const lines = f.loadGeometry();
-        if (!lines.length || lines[0].length < 2) continue;
-        const line = lines[0];
-        const mid = line[Math.floor(line.length / 2)];
-        const xz = toXZ(mid, f.extent);
-
-        const cellKey = `${rawName}|${Math.round(xz.x / 120)},${Math.round(xz.z / 120)}`;
-        if (placedCells.has(cellKey)) continue;
-        placedCells.add(cellKey);
-
         const shortName = rawName
           .replace(/\bStreet\b/g, 'St')
           .replace(/\bAvenue\b/g, 'Ave')
@@ -899,13 +852,49 @@ export class TileWorld {
           .replace(/\bDrive\b/g, 'Dr')
           .replace(/\bRoad\b/g, 'Rd');
 
-        labels.push({
-          name: shortName,
-          x: xz.x,
-          z: xz.z,
-          priority: PRIORITY[cls] || 1,
-          isHighway: cls === 'motorway' || cls === 'trunk',
-        });
+        for (const line of f.loadGeometry()) {
+          if (line.length < 2) continue;
+          const pts = line.map((p) => toXZ(p, f.extent));
+          // Sample along long avenues every ~130m so nearby visible segments always get a label anchor
+          let accum = 65;
+          for (let s = 0; s < pts.length - 1; s++) {
+            const a = pts[s];
+            const b = pts[s + 1];
+            const segLen = Math.hypot(b.x - a.x, b.z - a.z);
+            if (segLen < 1) continue;
+            while (accum <= segLen) {
+              const t = accum / segLen;
+              const lx = a.x + (b.x - a.x) * t;
+              const lz = a.z + (b.z - a.z) * t;
+              const cellKey = `${shortName}|${Math.round(lx / 110)},${Math.round(lz / 110)}`;
+              if (!placedCells.has(cellKey)) {
+                placedCells.add(cellKey);
+                labels.push({
+                  name: shortName,
+                  x: lx,
+                  z: lz,
+                  priority: PRIORITY[cls] || 1,
+                  isHighway: cls === 'motorway' || cls === 'trunk',
+                });
+              }
+              accum += 130;
+            }
+            accum -= segLen;
+          }
+          // Fallback midpoint for short streets
+          const mid = pts[Math.floor(pts.length / 2)];
+          const cellKey = `${shortName}|${Math.round(mid.x / 110)},${Math.round(mid.z / 110)}`;
+          if (!placedCells.has(cellKey)) {
+            placedCells.add(cellKey);
+            labels.push({
+              name: shortName,
+              x: mid.x,
+              z: mid.z,
+              priority: PRIORITY[cls] || 1,
+              isHighway: cls === 'motorway' || cls === 'trunk',
+            });
+          }
+        }
       }
     }
     entry.labels = labels;

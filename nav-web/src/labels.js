@@ -24,35 +24,52 @@ export class MapLabelOverlay {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  render(camera, labels, carX, carZ, theme) {
+  render(camera, labels, carX, carZ, theme, route = null) {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.w, this.h);
-    if (!labels || labels.length === 0) return;
+    camera.updateMatrixWorld();
 
-    // Reserve HUD exclusion zones so street labels never collide with cards or minimap
+    // Reserve HUD exclusion zones so street labels never collide with UI cards
     const placed = [
-      { x: 0, y: 0, w: Math.min(400, this.w * 0.45), h: 250 }, // Top-left turn card + search
-      { x: this.w - 310, y: 0, w: 310, h: 290 },               // Top-right status + FABs
-      { x: 0, y: this.h - 260, w: 200, h: 260 },               // Bottom-left speed + minimap
-      { x: this.w * 0.5 - 240, y: this.h - 100, w: 480, h: 100 }, // Bottom-center trip sheet
+      { x: 0, y: 0, w: Math.min(395, this.w * 0.42), h: 245 },    // Top-left turn card + search
+      { x: this.w - 280, y: 0, w: 280, h: 280 },                  // Top-right status + FABs
+      { x: 0, y: this.h - 250, w: 195, h: 250 },                  // Bottom-left speed + minimap
+      { x: this.w * 0.5 - 240, y: this.h - 95, w: 480, h: 95 },   // Bottom-center trip sheet
     ];
 
     const candidates = [];
-    for (const item of labels) {
+    const consider = (item, boost = 0) => {
       const dist = Math.hypot(item.x - carX, item.z - carZ);
-      if (dist < 18 || dist > 360) continue;
+      if (dist < 22 || dist > 420) return;
 
-      this._vec.set(item.x, 2.2, item.z);
+      this._vec.set(item.x, item.y ?? 3.0, item.z);
       this._vec.project(camera);
-      // Behind camera or outside screen
-      if (this._vec.z < -1 || this._vec.z > 1) continue;
+      if (this._vec.z < -1 || this._vec.z > 1) return;
       const sx = (this._vec.x * 0.5 + 0.5) * this.w;
       const sy = (-this._vec.y * 0.5 + 0.5) * this.h;
-      if (sx < 40 || sx > this.w - 40 || sy < 30 || sy > this.h - 40) continue;
+      if (sx < 50 || sx > this.w - 50 || sy < 36 || sy > this.h - 45) return;
 
-      // Priority: highways & major avenues first, then closer labels
-      const score = (item.priority || 0) * 1000 - dist;
+      const score = ((item.priority || 1) + boost) * 1000 - dist;
       candidates.push({ item, sx, sy, dist, score });
+    };
+
+    // High-priority labels for active route turns & destination
+    if (route?.steps) {
+      for (const s of route.steps) {
+        if (s.type === 'arrive' && route.destLabel) {
+          consider({ name: route.destLabel, x: s.x, z: s.z, y: 12, priority: 10, isDest: true });
+        } else if (s.roadName) {
+          const short = s.roadName
+            .replace(/\bStreet\b/g, 'St')
+            .replace(/\bAvenue\b/g, 'Ave')
+            .replace(/\bBoulevard\b/g, 'Blvd');
+          consider({ name: short, x: s.x, z: s.z, y: 4.0, priority: 8 });
+        }
+      }
+    }
+
+    if (labels) {
+      for (const item of labels) consider(item);
     }
 
     candidates.sort((a, b) => b.score - a.score);

@@ -74,19 +74,20 @@ function showToast(msg, durationMs = 2800) {
 }
 
 // ---------- Three.js Clean Cartographic Renderer ----------
-let activeThemeKey = 'day';
+const urlParams = new URLSearchParams(window.location.search);
+const snapshotMode = urlParams.get('snapshot'); // 'day' | 'night' | null
+let activeThemeKey = snapshotMode === 'night' ? 'night' : 'day';
 let activeTheme = THEMES[activeThemeKey];
+document.documentElement.setAttribute('data-theme', activeThemeKey);
 let cameraModeIdx = 0;
 let simSpeedIdx = 1;
 let avatarMode = 'puck';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.outputColorSpace = THREE.SRGBColorSpace;
-viewport.appendChild(renderer.domElement);
-
-// Detect software WebGL (e.g., headless SwiftShader) to apply compositor-friendly frame pacing
+const renderer = new THREE.WebGLRenderer({
+  antialias: true,
+  powerPreference: 'high-performance',
+  preserveDrawingBuffer: Boolean(snapshotMode),
+});
 let isSoftwareGl = false;
 try {
   const gl = renderer.getContext();
@@ -98,6 +99,10 @@ try {
 } catch {
   isSoftwareGl = false;
 }
+renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(activeTheme.fogColor, activeTheme.fogNear, activeTheme.fogFar);
@@ -477,12 +482,12 @@ function updateCamera(dt, snap = false) {
   let targetFov = 50;
 
   if (mode === 'chase') {
-    // Classic Google Maps 3D navigation tilt: open multi-block view + puck comfortably above trip sheet
+    // Classic Google Maps 3D navigation tilt: puck sits cleanly above bottom trip sheet with 4+ blocks visible ahead
     const speedZoom = Math.min(nav.speedMps / 28, 1);
-    const backDist = 44 + speedZoom * 10;
-    const height = 48 + userPitchOffset * 34 + speedZoom * 8;
+    const backDist = 52 + speedZoom * 10;
+    const height = 46 + userPitchOffset * 34 + speedZoom * 8;
     desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * 64, 0, nav.z + fwdZ * 64);
+    desiredLook.set(nav.x + fwdX * 28, 0, nav.z + fwdZ * 28);
     targetFov = 48 + speedZoom * 4;
   } else if (mode === 'drone') {
     // Elevated top-down overview
@@ -545,6 +550,13 @@ window.NavBridge = {
     avatarMode = mode === 'car' ? 'car' : 'puck';
     vehicle.setAvatarMode(avatarMode);
   },
+  setPaused(paused) {
+    renderPaused = Boolean(paused);
+    if (!renderPaused) {
+      lastTime = performance.now();
+      requestAnimationFrame(animate);
+    }
+  },
 };
 
 window.addEventListener('resize', () => {
@@ -559,12 +571,22 @@ let minimapAccum = 0;
 let fpsFrames = 0;
 let fpsAccum = 0;
 let firstCameraSnap = true;
+let renderPaused = false;
+
+let totalFramesRendered = 0;
 
 function scheduleNextFrame(renderDurationMs) {
-  // Yield cleanly to compositor on software WebGL so UI & screenshots stay responsive,
-  // while keeping full 60-120 FPS rAF on real desktop & mobile GPUs.
-  if (isSoftwareGl || renderDurationMs > 55) {
-    setTimeout(() => requestAnimationFrame(animate), 65);
+  totalFramesRendered++;
+  if (snapshotMode && totalFramesRendered >= 14 && world.tiles.size >= 9 && world.pendingBuilds.length === 0 && nav.route) {
+    renderPaused = true;
+    document.body.dataset.snapshotReady = 'true';
+    return;
+  }
+  if (renderPaused) return;
+  if (isSoftwareGl || renderDurationMs > 90) {
+    setTimeout(() => {
+      if (!renderPaused) requestAnimationFrame(animate);
+    }, 160);
   } else {
     requestAnimationFrame(animate);
   }
@@ -580,7 +602,13 @@ function animate(now) {
   fpsFrames++;
   fpsAccum += rawDt;
   if (fpsAccum >= 0.5) {
-    fpsBadge.textContent = `${Math.round(fpsFrames / fpsAccum)} fps`;
+    const fps = Math.round(fpsFrames / fpsAccum);
+    if (isSoftwareGl || snapshotMode || fps < 12) {
+      fpsBadge.classList.add('hidden');
+    } else {
+      fpsBadge.classList.remove('hidden');
+      fpsBadge.textContent = `${fps} fps`;
+    }
     fpsFrames = 0;
     fpsAccum = 0;
   }
@@ -606,7 +634,7 @@ function animate(now) {
   firstCameraSnap = false;
 
   renderer.render(scene, camera);
-  labelOverlay.render(camera, world.getStreetLabels(), nav.x, nav.z, activeTheme);
+  labelOverlay.render(camera, world.getStreetLabels(), nav.x, nav.z, activeTheme, nav.route);
 
   // Update Material 3 HUD readouts
   const mph = Math.round(hud.speedMps * 2.23694);
@@ -660,6 +688,8 @@ function animate(now) {
 
 // ---------- Boot Sequence ----------
 async function boot() {
+  themeIconMoon.classList.toggle('hidden', activeThemeKey === 'night');
+  themeIconSun.classList.toggle('hidden', activeThemeKey === 'day');
   const sf = PRESET_CITIES.sf;
   await teleportTo(sf.lat, sf.lon, sf.label, false);
   requestAnimationFrame(animate);

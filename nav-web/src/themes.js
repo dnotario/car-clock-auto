@@ -31,18 +31,18 @@ export const THEMES = {
     roadHighwayCasing: 0xe3a726,
     laneLine: 0xd9dde3,
     laneLineHighway: 0xfff2bf,
-    buildingBase: 0xdbe0e7,
-    buildingTop: 0xf3f5f8,
-    buildingRoof: 0xf7f9fb,
-    buildingEdge: 0xc3cad4,
+    buildingBase: 0xc9d1dc,
+    buildingTop: 0xebeff4,
+    buildingRoof: 0xf8fafc,
+    buildingEdge: 0xb0bac7,
     ambientColor: 0xffffff,
-    ambientIntensity: 0.8,
+    ambientIntensity: 0.78,
     hemiSky: 0xffffff,
-    hemiGround: 0xd0d7e0,
-    hemiIntensity: 0.6,
-    sunColor: 0xfffcf2,
-    sunIntensity: 0.9,
-    sunPos: [180, 320, 140],
+    hemiGround: 0xc4ccd6,
+    hemiIntensity: 0.62,
+    sunColor: 0xfffdf5,
+    sunIntensity: 0.95,
+    sunPos: [200, 260, 140],
     routeFill: 0x4285f4,
     routeCasing: 0x1967d2,
     routeChevron: 0xffffff,
@@ -190,20 +190,20 @@ export function createBuildingMaterial(theme) {
       varying float vTint;
 
       void main() {
-        // Soft vertical AO gradient from base shadow to sunlit roofline
-        float ao = smoothstep(0.0, 0.9, vHeightRatio);
+        // Soft vertical AO gradient from base street contact shadow to sunlit roofline
+        float ao = smoothstep(0.0, 0.85, vHeightRatio);
         vec3 baseCol = mix(uBaseColor, uTopColor, ao);
 
-        // Subtle per-building warm/cool architectural tint (+/- 4%)
-        baseCol *= (0.96 + vTint * 0.08);
+        // Subtle per-building warm/cool architectural tint (+/- 4.5%)
+        baseCol *= (0.955 + vTint * 0.09);
 
-        // Crisp architectural directional shading so adjacent walls separate cleanly
+        // Crisp architectural directional shading so East/South/West/North walls separate clearly
         float ndl = dot(normalize(vNormal), normalize(uSunDir));
-        float light = 0.78 + 0.28 * (ndl * 0.5 + 0.5);
+        float light = 0.74 + 0.34 * (ndl * 0.5 + 0.5);
 
-        // Very subtle floor lines every ~4m
-        float floorLine = smoothstep(0.91, 0.98, fract(vWorldPos.y / 4.0));
-        vec3 col = baseCol * light * (1.0 - floorLine * 0.038);
+        // Very subtle floor bands every ~3.8m
+        float floorLine = smoothstep(0.90, 0.98, fract(vWorldPos.y / 3.8));
+        vec3 col = baseCol * light * (1.0 - floorLine * 0.045);
 
         // Distance horizon fade matching scene fog
         float dist = length(cameraPosition - vWorldPos);
