@@ -629,7 +629,7 @@ function animate(now) {
   const roads = world.getMinimapRoads();
 
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
-  routeRenderer.update(elapsedSec);
+  routeRenderer.update(elapsedSec, nav.routeProgressDist);
   updateCamera(dt, firstCameraSnap);
   firstCameraSnap = false;
 

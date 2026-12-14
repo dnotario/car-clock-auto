@@ -3,7 +3,7 @@ import { VectorTile } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import earcut from 'earcut';
 import { latLonToTile, tilePointToLatLon } from './geo.js';
-import { createBuildingMaterial, createWaterMaterial } from './themes.js';
+import { createBuildingMaterial, createRoofMaterial, createTreeCanopyMaterial, createWaterMaterial } from './themes.js';
 
 const TILE_ZOOM = 14;
 const TILE_RADIUS = 1; // 3x3 z14 grid (~2.5km x 2.5km)
@@ -396,14 +396,42 @@ export class TileWorld {
 
   _createSharedMaterials(theme) {
     this.buildingWallMat = createBuildingMaterial(theme);
+    this.buildingRoofMat = createRoofMaterial(theme);
+    this.treeCanopyMat = createTreeCanopyMaterial(theme);
     this.waterMat = createWaterMaterial(theme);
+
+    // Shared smooth geometries for instanced Google Maps botanical trees
+    this.sharedTreeGeos = {
+      canopy: new THREE.IcosahedronGeometry(1, 2),
+      trunk: new THREE.CylinderGeometry(0.18, 0.28, 1, 8),
+      shadow: (() => {
+        const g = new THREE.PlaneGeometry(1, 1);
+        g.rotateX(-Math.PI / 2);
+        return g;
+      })(),
+    };
+    const tsc = document.createElement('canvas');
+    tsc.width = 64;
+    tsc.height = 64;
+    const tctx = tsc.getContext('2d');
+    const tg = tctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    tg.addColorStop(0, 'rgba(15, 23, 42, 0.24)');
+    tg.addColorStop(0.65, 'rgba(15, 23, 42, 0.09)');
+    tg.addColorStop(1, 'rgba(15, 23, 42, 0)');
+    tctx.fillStyle = tg;
+    tctx.fillRect(0, 0, 64, 64);
 
     this.materials = {
       ground: new THREE.MeshBasicMaterial({ color: theme.groundColor }),
       water: this.waterMat,
       park: new THREE.MeshBasicMaterial({ color: theme.parkColor }),
       treeTrunk: new THREE.MeshLambertMaterial({ color: theme.treeTrunk }),
-      treeCanopy: new THREE.MeshLambertMaterial({ color: theme.treeCanopy }),
+      treeCanopy: this.treeCanopyMat,
+      treeShadow: new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(tsc),
+        transparent: true,
+        depthWrite: false,
+      }),
       roadLocalCasing: new THREE.MeshBasicMaterial({ color: theme.roadLocalCasing }),
       roadLocal: new THREE.MeshBasicMaterial({ color: theme.roadLocal }),
       roadMajorCasing: new THREE.MeshBasicMaterial({ color: theme.roadMajorCasing }),
@@ -413,9 +441,7 @@ export class TileWorld {
       laneLine: new THREE.MeshBasicMaterial({ color: theme.laneLine }),
       laneLineHighway: new THREE.MeshBasicMaterial({ color: theme.laneLineHighway }),
       buildingWall: this.buildingWallMat,
-      buildingRoof: new THREE.MeshLambertMaterial({
-        color: theme.buildingRoof,
-      }),
+      buildingRoof: this.buildingRoofMat,
       buildingEdge: new THREE.LineBasicMaterial({
         color: theme.buildingEdge,
       }),
@@ -436,7 +462,6 @@ export class TileWorld {
     this.materials.ground.color.setHex(theme.groundColor);
     this.materials.park.color.setHex(theme.parkColor);
     this.materials.treeTrunk.color.setHex(theme.treeTrunk);
-    this.materials.treeCanopy.color.setHex(theme.treeCanopy);
     this.materials.roadLocalCasing.color.setHex(theme.roadLocalCasing);
     this.materials.roadLocal.color.setHex(theme.roadLocal);
     this.materials.roadMajorCasing.color.setHex(theme.roadMajorCasing);
@@ -445,10 +470,9 @@ export class TileWorld {
     this.materials.roadHighway.color.setHex(theme.roadHighway);
     this.materials.laneLine.color.setHex(theme.laneLine);
     this.materials.laneLineHighway.color.setHex(theme.laneLineHighway);
-    this.materials.buildingRoof.color.setHex(theme.buildingRoof);
     this.materials.buildingEdge.color.setHex(theme.buildingEdge);
 
-    // Update architectural building AO shader
+    // Update architectural building wall, roof & botanical tree shaders
     const bu = this.buildingWallMat.uniforms;
     bu.uBaseColor.value.setHex(theme.buildingBase);
     bu.uTopColor.value.setHex(theme.buildingTop);
@@ -456,6 +480,20 @@ export class TileWorld {
     bu.uFogColor.value.setHex(theme.fogColor);
     bu.uFogNear.value = theme.fogNear;
     bu.uFogFar.value = theme.fogFar;
+
+    const ru = this.buildingRoofMat.uniforms;
+    ru.uRoofColor.value.setHex(theme.buildingRoof);
+    ru.uFogColor.value.setHex(theme.fogColor);
+    ru.uFogNear.value = theme.fogNear;
+    ru.uFogFar.value = theme.fogFar;
+
+    const tu = this.treeCanopyMat.uniforms;
+    tu.uBaseColor.value.setHex(theme.treeCanopy);
+    tu.uTopColor.value.setHex(theme.treeCanopyTop);
+    tu.uSunDir.value.set(...theme.sunPos).normalize();
+    tu.uFogColor.value.setHex(theme.fogColor);
+    tu.uFogNear.value = theme.fogNear;
+    tu.uFogFar.value = theme.fogFar;
 
     // Update water shader
     const wu = this.waterMat.uniforms;
@@ -532,7 +570,7 @@ export class TileWorld {
     if (entry.group) {
       this.group.remove(entry.group);
       entry.group.traverse((obj) => {
-        if (obj.geometry) obj.geometry.dispose();
+        if (obj.geometry && !obj.userData.sharedGeo) obj.geometry.dispose();
         if (obj.isSprite) {
           obj.material.map?.dispose();
           obj.material.dispose();
@@ -666,9 +704,21 @@ export class TileWorld {
       }
     }
 
-    // 2. PARKS & SOFT ROUNDED MODERN TREES
-    let treesPlaced = 0;
-    const MAX_TREES = 70;
+    // 2. PARKS & SMOOTH INSTANCED ORGANIC TREES (strictly point-in-polygon verified)
+    const treeSpots = [];
+    const MAX_TREES = 55;
+    const pointInPoly = (px, pz, ring) => {
+      let inside = false;
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const xi = ring[i].x, zi = ring[i].z;
+        const xj = ring[j].x, zj = ring[j].z;
+        if (((zi > pz) !== (zj > pz)) && px < ((xj - xi) * (pz - zi)) / (zj - zi + 1e-9) + xi) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    };
+
     const processGreenLayer = (layer, allowClasses) => {
       if (!layer) return;
       for (let i = 0; i < layer.length; i++) {
@@ -679,34 +729,29 @@ export class TileWorld {
           const ringsXZ = [poly.outer, ...poly.holes].map((r) => r.map((p) => toXZ(p, f.extent)));
           addFlatPolygon(parkBuilder, ringsXZ, 0.02);
 
-          if (treesPlaced < MAX_TREES && ringsXZ[0].length >= 3) {
+          if (treeSpots.length < MAX_TREES && ringsXZ[0].length >= 3) {
             const outer = ringsXZ[0];
-            let cx = 0, cz = 0;
             let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
             for (const p of outer) {
-              cx += p.x;
-              cz += p.z;
               if (p.x < minX) minX = p.x;
               if (p.x > maxX) maxX = p.x;
               if (p.z < minZ) minZ = p.z;
               if (p.z > maxZ) maxZ = p.z;
             }
-            cx /= outer.length;
-            cz /= outer.length;
-            const span = Math.min(maxX - minX, maxZ - minZ);
-            if (span > 16) {
-              const count = Math.min(6, Math.floor(span / 26) + 1);
-              for (let t = 0; t < count && treesPlaced < MAX_TREES; t++) {
-                const h1 = coordHash(cx + t * 13.7, cz + t * 29.1);
-                const h2 = coordHash(cz + t * 17.3, cx + t * 31.9);
-                addModernParkTree(
-                  treeTrunkBuilder,
-                  treeCanopyBuilder,
-                  cx + (h1 - 0.5) * span * 0.52,
-                  cz + (h2 - 0.5) * span * 0.52,
-                  0.85 + h1 * 0.55
-                );
-                treesPlaced++;
+            const spanX = maxX - minX;
+            const spanZ = maxZ - minZ;
+            const span = Math.min(spanX, spanZ);
+            if (span > 14) {
+              const target = Math.min(6, Math.floor(span / 24) + 1);
+              let added = 0;
+              for (let t = 0; t < target * 3 && added < target && treeSpots.length < MAX_TREES; t++) {
+                const h1 = coordHash(minX + t * 19.3, minZ + t * 37.1);
+                const h2 = coordHash(minZ + t * 23.7, minX + t * 41.9);
+                const px = minX + (0.15 + h1 * 0.7) * spanX;
+                const pz = minZ + (0.15 + h2 * 0.7) * spanZ;
+                if (!pointInPoly(px, pz, outer)) continue;
+                treeSpots.push({ x: px, z: pz, scale: 0.9 + h1 * 0.5, seed: h2 });
+                added++;
               }
             }
           }
@@ -897,6 +942,53 @@ export class TileWorld {
         }
       }
     }
+
+    // 6. SELECT TOP-RANKED OSM LANDMARK POIs (parks, transit, cafes, civic landmarks)
+    const poiLayer = tile.layers.poi;
+    if (poiLayer) {
+      const poiCells = new Set();
+      const POI_DOT = {
+        park: '#1e8e3e',
+        railway: '#1a73e8',
+        bus: '#1a73e8',
+        cafe: '#e37400',
+        restaurant: '#e37400',
+        hospital: '#d93025',
+        museum: '#12b5cb',
+        attraction: '#12b5cb',
+        lodging: '#ea4335',
+      };
+      let poisAdded = 0;
+      for (let i = 0; i < poiLayer.length && poisAdded < 18; i++) {
+        const f = poiLayer.feature(i);
+        if (f.type !== 1) continue;
+        const cls = f.properties.class || '';
+        const dotColor = POI_DOT[cls];
+        if (!dotColor) continue;
+        const rank = Number(f.properties.rank) || 99;
+        if (rank > 5) continue;
+        const name = (f.properties.name || f.properties.name_en || '').trim();
+        if (!name || name.length > 26) continue;
+
+        const geom = f.loadGeometry();
+        if (!geom.length || !geom[0].length) continue;
+        const xz = toXZ(geom[0][0], f.extent);
+        const ck = `${Math.round(xz.x / 160)},${Math.round(xz.z / 160)}`;
+        if (poiCells.has(ck)) continue;
+        poiCells.add(ck);
+
+        labels.push({
+          name,
+          x: xz.x,
+          z: xz.z,
+          y: 14,
+          priority: 2.5,
+          isPoi: true,
+          poiColor: dotColor,
+        });
+        poisAdded++;
+      }
+    }
     entry.labels = labels;
 
     const addMesh = (builder, mat) => {
@@ -909,8 +1001,60 @@ export class TileWorld {
 
     addMesh(waterBuilder, this.materials.water);
     addMesh(parkBuilder, this.materials.park);
-    addMesh(treeTrunkBuilder, this.materials.treeTrunk);
-    addMesh(treeCanopyBuilder, this.materials.treeCanopy);
+
+    // Build smooth Google Maps 3D organic trees via InstancedMesh (2-puff crown + trunk + ground shadow)
+    if (treeSpots.length > 0) {
+      const dummy = new THREE.Object3D();
+      const trunkInst = new THREE.InstancedMesh(this.sharedTreeGeos.trunk, this.materials.treeTrunk, treeSpots.length);
+      const shadowInst = new THREE.InstancedMesh(this.sharedTreeGeos.shadow, this.materials.treeShadow, treeSpots.length);
+      const canopyInst = new THREE.InstancedMesh(this.sharedTreeGeos.canopy, this.materials.treeCanopy, treeSpots.length * 2);
+      trunkInst.userData.sharedGeo = true;
+      shadowInst.userData.sharedGeo = true;
+      canopyInst.userData.sharedGeo = true;
+
+      for (let i = 0; i < treeSpots.length; i++) {
+        const { x, z, scale, seed } = treeSpots[i];
+        const trunkH = 2.1 * scale;
+
+        // Soft ground contact shadow
+        dummy.position.set(x, 0.04, z);
+        dummy.rotation.set(0, 0, 0);
+        dummy.scale.set(5.4 * scale, 1, 5.4 * scale);
+        dummy.updateMatrix();
+        shadowInst.setMatrixAt(i, dummy.matrix);
+
+        // Clean tapered trunk
+        dummy.position.set(x, trunkH * 0.5, z);
+        dummy.scale.set(scale, trunkH, scale);
+        dummy.updateMatrix();
+        trunkInst.setMatrixAt(i, dummy.matrix);
+
+        // Primary smooth organic canopy puff
+        const mainR = 2.35 * scale;
+        dummy.position.set(x, trunkH + mainR * 0.72, z);
+        dummy.rotation.set(0, seed * Math.PI * 2, 0);
+        dummy.scale.set(mainR, mainR * 0.88, mainR);
+        dummy.updateMatrix();
+        canopyInst.setMatrixAt(i * 2, dummy.matrix);
+
+        // Secondary offset botanical crown puff for natural silhouette
+        const subR = 1.65 * scale;
+        const ang = seed * Math.PI * 2;
+        dummy.position.set(
+          x + Math.cos(ang) * mainR * 0.45,
+          trunkH + mainR * 0.95,
+          z + Math.sin(ang) * mainR * 0.45
+        );
+        dummy.scale.set(subR, subR * 0.86, subR);
+        dummy.updateMatrix();
+        canopyInst.setMatrixAt(i * 2 + 1, dummy.matrix);
+      }
+
+      trunkInst.instanceMatrix.needsUpdate = true;
+      shadowInst.instanceMatrix.needsUpdate = true;
+      canopyInst.instanceMatrix.needsUpdate = true;
+      tileGroup.add(shadowInst, trunkInst, canopyInst);
+    }
 
     addMesh(localCasing, this.materials.roadLocalCasing);
     addMesh(localFill, this.materials.roadLocal);

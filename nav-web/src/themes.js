@@ -21,8 +21,9 @@ export const THEMES = {
     waterColor: 0x99caf5,
     waterShore: 0xb4daf9,
     parkColor: 0xc5e6cd,
-    treeCanopy: 0x7ec08f,
-    treeTrunk: 0x9c8b7e,
+    treeCanopy: 0x6cb580,
+    treeCanopyTop: 0x9cd8ab,
+    treeTrunk: 0x8f7968,
     roadLocal: 0xffffff,
     roadLocalCasing: 0xc9cfd7,
     roadMajor: 0xffffff,
@@ -68,8 +69,9 @@ export const THEMES = {
     waterColor: 0x163352,
     waterShore: 0x1f456e,
     parkColor: 0x1d3b30,
-    treeCanopy: 0x2d614b,
-    treeTrunk: 0x524943,
+    treeCanopy: 0x265441,
+    treeCanopyTop: 0x3b7a60,
+    treeTrunk: 0x4d433d,
     roadLocal: 0x374152,
     roadLocalCasing: 0x262e3b,
     roadMajor: 0x455166,
@@ -206,6 +208,104 @@ export function createBuildingMaterial(theme) {
         vec3 col = baseCol * light * (1.0 - floorLine * 0.045);
 
         // Distance horizon fade matching scene fog
+        float dist = length(cameraPosition - vWorldPos);
+        float fogF = smoothstep(uFogNear, uFogFar, dist);
+        col = mix(col, uFogColor, fogF);
+
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Sunlit architectural building roof material matching building wall fog and sRGB color space.
+ * Keeps roofs cleanly brighter than vertical walls—the signature cue of modern Google Maps 3D.
+ */
+export function createRoofMaterial(theme) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uRoofColor: { value: new THREE.Color(theme.buildingRoof) },
+      uFogColor: { value: new THREE.Color(theme.fogColor) },
+      uFogNear: { value: theme.fogNear },
+      uFogFar: { value: theme.fogFar },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uRoofColor;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      varying vec3 vWorldPos;
+
+      void main() {
+        float dist = length(cameraPosition - vWorldPos);
+        float fogF = smoothstep(uFogNear, uFogFar, dist);
+        vec3 col = mix(uRoofColor, uFogColor, fogF);
+        gl_FragColor = vec4(col, 1.0);
+        #include <colorspace_fragment>
+      }
+    `,
+  });
+}
+
+/**
+ * Smooth organic Google Maps 3D botanical tree canopy material.
+ * Softly blends shaded underside foliage into a sunlit crown highlight with sRGB accuracy.
+ */
+export function createTreeCanopyMaterial(theme) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uBaseColor: { value: new THREE.Color(theme.treeCanopy) },
+      uTopColor: { value: new THREE.Color(theme.treeCanopyTop) },
+      uSunDir: { value: new THREE.Vector3(...theme.sunPos).normalize() },
+      uFogColor: { value: new THREE.Color(theme.fogColor) },
+      uFogNear: { value: theme.fogNear },
+      uFogFar: { value: theme.fogFar },
+    },
+    vertexShader: `
+      varying vec3 vNormal;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldPos;
+      void main() {
+        vLocalPos = position;
+        mat3 nMat = mat3(modelMatrix);
+        #ifdef USE_INSTANCING
+          vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
+          vNormal = normalize(nMat * mat3(instanceMatrix) * normal);
+        #else
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vNormal = normalize(nMat * normal);
+        #endif
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uBaseColor;
+      uniform vec3 uTopColor;
+      uniform vec3 uSunDir;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      varying vec3 vNormal;
+      varying vec3 vLocalPos;
+      varying vec3 vWorldPos;
+
+      void main() {
+        vec3 n = normalize(vNormal);
+        float upGrad = smoothstep(-0.65, 0.85, n.y);
+        float sun = dot(n, normalize(uSunDir)) * 0.5 + 0.5;
+        vec3 col = mix(uBaseColor, uTopColor, clamp(upGrad * 0.72 + sun * 0.35, 0.0, 1.0));
+
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
         col = mix(col, uFogColor, fogF);

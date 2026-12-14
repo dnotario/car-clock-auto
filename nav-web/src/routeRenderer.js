@@ -20,6 +20,7 @@ export class RouteRenderer {
       side: THREE.DoubleSide,
       uniforms: {
         uTime: { value: 0 },
+        uProgressDist: { value: 0 },
         uFill: { value: new THREE.Color(theme.routeFill) },
         uCasing: { value: new THREE.Color(theme.routeCasing) },
         uChevron: { value: new THREE.Color(theme.routeChevron) },
@@ -33,29 +34,33 @@ export class RouteRenderer {
       `,
       fragmentShader: `
         uniform float uTime;
+        uniform float uProgressDist;
         uniform vec3 uFill;
         uniform vec3 uCasing;
         uniform vec3 uChevron;
         varying vec2 vUv;
 
         void main() {
-          // cx: 0 at center, 1 at outer border
+          // Smoothly trim/fade out the route behind the navigation puck (vUv.y < uProgressDist)
+          float behindFade = smoothstep(uProgressDist - 12.0, uProgressDist - 1.0, vUv.y);
+          if (behindFade < 0.02) discard;
+
           float cx = abs(vUv.x - 0.5) * 2.0;
 
           // Crisp Google Navy outer casing border (cx in 0.78..0.98)
           float casingMask = smoothstep(0.74, 0.80, cx);
           vec3 col = mix(uFill, uCasing, casingMask);
 
-          // Crisp subtle white forward directional chevrons every ~16m
+          // Crisp subtle white forward-pointing (^) directional chevrons every ~16m ahead of puck
+          float aheadMask = smoothstep(uProgressDist - 1.0, uProgressDist + 4.0, vUv.y);
           float period = 16.0;
-          float phase = fract((vUv.y / period) - (uTime * 0.45) - cx * 0.24);
+          float phase = fract((vUv.y / period) - (uTime * 0.45) + cx * 0.28);
           float chevron = smoothstep(0.0, 0.035, phase) * (1.0 - smoothstep(0.085, 0.12, phase));
-          chevron *= (1.0 - smoothstep(0.45, 0.56, cx));
+          chevron *= (1.0 - smoothstep(0.46, 0.58, cx)) * aheadMask;
 
-          col = mix(col, uChevron, chevron * 0.82);
+          col = mix(col, uChevron, chevron * 0.85);
 
-          // Anti-aliased soft outer edge
-          float alpha = (1.0 - smoothstep(0.94, 1.0, cx)) * 0.96;
+          float alpha = (1.0 - smoothstep(0.94, 1.0, cx)) * 0.96 * behindFade;
           gl_FragColor = vec4(col, alpha);
           #include <colorspace_fragment>
         }
@@ -174,23 +179,20 @@ export class RouteRenderer {
     this.ribbonMesh.renderOrder = 6;
     this.group.add(this.ribbonMesh);
 
-    // Subtle round end-caps at route start & end
+    // Subtle round end-cap only at destination end (start end trims dynamically behind puck)
     const capPos = [];
-    const addCap = (cx, cz) => {
-      const segs = 12;
-      const r = halfWidth * 0.92;
-      for (let i = 0; i < segs; i++) {
-        const a0 = (i / segs) * Math.PI * 2;
-        const a1 = ((i + 1) / segs) * Math.PI * 2;
-        capPos.push(
-          cx, y - 0.01, cz,
-          cx + Math.cos(a1) * r, y - 0.01, cz + Math.sin(a1) * r,
-          cx + Math.cos(a0) * r, y - 0.01, cz + Math.sin(a0) * r
-        );
-      }
-    };
-    addCap(pts[0].x, pts[0].z);
-    addCap(pts[pts.length - 1].x, pts[pts.length - 1].z);
+    const endPt = pts[pts.length - 1];
+    const segs = 12;
+    const r = halfWidth * 0.92;
+    for (let i = 0; i < segs; i++) {
+      const a0 = (i / segs) * Math.PI * 2;
+      const a1 = ((i + 1) / segs) * Math.PI * 2;
+      capPos.push(
+        endPt.x, y - 0.01, endPt.z,
+        endPt.x + Math.cos(a1) * r, y - 0.01, endPt.z + Math.sin(a1) * r,
+        endPt.x + Math.cos(a0) * r, y - 0.01, endPt.z + Math.sin(a0) * r
+      );
+    }
     const capGeo = new THREE.BufferGeometry();
     capGeo.setAttribute('position', new THREE.Float32BufferAttribute(capPos, 3));
     this.jointMesh = new THREE.Mesh(
@@ -305,8 +307,9 @@ export class RouteRenderer {
     this.pinGroup = g;
   }
 
-  update(elapsedSec) {
+  update(elapsedSec, progressDist = 0) {
     this.ribbonMat.uniforms.uTime.value = elapsedSec;
+    this.ribbonMat.uniforms.uProgressDist.value = progressDist;
     if (this.pinGroup) {
       const { pinBody } = this.pinGroup.userData;
       pinBody.position.y = Math.sin(elapsedSec * 2.4) * 0.65;

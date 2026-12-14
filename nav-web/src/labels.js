@@ -81,21 +81,26 @@ export class MapLabelOverlay {
 
     const drawnNames = new Set();
     let drawnCount = 0;
-    const MAX_VISIBLE = 9;
+    let poisDrawn = 0;
+    const MAX_VISIBLE = 10;
+    const MAX_POIS = 4;
 
     for (const c of candidates) {
       if (drawnCount >= MAX_VISIBLE) break;
+      if (c.item.isPoi && poisDrawn >= MAX_POIS) continue;
       if (drawnNames.has(c.item.name)) continue;
 
       const textW = Math.ceil(ctx.measureText(c.item.name).width);
-      const padX = 10;
-      const pillW = textW + padX * 2;
+      const isPoi = Boolean(c.item.isPoi);
+      const padX = isPoi ? 12 : 10;
+      const dotExtra = isPoi ? 14 : 0;
+      const pillW = textW + padX * 2 + dotExtra;
       const pillH = 24;
       const box = {
-        x: c.sx - pillW * 0.5 - 8,
-        y: c.sy - pillH * 0.5 - 6,
-        w: pillW + 16,
-        h: pillH + 12,
+        x: c.sx - pillW * 0.5 - 10,
+        y: c.sy - pillH * 0.5 - 8,
+        w: pillW + 20,
+        h: pillH + 16,
       };
 
       let collides = false;
@@ -115,9 +120,9 @@ export class MapLabelOverlay {
       placed.push(box);
       drawnNames.add(c.item.name);
       drawnCount++;
+      if (isPoi) poisDrawn++;
 
-      // Gentle distance alpha fade
-      const alpha = c.dist > 250 ? Math.max(0.35, 1 - (c.dist - 250) / 140) : 0.96;
+      const alpha = c.dist > 270 ? Math.max(0.4, 1 - (c.dist - 270) / 150) : 0.96;
       ctx.save();
       ctx.globalAlpha = alpha;
 
@@ -125,8 +130,7 @@ export class MapLabelOverlay {
       const ry = c.sy - pillH * 0.5;
       const rad = pillH * 0.5;
 
-      // Soft pill shadow
-      ctx.shadowColor = theme.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(60,64,67,0.22)';
+      ctx.shadowColor = theme.isDark ? 'rgba(0,0,0,0.45)' : 'rgba(60,64,67,0.20)';
       ctx.shadowBlur = 6;
       ctx.shadowOffsetY = 1.5;
 
@@ -150,8 +154,19 @@ export class MapLabelOverlay {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      ctx.fillStyle = isHwy ? theme.labelHighwayText : theme.labelText;
-      ctx.fillText(c.item.name, c.sx, c.sy + 0.5);
+      if (isPoi) {
+        ctx.fillStyle = c.item.poiColor || '#1a73e8';
+        ctx.beginPath();
+        ctx.arc(rx + 12, c.sy, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = theme.labelText;
+        ctx.textAlign = 'left';
+        ctx.fillText(c.item.name, rx + 21, c.sy + 0.5);
+        ctx.textAlign = 'center';
+      } else {
+        ctx.fillStyle = isHwy ? theme.labelHighwayText : theme.labelText;
+        ctx.fillText(c.item.name, c.sx, c.sy + 0.5);
+      }
       ctx.restore();
     }
   }
