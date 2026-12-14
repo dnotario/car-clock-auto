@@ -1,0 +1,21 @@
+{
+  "name": "carclock-nav-3d",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0 --port 5173",
+    "build": "vite build --base=./",
+    "preview": "vite preview --host 0.0.0.0 --port 4173",
+    "sync-android": "npm run build && rm -rf ../app/src/main/assets/nav && mkdir -p ../app/src/main/assets/nav && cp dist/index.html ../app/src/main/assets/nav/ && cp -r dist/assets ../app/src/main/assets/nav/"
+  },
+  "dependencies": {
+    "@mapbox/vector-tile": "^2.0.3",
+    "earcut": "^3.0.1",
+    "pbf": "^4.0.1",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "vite": "^6.2.0"
+  }
+}

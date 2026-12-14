@@ -79,6 +79,8 @@ import com.carclock.auto.media.CarMediaNotificationListener
 import com.carclock.auto.media.SpotifyAppRemoteConfig
 import com.carclock.auto.media.SpotifyRemoteBridge
 import com.carclock.auto.messaging.CarMessageStore
+import com.carclock.auto.nav.CarLocationProvider
+import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import com.carclock.auto.transport.HeadUnitServer
@@ -203,7 +205,23 @@ private fun CompanionScreen(
     var btConnectGranted by remember {
         mutableStateOf(CarBluetoothMediaManager.hasBluetoothConnectPermission(context))
     }
+    var locationGranted by remember {
+        mutableStateOf(CarLocationProvider.hasLocationPermission(context))
+    }
+    var navDestinationInput by remember { mutableStateOf("") }
+    var navStatusMessage by remember { mutableStateOf<String?>(null) }
+    val latestGpsFix by CarNavHub.gpsFix.collectAsState()
     val btMediaStatus by CarBluetoothMediaManager.status.collectAsState()
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val granted = grants[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
+            CarLocationProvider.hasLocationPermission(context)
+        locationGranted = granted
+        AppLog.i(if (granted) "Navigation GPS location permission granted" else "Navigation GPS location permission denied")
+    }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -572,7 +590,7 @@ private fun CompanionScreen(
             fontWeight = FontWeight.Bold,
         )
         Text(
-            text = "Standalone Android Auto Protocol (AAP) app with Parked Clock, in-display Web Apps / PWAs, Android Media Hub, and SMS/WhatsApp Gemini Nano voice messaging.",
+            text = "Standalone Android Auto Protocol (AAP) app with Parked Clock, Drive3D Navigation, in-display Web Apps / PWAs, Android Media Hub & Spotify, and SMS/WhatsApp Gemini Nano voice messaging.",
             color = Color(0xFF94A3B8),
             fontSize = 14.sp,
         )
@@ -588,7 +606,7 @@ private fun CompanionScreen(
             if (serviceState.connected) {
                 Spacer(Modifier.height(6.dp))
                 val ui = serviceState.carUi
-                val driveLabel = if (ui.drivingRestricted) "DRIVING (UI Paused)" else "PARKED (Clock Active)"
+                val driveLabel = if (ui.drivingRestricted) "DRIVING (Nav Allowed)" else "PARKED (All Tabs Active)"
                 val lightLabel = if (ui.nightMode) "Night" else "Day"
                 Text("State: $driveLabel  •  Theme: $lightLabel", color = Color(0xFFCBD5E1), fontSize = 13.sp)
                 if (ui.videoInfo.isNotBlank()) {
@@ -610,7 +628,76 @@ private fun CompanionScreen(
             }
             Spacer(Modifier.height(8.dp))
             Button(onClick = onOpenPreview, modifier = Modifier.fillMaxWidth()) {
-                Text("Preview Car Clock, Web, Media & Messages")
+                Text("Preview Car Clock, Nav, Web, Media & Messages")
+            }
+        }
+
+        // 3D Navigation (Car Nav Tab) Card
+        SectionCard(title = "3D Navigation (Car Nav Tab)") {
+            Text(
+                "Projects the bundled Drive3D Three.js map directly onto the car screen (Nav tab, stays active while driving) with live phone GPS, Day/Night sync, and Satellite Hybrid mode.",
+                color = Color(0xFF94A3B8),
+                fontSize = 12.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            if (locationGranted) {
+                val gpsText = latestGpsFix?.let { fix ->
+                    String.format(java.util.Locale.US, "GPS Ready (%.4f, %.4f)", fix.lat, fix.lon)
+                } ?: "GPS Location Permission: Granted"
+                Text(gpsText, color = Color(0xFF4ADE80), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+            } else {
+                Button(
+                    onClick = {
+                        locationPermissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION,
+                            ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Grant GPS Location Permission")
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = navDestinationInput,
+                onValueChange = { navDestinationInput = it },
+                label = { Text("Send destination to Car Nav") },
+                placeholder = { Text("Address, landmark, coffee, gas…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Button(
+                    onClick = {
+                        if (CarNavHub.sendSearchDestination(navDestinationInput, autoPreview = true)) {
+                            navStatusMessage = "Sent \"${navDestinationInput.trim()}\" to Car Nav"
+                            navDestinationInput = ""
+                        }
+                    },
+                    enabled = navDestinationInput.isNotBlank(),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Route on Car")
+                }
+                OutlinedButton(
+                    onClick = {
+                        CarNavHub.requestNavTab()
+                        navStatusMessage = "Switched Car display to Nav tab"
+                    },
+                ) {
+                    Text("Open Nav Tab")
+                }
+            }
+            if (navStatusMessage != null) {
+                Spacer(Modifier.height(6.dp))
+                Text(navStatusMessage!!, color = Color(0xFF38BDF8), fontSize = 12.sp)
             }
         }
 

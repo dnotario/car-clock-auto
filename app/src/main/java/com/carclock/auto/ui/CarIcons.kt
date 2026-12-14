@@ -187,6 +187,13 @@ internal object CarIcons {
         )
     }
 
+    val Navigation: ImageVector by lazy {
+        vector(
+            name = "Navigation",
+            pathData = "M12,2L4.5,20.29l0.71,0.71L12,18l6.79,3 0.71,-0.71z",
+        )
+    }
+
     private fun vector(name: String, pathData: String): ImageVector =
         ImageVector.Builder(
             name = name,
