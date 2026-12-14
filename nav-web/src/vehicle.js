@@ -74,29 +74,48 @@ export class HeroVehicle {
     beam.renderOrder = 8;
     this.puckGroup.add(beam);
 
-    // Sculpted white circular puck base
-    const baseGeo = new THREE.CylinderGeometry(2.6, 2.75, 0.42, 36);
-    const baseMat = new THREE.MeshStandardMaterial({
+    // Soft translucent GPS accuracy halo ring around puck
+    const haloGeo = new THREE.RingGeometry(3.15, 3.55, 40);
+    haloGeo.rotateX(-Math.PI / 2);
+    const haloMesh = new THREE.Mesh(
+      haloGeo,
+      new THREE.MeshBasicMaterial({
+        color: 0x3b82f6,
+        transparent: true,
+        opacity: 0.24,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    haloMesh.position.y = 0.08;
+    haloMesh.renderOrder = 8;
+    this.puckGroup.add(haloMesh);
+
+    // Sculpted glossy pearl-white circular puck base with clearcoat sheen
+    const baseGeo = new THREE.CylinderGeometry(2.6, 2.78, 0.44, 40);
+    const baseMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
-      roughness: 0.28,
-      metalness: 0.05,
+      roughness: 0.16,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.10,
     });
     const baseMesh = new THREE.Mesh(baseGeo, baseMat);
     baseMesh.position.y = 0.26;
     baseMesh.renderOrder = 9;
     this.puckGroup.add(baseMesh);
 
-    // Subtle light-gray outer rim ring
-    const rimGeo = new THREE.RingGeometry(2.58, 2.78, 36);
+    // Subtle crisp metallic bezel ring
+    const rimGeo = new THREE.RingGeometry(2.58, 2.80, 40);
     rimGeo.rotateX(-Math.PI / 2);
     const rimMesh = new THREE.Mesh(
       rimGeo,
-      new THREE.MeshBasicMaterial({ color: 0xdadce0, side: THREE.DoubleSide })
+      new THREE.MeshBasicMaterial({ color: 0xcbd5e1, side: THREE.DoubleSide })
     );
-    rimMesh.position.y = 0.48;
+    rimMesh.position.y = 0.49;
     this.puckGroup.add(rimMesh);
 
-    // Iconic Google Blue 3D Navigation Chevron Arrowhead (pointing -Z)
+    // Iconic Google/Apple Blue 3D Navigation Chevron Arrowhead (pointing -Z) with clearcoat sheen
     const arrowShape = new THREE.Shape();
     arrowShape.moveTo(0, 1.85);      // tip
     arrowShape.lineTo(1.38, -1.25);  // right wing
@@ -105,24 +124,26 @@ export class HeroVehicle {
     arrowShape.closePath();
 
     const arrowGeo = new THREE.ExtrudeGeometry(arrowShape, {
-      depth: 0.24,
+      depth: 0.26,
       bevelEnabled: true,
-      bevelThickness: 0.06,
+      bevelThickness: 0.07,
       bevelSize: 0.06,
-      bevelSegments: 2,
+      bevelSegments: 3,
     });
     // Lay flat on XZ plane with +Y tip pointing toward -Z
     arrowGeo.rotateX(-Math.PI / 2);
 
-    const arrowMat = new THREE.MeshStandardMaterial({
+    const arrowMat = new THREE.MeshPhysicalMaterial({
       color: 0x1a73e8,
       emissive: 0x1a73e8,
-      emissiveIntensity: 0.22,
-      roughness: 0.22,
-      metalness: 0.15,
+      emissiveIntensity: 0.28,
+      roughness: 0.16,
+      metalness: 0.18,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.08,
     });
     const arrowMesh = new THREE.Mesh(arrowGeo, arrowMat);
-    arrowMesh.position.set(0, 0.47, 0.22);
+    arrowMesh.position.set(0, 0.48, 0.22);
     arrowMesh.renderOrder = 10;
     this.puckGroup.add(arrowMesh);
   }

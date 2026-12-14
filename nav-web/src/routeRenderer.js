@@ -47,20 +47,27 @@ export class RouteRenderer {
 
           float cx = abs(vUv.x - 0.5) * 2.0;
 
-          // Crisp Google Navy outer casing border (cx in 0.78..0.98)
-          float casingMask = smoothstep(0.74, 0.80, cx);
-          vec3 col = mix(uFill, uCasing, casingMask);
+          // Subtle luminous center ridge + crisp outer navy casing + soft translucent outer edge glow
+          float centerSheen = (1.0 - smoothstep(0.0, 0.52, cx)) * 0.14;
+          vec3 fillCol = mix(uFill, vec3(1.0), centerSheen);
+          float casingMask = smoothstep(0.68, 0.75, cx);
+          vec3 col = mix(fillCol, uCasing, casingMask);
 
           // Crisp subtle white forward-pointing (^) directional chevrons every ~16m ahead of puck
           float aheadMask = smoothstep(uProgressDist - 1.0, uProgressDist + 4.0, vUv.y);
           float period = 16.0;
           float phase = fract((vUv.y / period) - (uTime * 0.45) + cx * 0.28);
           float chevron = smoothstep(0.0, 0.035, phase) * (1.0 - smoothstep(0.085, 0.12, phase));
-          chevron *= (1.0 - smoothstep(0.46, 0.58, cx)) * aheadMask;
+          chevron *= (1.0 - smoothstep(0.42, 0.55, cx)) * aheadMask;
 
-          col = mix(col, uChevron, chevron * 0.85);
+          col = mix(col, uChevron, chevron * 0.88);
 
-          float alpha = (1.0 - smoothstep(0.94, 1.0, cx)) * 0.96 * behindFade;
+          // Core ribbon (cx < 0.84) + soft atmospheric blue edge aura (cx in 0.84..1.0)
+          float coreAlpha = 1.0 - smoothstep(0.80, 0.85, cx);
+          float glowAlpha = (1.0 - smoothstep(0.78, 1.0, cx)) * 0.34;
+          float alpha = max(coreAlpha * 0.96, glowAlpha) * behindFade;
+          col = mix(uFill, col, clamp(coreAlpha + 0.25, 0.0, 1.0));
+
           gl_FragColor = vec4(col, alpha);
           #include <colorspace_fragment>
         }
@@ -128,7 +135,7 @@ export class RouteRenderer {
   }
 
   _buildRibbon(pts) {
-    const halfWidth = 2.65;
+    const halfWidth = 3.05; // Slightly wider to carry soft translucent outer glow halo
     const y = 0.34;
     const positions = [];
     const uvs = [];
@@ -183,7 +190,7 @@ export class RouteRenderer {
     const capPos = [];
     const endPt = pts[pts.length - 1];
     const segs = 12;
-    const r = halfWidth * 0.92;
+    const r = halfWidth * 0.78;
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
@@ -203,7 +210,7 @@ export class RouteRenderer {
     this.group.add(this.jointMesh);
   }
 
-  /** Clean Google Maps white turn indicator disc + directional arrow on the road surface */
+  /** Road-painted white turn medallion + floating 3D directional turn-ahead beacon */
   _buildTurnArrows(maneuvers) {
     for (const m of maneuvers) {
       if (m.type === 'depart' || m.type === 'arrive') continue;
@@ -211,24 +218,24 @@ export class RouteRenderer {
 
       // White crisp turn medallion on the route
       const discMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide });
-      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.3, 24), discMat);
+      const disc = new THREE.Mesh(new THREE.CircleGeometry(2.35, 24), discMat);
       disc.rotation.x = -Math.PI / 2;
       disc.position.y = 0.37;
       g.add(disc);
 
       // Navy outer stroke ring
       const ringMat = new THREE.MeshBasicMaterial({ color: this.theme.routeCasing, side: THREE.DoubleSide });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(2.25, 2.65, 24), ringMat);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(2.3, 2.7, 24), ringMat);
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = 0.375;
       g.add(ring);
 
-      // Crisp Google Blue directional arrow inside the turn medallion
+      // Crisp Google/Apple Blue directional arrow inside the road turn medallion
       const arrowShape = new THREE.Shape();
-      arrowShape.moveTo(0, 1.35);
-      arrowShape.lineTo(1.05, -0.85);
+      arrowShape.moveTo(0, 1.38);
+      arrowShape.lineTo(1.08, -0.85);
       arrowShape.lineTo(0, -0.35);
-      arrowShape.lineTo(-1.05, -0.85);
+      arrowShape.lineTo(-1.08, -0.85);
       arrowShape.closePath();
 
       const arrowGeo = new THREE.ShapeGeometry(arrowShape);
@@ -238,11 +245,43 @@ export class RouteRenderer {
         new THREE.MeshBasicMaterial({ color: this.theme.routeCasing, side: THREE.DoubleSide })
       );
       arrowMesh.position.y = 0.39;
-      if (Number.isFinite(m.bearingAfter)) {
-        arrowMesh.rotation.y = -(m.bearingAfter * Math.PI) / 180;
-      }
+      const rotY = Number.isFinite(m.bearingAfter) ? -(m.bearingAfter * Math.PI) / 180 : 0;
+      arrowMesh.rotation.y = rotY;
       g.add(arrowMesh);
 
+      // Floating 3D directional turn-ahead chevron beacon hovering above the upcoming turn
+      const beaconGroup = new THREE.Group();
+      const beaconShape = new THREE.Shape();
+      beaconShape.moveTo(0, 1.6);
+      beaconShape.lineTo(1.25, -0.95);
+      beaconShape.lineTo(0, -0.4);
+      beaconShape.lineTo(-1.25, -0.95);
+      beaconShape.closePath();
+
+      const beaconGeo = new THREE.ExtrudeGeometry(beaconShape, {
+        depth: 0.28,
+        bevelEnabled: true,
+        bevelThickness: 0.06,
+        bevelSize: 0.06,
+        bevelSegments: 2,
+      });
+      beaconGeo.rotateX(-Math.PI / 2);
+      const beaconMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        emissive: this.theme.routeFill,
+        emissiveIntensity: 0.45,
+        roughness: 0.22,
+        metalness: 0.12,
+        transparent: true,
+        opacity: 0.92,
+      });
+      const beaconMesh = new THREE.Mesh(beaconGeo, beaconMat);
+      beaconMesh.rotation.y = rotY;
+      beaconGroup.add(beaconMesh);
+      beaconGroup.position.y = 3.6;
+      g.add(beaconGroup);
+
+      g.userData = { beaconGroup };
       g.position.set(m.x, 0, m.z);
       g.renderOrder = 7;
       this.group.add(g);
@@ -250,7 +289,7 @@ export class RouteRenderer {
     }
   }
 
-  /** Classic sculpted Google Maps Red (#ea4335) 3D teardrop destination pin */
+  /** Classic sculpted Red 3D teardrop destination pin with animated ground pulse halo */
   _buildGooglePin(x, z) {
     const g = new THREE.Group();
 
@@ -272,29 +311,41 @@ export class RouteRenderer {
     shadow.position.y = 0.42;
     g.add(shadow);
 
-    const pinBody = new THREE.Group();
-    const pinMat = new THREE.MeshStandardMaterial({
+    // Expanding destination pulse ring
+    const pulseMat = new THREE.MeshBasicMaterial({
       color: this.theme.pinColor,
-      roughness: 0.28,
+      transparent: true,
+      opacity: 0.55,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const pulseRing = new THREE.Mesh(new THREE.RingGeometry(2.4, 3.1, 32), pulseMat);
+    pulseRing.rotation.x = -Math.PI / 2;
+    pulseRing.position.y = 0.44;
+    g.add(pulseRing);
+
+    const pinBody = new THREE.Group();
+    const pinMat = new THREE.MeshPhysicalMaterial({
+      color: this.theme.pinColor,
+      roughness: 0.22,
       metalness: 0.08,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.14,
     });
     const dotMat = new THREE.MeshStandardMaterial({
       color: this.theme.pinInner,
       roughness: 0.35,
     });
 
-    // Tapered bottom tip cone
     const cone = new THREE.Mesh(new THREE.ConeGeometry(2.8, 6.4, 24), pinMat);
     cone.rotation.x = Math.PI;
     cone.position.y = 4.2;
     pinBody.add(cone);
 
-    // Rounded pinhead bulb
     const head = new THREE.Mesh(new THREE.SphereGeometry(3.15, 24, 18), pinMat);
     head.position.y = 8.4;
     pinBody.add(head);
 
-    // Classic dark-red center dot (visible from front and back)
     const dot = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.15, 6.45, 20), dotMat);
     dot.rotation.x = Math.PI / 2;
     dot.position.y = 8.4;
@@ -302,7 +353,7 @@ export class RouteRenderer {
 
     g.add(pinBody);
     g.position.set(x, 0, z);
-    g.userData = { pinBody, pinMat, dotMat };
+    g.userData = { pinBody, pinMat, dotMat, pulseRing, pulseMat };
     this.group.add(g);
     this.pinGroup = g;
   }
@@ -310,10 +361,22 @@ export class RouteRenderer {
   update(elapsedSec, progressDist = 0) {
     this.ribbonMat.uniforms.uTime.value = elapsedSec;
     this.ribbonMat.uniforms.uProgressDist.value = progressDist;
+    for (let i = 0; i < this.turnMarkers.length; i++) {
+      const bg = this.turnMarkers[i].userData?.beaconGroup;
+      if (bg) {
+        bg.position.y = 3.55 + Math.sin(elapsedSec * 2.8 + i * 1.1) * 0.42;
+      }
+    }
     if (this.pinGroup) {
-      const { pinBody } = this.pinGroup.userData;
+      const { pinBody, pulseRing, pulseMat } = this.pinGroup.userData;
       pinBody.position.y = Math.sin(elapsedSec * 2.4) * 0.65;
       pinBody.rotation.y = elapsedSec * 0.9;
+      if (pulseRing && pulseMat) {
+        const p = (elapsedSec * 0.55) % 1;
+        const s = 1.0 + p * 2.4;
+        pulseRing.scale.set(s, s, 1);
+        pulseMat.opacity = (1 - p) * 0.5;
+      }
     }
   }
 }
