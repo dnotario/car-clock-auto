@@ -4,12 +4,13 @@
 }
 -keep class aap_protobuf.** { *; }
 
-# Keep Spotify App Remote SDK types serialized via Gson and service locators.
+# Keep Spotify App Remote SDK classes, interfaces, constructors, and Gson generic signatures.
+# Under R8 Full Mode, keeping only the class name strips ReleaseSpotifyLocator's reflective
+# no-arg constructor and PackageProvider interface, making isSpotifyInstalled() return false.
+-keepattributes Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations
 -keep class com.google.gson.** { *; }
--keep class com.spotify.protocol.types.** { *; }
--keep class com.spotify.android.appremote.internal.DebugSpotifyLocator
--keep class com.spotify.android.appremote.internal.ReleaseSpotifyLocator
--keep class com.spotify.android.appremote.api.ConnectionParams$Builder
+-keep class com.spotify.android.appremote.** { *; }
+-keep class com.spotify.protocol.** { *; }
 -dontwarn com.fasterxml.jackson.**
 -dontwarn com.spotify.base.annotations.**
 -dontwarn javax.annotation.**
