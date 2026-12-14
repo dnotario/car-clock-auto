@@ -7,3 +7,5 @@ local.properties
 *.apk
 *.h264
 .DS_Store
+nav-web/node_modules/
+nav-web/dist/
