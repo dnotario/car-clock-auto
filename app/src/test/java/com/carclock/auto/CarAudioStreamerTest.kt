@@ -9,10 +9,12 @@ import aap_protobuf.service.media.shared.message.AudioConfigurationOuterClass.Au
 import aap_protobuf.service.media.shared.message.MediaCodecTypeOuterClass.MediaCodecType
 import aap_protobuf.service.media.sink.MediaSinkServiceOuterClass.MediaSinkService
 import aap_protobuf.service.media.sink.message.AudioStreamTypeOuterClass.AudioStreamType
+import android.bluetooth.BluetoothClass
 import com.carclock.auto.audio.AudioChannelSink
 import com.carclock.auto.audio.CarAudioFocus
 import com.carclock.auto.audio.CarAudioSink
 import com.carclock.auto.audio.CarAudioStreamer
+import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PcmSource
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarClockSession
@@ -674,6 +676,60 @@ class CarAudioStreamerTest {
             streamer.stop()
             focus.close()
         }
+    }
+
+    @Test
+    fun bluetoothA2dpDeviceSelectionMatchesCarAndIgnoresHeadphones() {
+        val buds = CarBluetoothMediaManager.BtCandidate(
+            address = "11:22:33:44:55:66",
+            name = "Pixel Buds Pro",
+            deviceClass = BluetoothClass.Device.AUDIO_VIDEO_WEARABLE_HEADSET,
+        )
+        val car = CarBluetoothMediaManager.BtCandidate(
+            address = "AA:BB:CC:DD:EE:FF",
+            name = "My Civic",
+            deviceClass = BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO,
+        )
+
+        // 1. Exact MAC match from AAP BluetoothService wins
+        assertEquals(
+            car,
+            CarBluetoothMediaManager.selectCarA2dpDevice(
+                connected = listOf(buds, car),
+                carBtAddress = "aa:bb:cc:dd:ee:ff",
+                headUnitName = "Honda Civic",
+            ),
+        )
+
+        // 2. Head-unit name match when MAC isn't advertised
+        assertEquals(
+            car,
+            CarBluetoothMediaManager.selectCarA2dpDevice(
+                connected = listOf(buds, car),
+                carBtAddress = null,
+                headUnitName = "Honda Civic",
+            ),
+        )
+
+        // 3. Car audio device class match when name differs
+        assertEquals(
+            car,
+            CarBluetoothMediaManager.selectCarA2dpDevice(
+                connected = listOf(buds, car),
+                carBtAddress = null,
+                headUnitName = "Head unit",
+            ),
+        )
+
+        // 4. Random headphones alone are NOT disconnected
+        assertEquals(
+            null,
+            CarBluetoothMediaManager.selectCarA2dpDevice(
+                connected = listOf(buds),
+                carBtAddress = "AA:BB:CC:DD:EE:FF",
+                headUnitName = "Honda Civic",
+            ),
+        )
     }
 
     private fun generateToneChunk(rate: Int, channels: Int, bytes: Int): ByteArray {

@@ -68,6 +68,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.carclock.auto.AppLog
 import com.carclock.auto.BuildConfig
+import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.cert.CertificateStore
 import com.carclock.auto.cert.CertificateUrlImporter
@@ -197,6 +198,10 @@ private fun CompanionScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var btConnectGranted by remember {
+        mutableStateOf(CarBluetoothMediaManager.hasBluetoothConnectPermission(context))
+    }
+    val btMediaStatus by CarBluetoothMediaManager.status.collectAsState()
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -207,6 +212,18 @@ private fun CompanionScreen(
             ProjectionService.refreshAudioCapture(context)
         } else {
             AppLog.i("Car Audio permission (RECORD_AUDIO) denied")
+        }
+    }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        btConnectGranted = granted
+        if (granted) {
+            AppLog.i("Nearby Devices permission (BLUETOOTH_CONNECT) granted")
+            ProjectionService.refreshPhoneMutePolicy(context)
+        } else {
+            AppLog.i("Nearby Devices permission (BLUETOOTH_CONNECT) denied")
         }
     }
 
@@ -982,6 +999,58 @@ private fun CompanionScreen(
                     color = Color(0xFFCBD5E1),
                     fontSize = 12.sp,
                 )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            var stopCarBtMedia by remember { mutableStateOf(CarBluetoothMediaManager.isStopBtMediaEnabled(context)) }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text("Stop car Bluetooth media while projecting", color = Color(0xFFF8FAFC), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Stops car Bluetooth A2DP so media players route cleanly over USB car audio (keeps Bluetooth phone calls on) and restores A2DP on disconnect.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = stopCarBtMedia,
+                    onCheckedChange = { enabled ->
+                        stopCarBtMedia = enabled
+                        CarBluetoothMediaManager.setStopBtMediaEnabled(context, enabled)
+                        ProjectionService.refreshPhoneMutePolicy(context)
+                    },
+                )
+            }
+
+            if (stopCarBtMedia) {
+                Spacer(Modifier.height(6.dp))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btConnectGranted) {
+                    Button(
+                        onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("3. Grant Nearby Devices Permission (Stop Car BT Media)")
+                    }
+                } else {
+                    Text(
+                        text = if (serviceState.connected) "Car Bluetooth Media: $btMediaStatus" else "3. Nearby Devices Permission: Granted (will stop car BT media on connect)",
+                        color = if (btMediaStatus.contains("blocked", ignoreCase = true)) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                        fontSize = 12.sp,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                OutlinedButton(
+                    onClick = {
+                        runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Open Bluetooth Settings (Manual Media Audio Toggle)")
+                }
             }
 
             Spacer(Modifier.height(10.dp))

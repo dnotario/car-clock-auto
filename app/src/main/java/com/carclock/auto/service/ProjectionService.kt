@@ -127,6 +127,7 @@ class ProjectionService : Service() {
 
             ACTION_REFRESH_MUTE_POLICY -> {
                 session?.onPhoneMutePolicyChanged()
+                session?.onBluetoothMediaPolicyChanged()
                 maybeStopSelf()
             }
         }

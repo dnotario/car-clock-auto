@@ -37,6 +37,7 @@ import com.carclock.auto.audio.AudioChannelSink
 import com.carclock.auto.audio.AudioProjectionHolder
 import com.carclock.auto.audio.CarAudioFocus
 import com.carclock.auto.audio.CarAudioStreamer
+import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.audio.PlaybackCapturePcmSource
 import com.carclock.auto.media.CarMediaHub
@@ -52,6 +53,7 @@ import net.prototux.aare.aap.ServiceChannel
 import net.prototux.aare.aap.SessionOptions
 import net.prototux.aare.aap.Transport
 import net.prototux.aare.aap.channels.AudioChannel
+import net.prototux.aare.aap.channels.BluetoothChannel
 import net.prototux.aare.aap.channels.InputChannel
 import net.prototux.aare.aap.channels.MediaPlaybackChannel
 import net.prototux.aare.aap.channels.MicrophoneChannel
@@ -125,12 +127,22 @@ class CarClockSession(
         context = context,
         isMediaActivelyPlaying = { CarMediaHub.nowPlaying.value?.isPlaying == true },
     )
+    private val carBluetoothMedia = CarBluetoothMediaManager(
+        context = context,
+        onA2dpRouteChanged = {
+            main.post {
+                if (!closed) phoneMuter.refreshPolicy()
+            }
+        },
+    )
 
     private var video: VideoChannel? = null
     private var videoConfig: VideoConfiguration? = null
     private var mediaAudio: AudioChannel? = null
     private var mediaAudioConfig: AudioConfiguration? = null
     private var playbackChannel: MediaPlaybackChannel? = null
+    private var bluetoothChannel: BluetoothChannel? = null
+    @Volatile private var carBtAddress: String? = null
     private var microphone: MicrophoneChannel? = null
     private var micProvider: CarMicBridge.CarMicProvider? = null
     @Volatile private var micOpenedCb: ((Boolean) -> Unit)? = null
@@ -215,6 +227,13 @@ class CarClockSession(
     fun onPhoneMutePolicyChanged() {
         main.post {
             if (!closed) phoneMuter.refreshPolicy()
+        }
+    }
+
+    /** Re-evaluates car Bluetooth A2DP media suppression after preference or permission changes. */
+    fun onBluetoothMediaPolicyChanged() {
+        main.post {
+            if (!closed) carBluetoothMedia.refreshPolicy()
         }
     }
 
@@ -354,6 +373,22 @@ class CarClockSession(
                     channels += pb
                     AppLog.i("Opening car media playback status channel #${service.id}")
                 }
+
+                service.hasBluetoothService() && bluetoothChannel == null -> {
+                    val rawAddr = service.bluetoothService.carAddress
+                    val addr = rawAddr.takeIf { it.isNotBlank() }?.let(BluetoothChannel::canonicalAddress)
+                    if (addr != null) {
+                        carBtAddress = addr
+                    }
+                    val btCh = BluetoothChannel(
+                        service = service,
+                        phoneAddress = null,
+                        listener = object : BluetoothChannel.Listener {},
+                    )
+                    bluetoothChannel = btCh
+                    channels += btCh
+                    AppLog.i("Opening car Bluetooth channel #${service.id}" + (addr?.let { " (car BT $it)" } ?: ""))
+                }
             }
         }
 
@@ -383,6 +418,14 @@ class CarClockSession(
             if (!closed) listener.onAudioStatusChanged("Head unit has no media audio sink")
         }
 
+        // Stop car Bluetooth A2DP media as soon as we discover the car so media routes over USB AAP.
+        val discoveredBt = carBtAddress
+        main.post {
+            if (!closed) {
+                carBluetoothMedia.onProjectionStarted(discoveredBt, name)
+            }
+        }
+
         return channels
     }
 
@@ -391,6 +434,7 @@ class CarClockSession(
         main.post {
             if (!closed) {
                 listener.onStatus("Projecting to $name")
+                carBluetoothMedia.onProjectionStarted(carBtAddress, name)
                 publishPlaybackStatus(CarMediaHub.nowPlaying.value)
             }
         }
@@ -783,10 +827,13 @@ class CarClockSession(
         micDataCb = null
         microphone = null
         playbackChannel = null
+        bluetoothChannel = null
+        carBtAddress = null
         lastSyncedMetaKey = null
         lastSyncedPlayState = null
         pausedByCar = false
         stopAudioStreamer()
+        carBluetoothMedia.onProjectionStopped()
         audioFocus.close()
         mediaAudio = null
         mediaAudioConfig = null
