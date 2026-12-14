@@ -6,129 +6,258 @@
     <title>Drive3D — Modern 3D Maps Navigation</title>
     <meta
       name="description"
-      content="Modern Google Maps-inspired 3D Three.js OpenStreetMap navigation app with real vector tiles, turn-by-turn OSRM routing, street labels, and live GPS."
+      content="Modern Apple & Google Maps-inspired 3D Three.js OpenStreetMap navigation app with real vector tiles, turn-by-turn OSRM routing, Search Along Route, and live GPS."
     />
     <link
       rel="icon"
       type="image/svg+xml"
       href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23ffffff' stroke='%23dadce0' stroke-width='2'/%3E%3Cpolygon points='16,6 23,23 16,19 9,23' fill='%231a73e8'/%3E%3C/svg%3E"
     />
-    <script type="module" crossorigin src="./assets/index-DjNPCXll.js"></script>
-    <link rel="stylesheet" crossorigin href="./assets/index-Dug67lLc.css">
+    <script type="module" crossorigin src="./assets/index-51jMe7Fy.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-Ci1hVW7B.css">
   </head>
-  <body>
+  <body data-ux-state="explore">
     <div id="viewport" aria-label="3D Navigation Map"></div>
     <canvas id="labels-canvas" class="labels-overlay" aria-hidden="true"></canvas>
 
-    <!-- Top-Left: Google Maps Green Turn-by-Turn Card + Floating Search Pill -->
+    <!-- =====================================================================
+         TOP-LEFT: State-Driven Search, Route Preview Header, Turn Card & Along-Route
+         ===================================================================== -->
     <header class="hud-top-left">
+      <!-- 1. EXPLORE STATE: Clean Floating Search Pill + POI Category Strip -->
+      <div id="explore-bar" class="explore-bar">
+        <div class="surface search-pill" id="explore-search-trigger" role="button" tabindex="0" aria-label="Search destinations">
+          <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <span class="search-placeholder">Search destinations</span>
+          <button id="btn-locate" class="search-locate-btn" title="Center on my GPS location" aria-label="Use my current location">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+              <circle cx="12" cy="12" r="7" stroke-opacity="0.38" />
+            </svg>
+          </button>
+        </div>
+
+        <div class="category-strip" role="list" aria-label="Quick categories">
+          <button class="cat-chip" data-cat="gas" data-query="gas station">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M4 20V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v14M3 20h13M7 8h5v4H7zM15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0v-7l-3-3" />
+            </svg>
+            Gas
+          </button>
+          <button class="cat-chip" data-cat="coffee" data-query="coffee">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8zM6 2v3M10 2v3M14 2v3" />
+            </svg>
+            Coffee
+          </button>
+          <button class="cat-chip" data-cat="food" data-query="restaurant">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2v0a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7" />
+            </svg>
+            Food
+          </button>
+          <button class="cat-chip" data-cat="ev" data-query="ev charging">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+            </svg>
+            EV
+          </button>
+          <button class="cat-chip" data-cat="parking" data-query="parking">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <rect x="3" y="3" width="18" height="18" rx="4" />
+              <path d="M9 17V7h4a3 3 0 0 1 0 6H9" />
+            </svg>
+            Parking
+          </button>
+        </div>
+      </div>
+
+      <!-- 2. SEARCH STATE: Frosted Apple/Google Search Sheet -->
+      <section id="search-sheet" class="surface search-sheet hidden" aria-label="Search destinations">
+        <div class="search-sheet-head">
+          <button id="btn-search-back" class="icon-btn" aria-label="Close search">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+              <path d="m15 18-6-6 6-6" />
+            </svg>
+          </button>
+          <input
+            id="search-input"
+            type="text"
+            placeholder="Search places, addresses, or categories"
+            autocomplete="off"
+            aria-label="Search destination"
+          />
+          <button id="btn-search-clear" class="icon-btn hidden" aria-label="Clear search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+
+        <div id="search-idle-body" class="search-sheet-body">
+          <div class="sheet-section-label">Explore Nearby</div>
+          <div class="search-cat-grid">
+            <button class="search-cat-tile" data-cat="gas" data-query="gas station">
+              <span class="cat-dot gas"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v14M3 20h13M7 8h5v4H7zM15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0v-7l-3-3"/></svg></span><span>Gas</span>
+            </button>
+            <button class="search-cat-tile" data-cat="coffee" data-query="coffee">
+              <span class="cat-dot coffee"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8zM6 2v3M10 2v3M14 2v3"/></svg></span><span>Coffee</span>
+            </button>
+            <button class="search-cat-tile" data-cat="food" data-query="restaurant">
+              <span class="cat-dot food"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg></span><span>Food</span>
+            </button>
+            <button class="search-cat-tile" data-cat="ev" data-query="ev charging">
+              <span class="cat-dot ev"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg></span><span>EV Charge</span>
+            </button>
+            <button class="search-cat-tile" data-cat="parking" data-query="parking">
+              <span class="cat-dot parking"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg></span><span>Parking</span>
+            </button>
+            <button class="search-cat-tile" data-cat="grocery" data-query="grocery">
+              <span class="cat-dot grocery"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.6L21 8H6"/></svg></span><span>Grocery</span>
+            </button>
+          </div>
+
+          <div id="recent-section" class="hidden">
+            <div class="sheet-section-row">
+              <span class="sheet-section-label">Recents</span>
+              <button id="btn-clear-recents" class="link-btn">Clear</button>
+            </div>
+            <div id="recent-list" class="place-list"></div>
+          </div>
+
+          <div class="sheet-section-label">Suggested Nearby</div>
+          <div id="suggested-list" class="place-list"></div>
+        </div>
+
+        <div id="search-results-body" class="search-sheet-body hidden">
+          <div id="search-status" class="search-status hidden">Searching...</div>
+          <div id="search-results-list" class="place-list" role="listbox"></div>
+        </div>
+      </section>
+
+      <!-- 3. ROUTE PREVIEW STATE: Compact Origin -> Destination Header -->
+      <div id="preview-header" class="surface preview-header hidden">
+        <button id="btn-preview-back" class="icon-btn" aria-label="Back to map">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+            <path d="m15 18-6-6 6-6" />
+          </svg>
+        </button>
+        <div class="preview-route-track">
+          <div class="track-row">
+            <span class="track-dot origin"></span>
+            <span id="preview-origin-label" class="track-text muted">Your Location</span>
+          </div>
+          <div class="track-connector"></div>
+          <div class="track-row">
+            <span class="track-dot dest"></span>
+            <span id="preview-dest-header" class="track-text">Destination</span>
+          </div>
+        </div>
+        <button id="btn-preview-stop-icon" class="icon-btn" title="Add a stop along route" aria-label="Add stop">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- 4. ACTIVE NAVIGATION STATE: Iconic Emerald Turn Card + Expandable Steps List -->
       <div id="nav-banner-wrap" class="nav-banner-wrap hidden" role="status" aria-live="polite">
-        <div class="gmaps-turn-card">
+        <button id="btn-turn-card" class="gmaps-turn-card" aria-expanded="false" title="Tap to view all turn-by-turn steps">
           <div id="maneuver-icon" class="gmaps-turn-icon" aria-hidden="true"></div>
           <div class="gmaps-turn-body">
             <div id="maneuver-dist" class="gmaps-turn-dist">650 ft</div>
             <div id="maneuver-road" class="gmaps-turn-road">Kearny St</div>
             <div id="maneuver-sub" class="gmaps-turn-sub">Turn right</div>
           </div>
-        </div>
+          <svg class="turn-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+
         <div id="then-pill" class="gmaps-then-pill hidden">
           <span>Then</span>
           <span id="then-icon" class="then-icon"></span>
         </div>
+
+        <!-- Expandable Turn-by-Turn Steps Sheet -->
+        <div id="steps-sheet" class="surface steps-sheet hidden" aria-label="Upcoming turns">
+          <div class="steps-sheet-head">
+            <span>Directions</span>
+            <button id="btn-steps-close" class="icon-btn small" aria-label="Close directions">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div id="steps-list" class="steps-list"></div>
+        </div>
       </div>
 
-      <div class="search-wrap">
-        <div class="surface search-pill">
-          <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+      <!-- 5. SEARCH ALONG ROUTE STATE: Mid-Navigation Pit-Stop Sheet -->
+      <section id="along-route-sheet" class="surface along-sheet hidden" aria-label="Search along route">
+        <div class="along-head">
+          <div class="along-title-row">
+            <span class="along-title">Search along route</span>
+            <button id="btn-along-close" class="icon-btn small" aria-label="Close search along route">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="along-input-wrap">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="11" cy="11" r="7" />
+              <path d="m21 21-4.3-4.3" />
+            </svg>
+            <input
+              id="along-input"
+              type="text"
+              placeholder="Search gas, coffee, food along route..."
+              autocomplete="off"
+              aria-label="Search along route"
+            />
+            <button id="btn-along-clear" class="icon-btn small hidden" aria-label="Clear query">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+
+          <div class="along-cats" role="list">
+            <button class="along-cat-pill" data-cat="gas" data-query="gas station"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v14M3 20h13M7 8h5v4H7zM15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0v-7l-3-3"/></svg>Gas</button>
+            <button class="along-cat-pill" data-cat="coffee" data-query="coffee"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8zM6 2v3M10 2v3M14 2v3"/></svg>Coffee</button>
+            <button class="along-cat-pill" data-cat="food" data-query="restaurant"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>Food</button>
+            <button class="along-cat-pill" data-cat="ev" data-query="ev charging"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>EV</button>
+            <button class="along-cat-pill" data-cat="parking" data-query="parking"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="3" width="18" height="18" rx="4"/><path d="M9 17V7h4a3 3 0 0 1 0 6H9"/></svg>Parking</button>
+            <button class="along-cat-pill" data-cat="grocery" data-query="grocery"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="9" cy="20" r="1.5"/><circle cx="17" cy="20" r="1.5"/><path d="M3 4h2l2.4 11.2a2 2 0 0 0 2 1.6h7.8a2 2 0 0 0 2-1.6L21 8H6"/></svg>Grocery</button>
+          </div>
+        </div>
+
+        <div id="along-status" class="search-status hidden">Searching along your route...</div>
+        <div id="along-results-list" class="along-results-list"></div>
+      </section>
+    </header>
+
+    <!-- =====================================================================
+         TOP-RIGHT: Minimalist Apple/Google Action Rail + Unified Layers Popover
+         ===================================================================== -->
+    <aside class="hud-top-right">
+      <div class="fab-stack" aria-label="Map controls">
+        <!-- Driving-only FAB: Search Along Route -->
+        <button id="btn-along-route" class="fab-btn nav-only hidden" title="Search along route (S)" aria-label="Search along route">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
             <circle cx="11" cy="11" r="7" />
             <path d="m21 21-4.3-4.3" />
           </svg>
-          <input
-            id="search-input"
-            type="text"
-            placeholder="Search here"
-            autocomplete="off"
-            aria-label="Search destination"
-          />
-          <button id="btn-locate" class="search-locate-btn" title="Use my current GPS location" aria-label="Use my current location">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-              <circle cx="12" cy="12" r="7" stroke-opacity="0.4" />
-            </svg>
-          </button>
-        </div>
-        <div id="search-results" class="surface search-results hidden" role="listbox"></div>
-      </div>
-
-      <div class="quick-chips">
-        <button id="btn-use-gps" class="chip-btn primary" title="Lock onto real browser GPS">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
-          </svg>
-          My GPS
-        </button>
-        <button id="btn-quick-route" class="chip-btn" title="Start a real driving route nearby">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-            <polygon points="3 11 22 2 13 21 11 13 3 11" />
-          </svg>
-          Nearby Route
-        </button>
-      </div>
-    </header>
-
-    <!-- Top-Right: Compact Location Selector + Material 3 FAB Action Stack -->
-    <aside class="hud-top-right">
-      <div class="surface status-chip">
-        <span id="gps-dot" class="status-dot"></span>
-        <span id="location-label" class="status-label">San Francisco</span>
-        <span id="fps-badge" class="fps-pill">-- fps</span>
-        <select id="city-select" class="city-select" aria-label="Jump to city">
-          <option value="">City</option>
-          <option value="gps">My GPS</option>
-          <option value="sf">San Francisco</option>
-          <option value="nyc">Manhattan</option>
-          <option value="miami">Miami Beach</option>
-          <option value="tokyo">Tokyo</option>
-          <option value="paris">Paris</option>
-        </select>
-      </div>
-
-      <div class="fab-stack" aria-label="Map controls">
-        <button id="btn-theme" class="fab-btn" title="Toggle Day / Dark mode (T)" aria-label="Toggle Day / Dark mode">
-          <svg id="theme-icon-moon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-          </svg>
-          <svg id="theme-icon-sun" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="4" />
-            <path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
-          </svg>
         </button>
 
-        <button id="btn-satellite" class="fab-btn" title="Toggle Satellite Hybrid imagery (M)" aria-label="Toggle Satellite Hybrid imagery">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-            <polygon points="12 2 2 7 12 12 22 7 12 2" />
-            <polyline points="2 12 12 17 22 12" />
-            <polyline points="2 17 12 22 22 17" />
-          </svg>
-        </button>
-
-        <button id="btn-camera" class="fab-btn text-fab" title="Switch camera view (C)" aria-label="Switch camera view">3D</button>
-
-        <button id="btn-avatar" class="fab-btn" title="Switch Chevron / Car icon (V)" aria-label="Switch avatar icon">
-          <svg id="avatar-icon-puck" width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
-            <polygon points="12,3 20,20 12,16 4,20" />
-          </svg>
-          <svg id="avatar-icon-car" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M5 16v-3l2-5h10l2 5v3" />
-            <rect x="3" y="13" width="18" height="5" rx="2" />
-            <circle cx="7" cy="18" r="1.5" />
-            <circle cx="17" cy="18" r="1.5" />
-          </svg>
-        </button>
-
-        <button id="btn-voice" class="fab-btn" title="Toggle voice guidance" aria-label="Toggle voice guidance">
+        <!-- Driving-only FAB: Audio / Voice -->
+        <button id="btn-voice" class="fab-btn nav-only hidden" title="Toggle voice guidance" aria-label="Toggle voice guidance">
           <svg id="voice-icon-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M11 5 6 9H2v6h4l5 4V5Z" />
             <path d="m22 9-6 6m0-6 6 6" />
@@ -139,67 +268,245 @@
           </svg>
         </button>
 
+        <!-- Driving-only FAB: Route Overview / Resume 3D -->
+        <button id="btn-overview" class="fab-btn nav-only hidden" title="Toggle route overview (O)" aria-label="Route overview">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="19" r="2.5" />
+            <circle cx="18" cy="5" r="2.5" />
+            <path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H12" />
+          </svg>
+        </button>
+
+        <!-- Unified Map Layers & Settings Trigger -->
+        <button id="btn-layers" class="fab-btn" title="Map style & settings" aria-label="Map style and settings" aria-expanded="false">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+            <polygon points="12 2 2 7 12 12 22 7 12 2" />
+            <polyline points="2 12 12 17 22 12" />
+            <polyline points="2 17 12 22 22 17" />
+          </svg>
+        </button>
+
+        <!-- Explore/Preview FAB: My GPS Location -->
+        <button id="btn-gps-fab" class="fab-btn explore-only" title="Center on my GPS location" aria-label="My GPS location">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <polygon points="3 11 22 2 13 21 11 13 3 11" />
+          </svg>
+        </button>
+
+        <!-- Compact Zoom Pill -->
         <div class="zoom-pill" role="group" aria-label="Zoom controls">
           <button id="btn-zoom-in" class="zoom-btn" title="Zoom in (+)" aria-label="Zoom in">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
               <path d="M12 5v14M5 12h14" />
             </svg>
           </button>
           <div class="zoom-divider"></div>
           <button id="btn-zoom-out" class="zoom-btn" title="Zoom out (-)" aria-label="Zoom out">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
               <path d="M5 12h14" />
             </svg>
           </button>
         </div>
       </div>
 
-      <div id="toast" class="surface toast hidden" role="alert"></div>
-    </aside>
+      <!-- Unified Apple Maps Style & Settings Popover -->
+      <section id="layers-popover" class="surface layers-popover hidden" aria-label="Map settings">
+        <div class="pop-head">
+          <span class="pop-title">Map Settings</span>
+          <button id="btn-layers-close" class="icon-btn small" aria-label="Close settings">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
 
-    <!-- Bottom-Left: Google Maps Circular Speedometer + Clean Overview Minimap -->
-    <aside class="hud-bottom-left">
-      <div class="surface speed-circle" aria-label="Current speed">
-        <div id="speed-value" class="speed-num">0</div>
-        <div class="speed-unit">mph</div>
-      </div>
-
-      <div class="surface minimap-card" title="Click anywhere on minimap to route there">
-        <canvas id="minimap-canvas" width="152" height="152"></canvas>
-      </div>
-    </aside>
-
-    <!-- Bottom-Center: Material 3 Google Maps Trip Sheet & Drive Mode Controls -->
-    <footer class="hud-bottom-bar">
-      <div class="surface trip-sheet">
-        <div id="trip-eta-group" class="trip-eta-group hidden">
-          <div id="eta-value" class="trip-eta-main">6 min</div>
-          <div class="trip-eta-sub">
-            <span id="rem-dist-value">1.4 mi</span>
-            <span>·</span>
-            <span id="arrival-clock">--:--</span>
+        <div class="pop-group">
+          <div class="pop-label">Map Type</div>
+          <div class="map-type-cards">
+            <button id="opt-map-standard" class="map-type-card active">
+              <span class="map-thumb standard"></span>
+              <span>3D Map</span>
+            </button>
+            <button id="opt-map-satellite" class="map-type-card">
+              <span class="map-thumb satellite"></span>
+              <span>Satellite</span>
+            </button>
           </div>
         </div>
 
-        <div id="trip-divider" class="sheet-divider hidden"></div>
-
-        <div class="mode-group" role="group" aria-label="Drive mode">
-          <button id="mode-auto" class="mode-btn active" data-mode="auto">Auto</button>
-          <button id="mode-gps" class="mode-btn" data-mode="gps">GPS</button>
-          <button id="mode-manual" class="mode-btn" data-mode="manual">Drive</button>
+        <div class="pop-row-2">
+          <div class="pop-group">
+            <div class="pop-label">Theme</div>
+            <div class="seg-control">
+              <button id="opt-theme-day" class="seg-btn active" data-theme-opt="day">Day</button>
+              <button id="opt-theme-night" class="seg-btn" data-theme-opt="night">Night</button>
+            </div>
+          </div>
+          <div class="pop-group">
+            <div class="pop-label">Camera</div>
+            <div class="seg-control">
+              <button class="seg-btn active" data-cam-opt="chase">3D</button>
+              <button class="seg-btn" data-cam-opt="drone">Top</button>
+              <button class="seg-btn" data-cam-opt="low">Low</button>
+            </div>
+          </div>
         </div>
 
-        <button id="btn-sim-speed" class="speed-mult-btn" title="Auto-drive speed">1.5×</button>
+        <div class="pop-group">
+          <div class="pop-label">Drive Mode</div>
+          <div class="seg-control">
+            <button id="mode-gps" class="seg-btn" data-mode="gps">Live GPS</button>
+            <button id="mode-auto" class="seg-btn active" data-mode="auto">Simulate</button>
+            <button id="mode-manual" class="seg-btn" data-mode="manual">Manual</button>
+          </div>
+          <div id="sim-speed-row" class="pop-inline-row">
+            <span class="pop-sub-label">Simulation speed</span>
+            <button id="btn-sim-speed" class="mini-pill-btn">1.5×</button>
+          </div>
+        </div>
 
-        <button id="btn-clear-route" class="exit-btn hidden" title="Exit navigation" aria-label="Exit navigation">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
-            <path d="M18 6 6 18M6 6l12 12" />
-          </svg>
-        </button>
+        <div class="pop-group">
+          <div class="pop-label">Avatar</div>
+          <div class="seg-control">
+            <button class="seg-btn active" data-avatar-opt="puck">Blue Arrow</button>
+            <button class="seg-btn" data-avatar-opt="car">3D Car</button>
+          </div>
+        </div>
+
+        <div class="pop-group">
+          <div class="pop-label">Quick Jump</div>
+          <div class="city-pills">
+            <button class="city-pill" data-city="gps">My GPS</button>
+            <button class="city-pill" data-city="sf">San Francisco</button>
+            <button class="city-pill" data-city="seattleInterchange">Seattle I-5</button>
+            <button class="city-pill" data-city="nyc">Manhattan</button>
+            <button class="city-pill" data-city="tokyo">Tokyo</button>
+            <button class="city-pill" data-city="paris">Paris</button>
+          </div>
+        </div>
+
+        <div class="pop-footer">
+          <span class="pop-status"><span id="gps-dot" class="status-dot"></span><span id="location-label">San Francisco</span></span>
+          <span id="fps-badge" class="fps-pill">-- fps</span>
+        </div>
+      </section>
+
+      <div id="toast" class="surface toast hidden" role="alert"></div>
+    </aside>
+
+    <!-- =====================================================================
+         BOTTOM-LEFT: Auto-Appearing Recenter Pill + Clean Speedometer
+         ===================================================================== -->
+    <aside class="hud-bottom-left">
+      <button id="btn-recenter" class="surface recenter-pill hidden" aria-label="Recenter on route">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+          <polygon points="12,2 20,21 12,17 4,21" />
+        </svg>
+        <span>Recenter</span>
+      </button>
+
+      <div id="speed-circle" class="surface speed-circle hidden" aria-label="Current speed">
+        <div id="speed-value" class="speed-num">0</div>
+        <div class="speed-unit">mph</div>
       </div>
+    </aside>
+
+    <!-- =====================================================================
+         BOTTOM-CENTER: Route Preview Sheet OR Compact Active Nav Arrival Bar
+         ===================================================================== -->
+    <footer class="hud-bottom-bar">
+      <!-- ROUTE PREVIEW SHEET (State: preview) -->
+      <section id="preview-sheet" class="surface preview-sheet hidden" aria-label="Route preview">
+        <div class="preview-sheet-top">
+          <div class="preview-dest-meta">
+            <div id="preview-dest-title" class="preview-dest-title">Coit Tower</div>
+            <div id="preview-dest-sub" class="preview-dest-sub">Fastest route · via Kearny St</div>
+          </div>
+          <div class="preview-eta-block">
+            <div id="preview-eta" class="preview-eta-main">6 min</div>
+            <div class="preview-eta-sub">
+              <span id="preview-dist">1.4 mi</span>
+              <span>·</span>
+              <span id="preview-arrival">--:--</span>
+            </div>
+          </div>
+        </div>
+
+        <div id="preview-stops-row" class="stops-chip-row hidden"></div>
+
+        <div class="preview-actions">
+          <button id="btn-start-nav" class="btn-start-cta">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+              <polygon points="12,2 20,21 12,17 4,21" />
+            </svg>
+            <span>Start</span>
+          </button>
+          <button id="btn-preview-add-stop" class="btn-secondary-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            <span>Add Stop</span>
+          </button>
+          <button id="btn-cancel-preview" class="btn-ghost-icon" title="Cancel route" aria-label="Cancel route">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </button>
+        </div>
+      </section>
+
+      <!-- ACTIVE NAVIGATION ARRIVAL BAR + EXPANDABLE DRAWER (States: navigating, along-route) -->
+      <section id="nav-trip-wrap" class="nav-trip-wrap hidden" aria-label="Active trip">
+        <!-- Expandable Apple/Google In-Nav Drawer -->
+        <div id="nav-drawer" class="surface nav-drawer hidden">
+          <div id="drawer-stops-section" class="drawer-stops-section hidden">
+            <div class="drawer-label">Added Stops</div>
+            <div id="drawer-stops-list" class="stops-chip-row"></div>
+          </div>
+
+          <div class="drawer-label">Add a Stop Along Route</div>
+          <div class="drawer-quick-grid">
+            <button class="drawer-stop-btn" data-cat="gas" data-query="gas station"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 20V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v14M3 20h13M7 8h5v4H7zM15 10h2a2 2 0 0 1 2 2v5a1.5 1.5 0 0 0 3 0v-7l-3-3"/></svg>Gas</button>
+            <button class="drawer-stop-btn" data-cat="coffee" data-query="coffee"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M17 8h1a4 4 0 1 1 0 8h-1M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8zM6 2v3M10 2v3M14 2v3"/></svg>Coffee</button>
+            <button class="drawer-stop-btn" data-cat="food" data-query="restaurant"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3zm0 0v7"/></svg>Food</button>
+            <button class="drawer-stop-btn" data-cat="ev" data-query="ev charging"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>EV</button>
+            <button id="btn-drawer-custom-search" class="drawer-stop-btn"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>Search</button>
+          </div>
+
+          <div class="drawer-util-row">
+            <button id="btn-drawer-steps" class="drawer-util-btn">Directions</button>
+            <button id="btn-drawer-overview" class="drawer-util-btn">Overview</button>
+            <button id="btn-drawer-end" class="drawer-end-btn">End Route</button>
+          </div>
+        </div>
+
+        <!-- Compact Collapsed Arrival Pill -->
+        <div class="surface trip-sheet">
+          <button id="btn-trip-expand" class="trip-eta-trigger" aria-expanded="false" title="Expand trip options">
+            <div class="trip-eta-group">
+              <div class="trip-eta-top-line">
+                <span id="eta-value" class="trip-eta-main">6 min</span>
+                <span id="trip-stop-badge" class="trip-stop-badge hidden">1 stop</span>
+              </div>
+              <div class="trip-eta-sub">
+                <span id="rem-dist-value">1.4 mi</span>
+                <span>·</span>
+                <span id="arrival-clock">--:--</span>
+              </div>
+            </div>
+            <svg class="trip-chevron" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+              <path d="m18 15-6-6-6 6" />
+            </svg>
+          </button>
+
+          <button id="btn-end-nav" class="end-pill-btn" title="Cancel navigation" aria-label="End navigation">
+            End
+          </button>
+        </div>
+      </section>
 
       <div id="wasd-hint" class="surface wasd-pill hidden">
-        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or Arrows · <kbd>Space</kbd> Brake · <kbd>C</kbd> View
+        <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or Arrows · <kbd>Space</kbd> Brake
       </div>
     </footer>
 
