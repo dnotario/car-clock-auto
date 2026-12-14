@@ -1499,20 +1499,24 @@ export class TileWorld {
 
     if (this.pendingBuilds.length > 0) {
       const next = this.pendingBuilds.shift();
-      if (this.tiles.has(next.key)) {
-        const edgeDist = this._tileEdgeDist(next.entry, camX, camZ);
-        const macroOnly = !this.offlineOnly && (camAlt > 560 || edgeDist > 640);
-        const tile = new VectorTile(new Pbf(next.buf));
-        this._buildTileGeometry(tile, next.entry, { macroOnly });
-        if (macroOnly) {
-          next.entry.rawBuf = next.buf;
-          next.entry.detailBuilt = false;
-        } else {
-          next.entry.rawBuf = null;
-          next.entry.detailBuilt = true;
+      if (this.tiles.get(next.key) === next.entry && !next.entry.disposed) {
+        try {
+          const edgeDist = this._tileEdgeDist(next.entry, camX, camZ);
+          const macroOnly = !this.offlineOnly && (camAlt > 560 || edgeDist > 640);
+          const tile = new VectorTile(new Pbf(next.buf));
+          this._buildTileGeometry(tile, next.entry, { macroOnly });
+          if (macroOnly) {
+            next.entry.rawBuf = next.buf;
+            next.entry.detailBuilt = false;
+          } else {
+            next.entry.rawBuf = null;
+            next.entry.detailBuilt = true;
+          }
+          this._roadsDirty = true;
+          this.onStatus({ loadedTiles: this._countLoadedTiles() });
+        } catch (err) {
+          console.warn('Tile build failed:', next.key, err);
         }
-        this._roadsDirty = true;
-        this.onStatus({ loadedTiles: this._countLoadedTiles() });
       }
     } else if (camAlt < 500) {
       // Seamlessly upgrade the closest macro-only tile to full street detail (max 1 tile/frame) when zooming back in
@@ -1530,8 +1534,12 @@ export class TileWorld {
         const buf = bestEntry.rawBuf;
         this._disposeTileGroup(bestEntry);
         bestEntry.treeInsts = [];
-        const tile = new VectorTile(new Pbf(buf));
-        this._buildTileGeometry(tile, bestEntry, { macroOnly: false });
+        try {
+          const tile = new VectorTile(new Pbf(buf));
+          this._buildTileGeometry(tile, bestEntry, { macroOnly: false });
+        } catch (err) {
+          console.warn('Tile detail upgrade failed:', err);
+        }
         bestEntry.rawBuf = null;
         bestEntry.detailBuilt = true;
         this._roadsDirty = true;
@@ -1540,6 +1548,15 @@ export class TileWorld {
 
     // Per-tile zoom-out & distance LOD runs cheaply every frame (O(loadedTiles) ~9-21 tiles)
     this._updateTileLods(camX, camZ, camAlt);
+
+    // Automatically retry transiently failed tiles (e.g. cellular hiccup / tunnel) after 3s backoff
+    const nowMs = performance.now();
+    for (const [key, entry] of this.tiles.entries()) {
+      if (entry.failedAt && nowMs - entry.failedAt > 3000) {
+        this.tiles.delete(key);
+        this.lastCenterKey = null;
+      }
+    }
 
     const activeRadius = !this.offlineOnly && camAlt > 620 ? 2 : TILE_RADIUS;
     const center = latLonToTile(lat, lon, TILE_ZOOM);
@@ -1602,6 +1619,7 @@ export class TileWorld {
   }
 
   _disposeTile(entry) {
+    entry.disposed = true;
     if (entry.abortController) entry.abortController.abort();
     entry.rawBuf = null;
     this._disposeTileGroup(entry);
@@ -1652,6 +1670,8 @@ export class TileWorld {
       labels: [],
       treeInsts: [],
       detailBuilt: false,
+      disposed: false,
+      failedAt: 0,
       rawBuf: null,
       abortController,
     };
@@ -1667,33 +1687,45 @@ export class TileWorld {
       .replace('{y}', String(ty));
 
     const tryFetch = async (u, timeoutMs) => {
-      const timer = setTimeout(() => abortController.abort(), timeoutMs);
+      const reqCtrl = new AbortController();
+      const onOuterAbort = () => reqCtrl.abort();
+      abortController.signal.addEventListener('abort', onOuterAbort, { once: true });
+      const timer = setTimeout(() => reqCtrl.abort(), timeoutMs);
       try {
-        const res = await fetch(u, { signal: abortController.signal });
+        const res = await fetch(u, { signal: reqCtrl.signal });
         clearTimeout(timer);
+        abortController.signal.removeEventListener('abort', onOuterAbort);
         if (!res.ok) return null;
         return await res.arrayBuffer();
       } catch {
         clearTimeout(timer);
+        abortController.signal.removeEventListener('abort', onOuterAbort);
         return null;
       }
     };
 
     try {
       let buf = null;
-      if (!this.offlineOnly) {
-        buf = await tryFetch(remoteUrl, 3500);
-        if (!buf && hasBundledOffline) this.offlineOnly = true;
+      if (!(this.offlineOnly && hasBundledOffline)) {
+        buf = await tryFetch(remoteUrl, 8500);
       }
+      if (entry.disposed || this.tiles.get(key) !== entry) return;
+
       if (!buf && hasBundledOffline) {
-        const res = await fetch(offlineUrl);
-        if (res.ok) buf = await res.arrayBuffer();
+        buf = await tryFetch(offlineUrl, 4000);
       }
-      if (!buf || !this.tiles.has(key)) return;
+      if (entry.disposed || this.tiles.get(key) !== entry) return;
+
+      if (!buf) {
+        entry.failedAt = performance.now();
+        return;
+      }
 
       this.pendingBuilds.push({ key, buf, entry });
     } catch {
-      // Ignore failed tile
+      if (!entry.disposed && this.tiles.get(key) === entry) {
+        entry.failedAt = performance.now();
+      }
     }
   }
 
