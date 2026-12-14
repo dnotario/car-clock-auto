@@ -1,114 +1,231 @@
 import * as THREE from 'three';
 
 /**
- * Modern Google Maps 3D Navigation Themes (Iteration 2 — sRGB color-accurate shaders):
- *  - day (default): Warm Google Maps #e8ecef land, pure white roads with crisp casings,
- *    Google amber highways (#fdd663), soft sage parks (#c8e6cf), coastal blue water (#9ecdf7),
- *    and crisp architectural light-gray 3D buildings with subtle roof/corner edges.
- *  - night: Balanced Google Maps Dark Navigation (#1b212b land, readable #3c4656 roads,
- *    warm muted gold highways, rich #283242 buildings with clean #4a5a73 edges).
+ * Apple Maps Detailed City Experience (DCE) + Modern Navigation Themes:
+ *  - day (default): Warm cream/stone land (#ecebe6), realistic paved cool-gray asphalt
+ *    roads with raised pale sidewalks, double-yellow medians, dashed lanes, zebra crosswalks,
+ *    lush multi-tone botanical trees, smooth azure coastal water, and crisp sunlit buildings.
+ *  - night: Apple Maps Moonlit Dark Navigation (#19202b land, rich paved charcoal asphalt,
+ *    subtle moonlit blue-silver architectural rim lighting, deep indigo coastal water).
  */
 export const THEMES = {
   day: {
     id: 'day',
     label: 'Day',
-    skyTop: 0xb7d6f5,
-    skyHorizon: 0xeaf1f8,
+    skyTop: 0xb2d4f5,
+    skyHorizon: 0xeaf1f7,
     fogColor: 0xe6edf4,
-    fogNear: 310,
-    fogFar: 960,
-    groundColor: 0xe8ecef,
-    waterColor: 0x99caf5,
-    waterShore: 0xb4daf9,
-    parkColor: 0xc5e6cd,
-    treeCanopy: 0x6cb580,
-    treeCanopyTop: 0x9cd8ab,
-    treeTrunk: 0x8f7968,
-    roadLocal: 0xffffff,
-    roadLocalCasing: 0xc9cfd7,
-    roadMajor: 0xffffff,
-    roadMajorCasing: 0xbec5cf,
-    roadHighway: 0xfdd663,
-    roadHighwayCasing: 0xe3a726,
-    laneLine: 0xd9dde3,
-    laneLineHighway: 0xfff2bf,
-    buildingBase: 0xc9d1dc,
-    buildingTop: 0xebeff4,
-    buildingRoof: 0xf8fafc,
-    buildingEdge: 0xb0bac7,
+    fogNear: 320,
+    fogFar: 980,
+    groundColor: 0xeae9e4,
+    waterDeep: 0x7abcf0,
+    waterShallow: 0xa4d7fa,
+    waterSkyReflect: 0xdff0ff,
+    parkColor: 0xc5e3be,
+    treePalette: [0x6aad5d, 0x569952, 0x7cb862, 0x4b8a57, 0x86ba68],
+    treeHighlight: 0xb4dc8a,
+    treeShadowTint: 0x2f5e39,
+    treeTrunk: 0x786252,
+    // Apple Maps DCE realistic paved road palette (sidewalk -> curb -> paved asphalt)
+    sidewalkColor: 0xf4f3ef,
+    curbColor: 0xc2c6cc,
+    roadLocalAsphalt: 0xd5d8de,
+    roadMajorAsphalt: 0xc4c9d1,
+    roadHighwayAsphalt: 0xb6bcc6,
+    roadJunctionAsphalt: 0xc6cbd3,
+    crosswalkColor: 0xf9fafb,
+    // Minimalist warm-white Apple/Google architectural buildings
+    buildingBase: 0xd4d8de,
+    buildingTop: 0xf0f2f5,
+    buildingRoof: 0xf9fafb,
+    buildingEdge: 0xbac0ca,
     ambientColor: 0xffffff,
-    ambientIntensity: 0.78,
+    ambientIntensity: 0.8,
     hemiSky: 0xffffff,
-    hemiGround: 0xc4ccd6,
+    hemiGround: 0xcbc9c2,
     hemiIntensity: 0.62,
-    sunColor: 0xfffdf5,
-    sunIntensity: 0.95,
-    sunPos: [200, 260, 140],
-    routeFill: 0x4285f4,
-    routeCasing: 0x1967d2,
+    sunColor: 0xfffaf0,
+    sunIntensity: 0.98,
+    sunPos: [210, 270, 150],
+    routeFill: 0x2d7ef7,
+    routeCasing: 0x1254b8,
     routeChevron: 0xffffff,
     pinColor: 0xea4335,
     pinInner: 0xb31412,
     labelBg: 'rgba(255, 255, 255, 0.94)',
-    labelBorder: 'rgba(60, 64, 67, 0.18)',
-    labelText: '#3c4043',
-    labelHighwayBg: '#fef7e0',
-    labelHighwayBorder: '#f29900',
-    labelHighwayText: '#b06000',
+    labelBorder: 'rgba(60, 64, 67, 0.16)',
+    labelText: '#2c3034',
+    labelHighwayBg: '#fef6dd',
+    labelHighwayBorder: '#e8a215',
+    labelHighwayText: '#965500',
     isDark: false,
   },
   night: {
     id: 'night',
     label: 'Dark',
-    skyTop: 0x151c28,
-    skyHorizon: 0x222c3c,
-    fogColor: 0x202938,
+    skyTop: 0x111826,
+    skyHorizon: 0x1e293b,
+    fogColor: 0x1c2636,
     fogNear: 280,
     fogFar: 920,
-    groundColor: 0x1e2530,
-    waterColor: 0x163352,
-    waterShore: 0x1f456e,
-    parkColor: 0x1d3b30,
-    treeCanopy: 0x265441,
-    treeCanopyTop: 0x3b7a60,
-    treeTrunk: 0x4d433d,
-    roadLocal: 0x374152,
-    roadLocalCasing: 0x262e3b,
-    roadMajor: 0x455166,
-    roadMajorCasing: 0x2a3342,
-    roadHighway: 0x997329,
-    roadHighwayCasing: 0x614716,
-    laneLine: 0x5f6e87,
-    laneLineHighway: 0xd9ae4c,
-    buildingBase: 0x273140,
-    buildingTop: 0x39465c,
-    buildingRoof: 0x415068,
-    buildingEdge: 0x556782,
-    ambientColor: 0xe0ebfa,
+    groundColor: 0x1b222d,
+    waterDeep: 0x102845,
+    waterShallow: 0x1b426b,
+    waterSkyReflect: 0x3b6696,
+    parkColor: 0x1c382c,
+    treePalette: [0x2c6348, 0x24543e, 0x34704f, 0x1f4a39, 0x3a7852],
+    treeHighlight: 0x589c74,
+    treeShadowTint: 0x122b20,
+    treeTrunk: 0x453b35,
+    sidewalkColor: 0x333c4c,
+    curbColor: 0x222936,
+    roadLocalAsphalt: 0x3a4354,
+    roadMajorAsphalt: 0x424d61,
+    roadHighwayAsphalt: 0x4b576d,
+    roadJunctionAsphalt: 0x404b5e,
+    crosswalkColor: 0xaab6c9,
+    buildingBase: 0x253042,
+    buildingTop: 0x384760,
+    buildingRoof: 0x43536e,
+    buildingEdge: 0x5c7294,
+    ambientColor: 0xdbe8fa,
     ambientIntensity: 0.78,
-    hemiSky: 0x8ea8cf,
-    hemiGround: 0x1a2230,
+    hemiSky: 0x89a8d6,
+    hemiGround: 0x161f2e,
     hemiIntensity: 0.65,
-    sunColor: 0xcfe0ff,
-    sunIntensity: 0.85,
-    sunPos: [-160, 280, 160],
-    routeFill: 0x5ea1ff,
-    routeCasing: 0x1a56b0,
+    sunColor: 0xc5dcff,
+    sunIntensity: 0.88,
+    sunPos: [-170, 270, 160],
+    routeFill: 0x589dff,
+    routeCasing: 0x1752ab,
     routeChevron: 0xffffff,
     pinColor: 0xf25c54,
     pinInner: 0xa61c17,
-    labelBg: 'rgba(32, 39, 51, 0.94)',
-    labelBorder: 'rgba(232, 234, 237, 0.22)',
+    labelBg: 'rgba(28, 35, 48, 0.94)',
+    labelBorder: 'rgba(232, 234, 237, 0.2)',
     labelText: '#e8eaed',
-    labelHighwayBg: 'rgba(72, 54, 18, 0.94)',
-    labelHighwayBorder: 'rgba(242, 184, 75, 0.55)',
+    labelHighwayBg: 'rgba(66, 51, 18, 0.94)',
+    labelHighwayBorder: 'rgba(242, 184, 75, 0.5)',
     labelHighwayText: '#fde293',
     isDark: true,
   },
 };
 
 /**
- * Clean Google Maps atmospheric sky dome (with proper sRGB colorspace encoding).
+ * Generates crisp procedural Apple Maps DCE road-surface textures with realistic
+ * paved asphalt micro-grain, solid white curb edge lines, dashed white lane dividers,
+ * and double-yellow center medians.
+ */
+export function createRoadTextures(theme) {
+  const isDark = theme.isDark;
+  const hexCss = (n) => '#' + n.toString(16).padStart(6, '0');
+
+  const makeRoadTex = (tier) => {
+    const w = 256;
+    const h = 512;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d');
+
+    const baseHex =
+      tier === 'highway'
+        ? theme.roadHighwayAsphalt
+        : tier === 'major'
+        ? theme.roadMajorAsphalt
+        : theme.roadLocalAsphalt;
+    ctx.fillStyle = hexCss(baseHex);
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle paved asphalt aggregate grain + soft lane wear shading
+    let seed = tier === 'highway' ? 101 : tier === 'major' ? 202 : 303;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    for (let i = 0; i < 3600; i++) {
+      const gx = Math.floor(rand() * w);
+      const gy = Math.floor(rand() * h);
+      ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.045)';
+      ctx.fillRect(gx, gy, 2, 2);
+    }
+
+    // Subtle curb gutter shading on far left & right edges
+    const leftGrad = ctx.createLinearGradient(0, 0, 18, 0);
+    leftGrad.addColorStop(0, isDark ? 'rgba(0,0,0,0.38)' : 'rgba(50,60,75,0.22)');
+    leftGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = leftGrad;
+    ctx.fillRect(0, 0, 18, h);
+
+    const rightGrad = ctx.createLinearGradient(w - 18, 0, w, 0);
+    rightGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    rightGrad.addColorStop(1, isDark ? 'rgba(0,0,0,0.38)' : 'rgba(50,60,75,0.22)');
+    ctx.fillStyle = rightGrad;
+    ctx.fillRect(w - 18, 0, 18, h);
+
+    const whiteLine = isDark ? 'rgba(226, 234, 246, 0.72)' : 'rgba(255, 255, 255, 0.92)';
+    const softWhite = isDark ? 'rgba(210, 222, 238, 0.52)' : 'rgba(255, 255, 255, 0.78)';
+    const yellowLine = isDark ? 'rgba(235, 186, 72, 0.82)' : 'rgba(245, 179, 25, 0.95)';
+
+    if (tier === 'highway') {
+      // Solid white outer edge lines
+      ctx.fillStyle = whiteLine;
+      ctx.fillRect(14, 0, 5, h);
+      ctx.fillRect(w - 19, 0, 5, h);
+
+      // Double amber-yellow center median divider
+      ctx.fillStyle = yellowLine;
+      ctx.fillRect(w / 2 - 7, 0, 5, h);
+      ctx.fillRect(w / 2 + 2, 0, 5, h);
+
+      // Dashed white lane dividers (2 lanes per direction)
+      ctx.fillStyle = whiteLine;
+      for (let y = 24; y < h; y += 128) {
+        ctx.fillRect(w * 0.27, y, 4, 58);
+        ctx.fillRect(w * 0.73 - 4, y, 4, 58);
+      }
+    } else if (tier === 'major') {
+      // Crisp white outer curb edge markings
+      ctx.fillStyle = softWhite;
+      ctx.fillRect(10, 0, 4, h);
+      ctx.fillRect(w - 14, 0, 4, h);
+
+      // Double yellow center line
+      ctx.fillStyle = yellowLine;
+      ctx.fillRect(w / 2 - 5, 0, 3.5, h);
+      ctx.fillRect(w / 2 + 1.5, 0, 3.5, h);
+
+      // Subtle dashed white lane dividers
+      ctx.fillStyle = softWhite;
+      for (let y = 32; y < h; y += 128) {
+        ctx.fillRect(w * 0.27, y, 3, 52);
+        ctx.fillRect(w * 0.73 - 3, y, 3, 52);
+      }
+    } else {
+      // Local street: clean subtle dashed center line + crisp side gutter
+      ctx.fillStyle = isDark ? 'rgba(180, 195, 215, 0.34)' : 'rgba(255, 255, 255, 0.65)';
+      for (let y = 40; y < h; y += 128) {
+        ctx.fillRect(w / 2 - 2, y, 4, 46);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 8;
+    return tex;
+  };
+
+  return {
+    highway: makeRoadTex('highway'),
+    major: makeRoadTex('major'),
+    local: makeRoadTex('local'),
+  };
+}
+
+/**
+ * Clean atmospheric sky dome (sRGB color-accurate).
  */
 export function createSkyDome(theme) {
   const geo = new THREE.SphereGeometry(1600, 32, 18);
@@ -145,11 +262,8 @@ export function createSkyDome(theme) {
 }
 
 /**
- * Crisp opaque Google Maps 3D architectural building wall material:
- * - Zero self-bleed transparency artifacts (opaque depth-clean geometry)
- * - Soft vertical Ambient Occlusion from street base to sunlit roofline
- * - Subtle directional face contrast + faint architectural floor divisions
- * - Proper #include <colorspace_fragment> so Daylight & Dark tones match exact Google Maps hex colors
+ * Crisp architectural 3D building wall material with soft vertical AO,
+ * directional face contrast, subtle floor bands, and optional satellite hybrid translucency.
  */
 export function createBuildingMaterial(theme) {
   return new THREE.ShaderMaterial({
@@ -162,6 +276,7 @@ export function createBuildingMaterial(theme) {
       uFogColor: { value: new THREE.Color(theme.fogColor) },
       uFogNear: { value: theme.fogNear },
       uFogFar: { value: theme.fogFar },
+      uOpacity: { value: 1.0 },
     },
     vertexShader: `
       attribute float aHeightRatio;
@@ -186,33 +301,28 @@ export function createBuildingMaterial(theme) {
       uniform vec3 uFogColor;
       uniform float uFogNear;
       uniform float uFogFar;
+      uniform float uOpacity;
       varying vec3 vNormal;
       varying vec3 vWorldPos;
       varying float vHeightRatio;
       varying float vTint;
 
       void main() {
-        // Soft vertical AO gradient from base street contact shadow to sunlit roofline
         float ao = smoothstep(0.0, 0.85, vHeightRatio);
         vec3 baseCol = mix(uBaseColor, uTopColor, ao);
-
-        // Subtle per-building warm/cool architectural tint (+/- 4.5%)
         baseCol *= (0.955 + vTint * 0.09);
 
-        // Crisp architectural directional shading so East/South/West/North walls separate clearly
         float ndl = dot(normalize(vNormal), normalize(uSunDir));
         float light = 0.74 + 0.34 * (ndl * 0.5 + 0.5);
 
-        // Very subtle floor bands every ~3.8m
         float floorLine = smoothstep(0.90, 0.98, fract(vWorldPos.y / 3.8));
         vec3 col = baseCol * light * (1.0 - floorLine * 0.045);
 
-        // Distance horizon fade matching scene fog
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
         col = mix(col, uFogColor, fogF);
 
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, uOpacity);
         #include <colorspace_fragment>
       }
     `,
@@ -220,16 +330,18 @@ export function createBuildingMaterial(theme) {
 }
 
 /**
- * Sunlit architectural building roof material matching building wall fog and sRGB color space.
- * Keeps roofs cleanly brighter than vertical walls—the signature cue of modern Google Maps 3D.
+ * Sunlit architectural building roof material matching wall fog and sRGB color space.
  */
 export function createRoofMaterial(theme) {
   return new THREE.ShaderMaterial({
+    transparent: false,
+    depthWrite: true,
     uniforms: {
       uRoofColor: { value: new THREE.Color(theme.buildingRoof) },
       uFogColor: { value: new THREE.Color(theme.fogColor) },
       uFogNear: { value: theme.fogNear },
       uFogFar: { value: theme.fogFar },
+      uOpacity: { value: 1.0 },
     },
     vertexShader: `
       varying vec3 vWorldPos;
@@ -244,13 +356,14 @@ export function createRoofMaterial(theme) {
       uniform vec3 uFogColor;
       uniform float uFogNear;
       uniform float uFogFar;
+      uniform float uOpacity;
       varying vec3 vWorldPos;
 
       void main() {
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
         vec3 col = mix(uRoofColor, uFogColor, fogF);
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(col, uOpacity);
         #include <colorspace_fragment>
       }
     `,
@@ -258,53 +371,72 @@ export function createRoofMaterial(theme) {
 }
 
 /**
- * Smooth organic Google Maps 3D botanical tree canopy material.
- * Softly blends shaded underside foliage into a sunlit crown highlight with sRGB accuracy.
+ * Apple Maps DCE sculpted botanical tree foliage material:
+ * Supports per-instance botanical hue variation (instanceColor), baked lobe AO
+ * (via vertex attribute aOcc), warm sunlit leaf crown highlights, and crisp foliage micro-shading.
  */
 export function createTreeCanopyMaterial(theme) {
   return new THREE.ShaderMaterial({
     uniforms: {
-      uBaseColor: { value: new THREE.Color(theme.treeCanopy) },
-      uTopColor: { value: new THREE.Color(theme.treeCanopyTop) },
+      uHighlight: { value: new THREE.Color(theme.treeHighlight) },
+      uShadowTint: { value: new THREE.Color(theme.treeShadowTint) },
       uSunDir: { value: new THREE.Vector3(...theme.sunPos).normalize() },
       uFogColor: { value: new THREE.Color(theme.fogColor) },
       uFogNear: { value: theme.fogNear },
       uFogFar: { value: theme.fogFar },
     },
     vertexShader: `
+      attribute float aOcc;
       varying vec3 vNormal;
-      varying vec3 vLocalPos;
       varying vec3 vWorldPos;
+      varying vec3 vInstColor;
+      varying float vOcc;
       void main() {
-        vLocalPos = position;
+        vOcc = aOcc;
         mat3 nMat = mat3(modelMatrix);
         #ifdef USE_INSTANCING
           vec4 wp = modelMatrix * instanceMatrix * vec4(position, 1.0);
           vNormal = normalize(nMat * mat3(instanceMatrix) * normal);
+          #ifdef USE_INSTANCING_COLOR
+            vInstColor = instanceColor;
+          #else
+            vInstColor = vec3(0.42, 0.68, 0.38);
+          #endif
         #else
           vec4 wp = modelMatrix * vec4(position, 1.0);
           vNormal = normalize(nMat * normal);
+          vInstColor = vec3(0.42, 0.68, 0.38);
         #endif
         vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
-      uniform vec3 uBaseColor;
-      uniform vec3 uTopColor;
+      uniform vec3 uHighlight;
+      uniform vec3 uShadowTint;
       uniform vec3 uSunDir;
       uniform vec3 uFogColor;
       uniform float uFogNear;
       uniform float uFogFar;
       varying vec3 vNormal;
-      varying vec3 vLocalPos;
       varying vec3 vWorldPos;
+      varying vec3 vInstColor;
+      varying float vOcc;
 
       void main() {
         vec3 n = normalize(vNormal);
-        float upGrad = smoothstep(-0.65, 0.85, n.y);
         float sun = dot(n, normalize(uSunDir)) * 0.5 + 0.5;
-        vec3 col = mix(uBaseColor, uTopColor, clamp(upGrad * 0.72 + sun * 0.35, 0.0, 1.0));
+        float up = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+
+        // Subtle organic foliage dapple texture in world space
+        float leaf = sin(vWorldPos.x * 2.4 + vWorldPos.z * 1.9) * cos(vWorldPos.y * 2.8 - vWorldPos.z * 2.1);
+        float dapple = leaf * 0.045;
+
+        // Blend inner shaded boughs -> rich tree base hue -> warm sunlit leaf tips
+        vec3 col = mix(uShadowTint, vInstColor, clamp(vOcc * 0.72 + up * 0.35, 0.0, 1.0));
+        float rimSun = smoothstep(0.45, 0.95, sun * 0.65 + up * 0.35) * vOcc;
+        col = mix(col, uHighlight, rimSun * 0.42);
+        col *= (1.0 + dapple);
 
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
@@ -318,14 +450,17 @@ export function createTreeCanopyMaterial(theme) {
 }
 
 /**
- * Calm Google Maps cartographic water shader (with proper sRGB colorspace encoding).
+ * Smooth Apple Maps coastal water shader with organic multi-octave animated waves,
+ * Fresnel sky reflection, and gentle sunlit water shimmer.
  */
 export function createWaterMaterial(theme) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
-      uWaterColor: { value: new THREE.Color(theme.waterColor) },
-      uShoreColor: { value: new THREE.Color(theme.waterShore) },
+      uDeep: { value: new THREE.Color(theme.waterDeep) },
+      uShallow: { value: new THREE.Color(theme.waterShallow) },
+      uReflect: { value: new THREE.Color(theme.waterSkyReflect) },
+      uSunDir: { value: new THREE.Vector3(...theme.sunPos).normalize() },
       uFogColor: { value: new THREE.Color(theme.fogColor) },
       uFogNear: { value: theme.fogNear },
       uFogFar: { value: theme.fogFar },
@@ -340,21 +475,38 @@ export function createWaterMaterial(theme) {
     `,
     fragmentShader: `
       uniform float uTime;
-      uniform vec3 uWaterColor;
-      uniform vec3 uShoreColor;
+      uniform vec3 uDeep;
+      uniform vec3 uShallow;
+      uniform vec3 uReflect;
+      uniform vec3 uSunDir;
       uniform vec3 uFogColor;
       uniform float uFogNear;
       uniform float uFogFar;
       varying vec3 vWorldPos;
 
       void main() {
-        vec2 p = vWorldPos.xz * 0.035;
-        float ripple = sin(p.x * 1.4 + uTime * 0.65) * cos(p.y * 1.2 - uTime * 0.5);
-        vec3 col = mix(uWaterColor, uShoreColor, 0.24 + 0.12 * ripple);
+        vec2 p = vWorldPos.xz * 0.045;
+        float w1 = sin(p.x * 1.3 + uTime * 0.75) * cos(p.y * 1.15 - uTime * 0.55);
+        float w2 = sin((p.x * 0.8 - p.y * 1.4) * 2.1 + uTime * 1.05) * 0.45;
+        float w3 = cos((p.x + p.y) * 3.4 - uTime * 1.3) * 0.22;
+        float wave = w1 + w2 + w3;
+
+        vec3 n = normalize(vec3(wave * 0.055, 1.0, (w1 - w2) * 0.055));
+        vec3 viewDir = normalize(cameraPosition - vWorldPos);
+        float fresnel = pow(1.0 - max(dot(viewDir, n), 0.0), 3.2);
+
+        vec3 base = mix(uDeep, uShallow, 0.35 + 0.16 * wave);
+        vec3 col = mix(base, uReflect, clamp(fresnel * 0.42, 0.0, 0.45));
+
+        // Gentle specular sky glint
+        vec3 halfV = normalize(normalize(uSunDir) + viewDir);
+        float spec = pow(max(dot(n, halfV), 0.0), 72.0);
+        col += uReflect * spec * 0.38;
 
         float dist = length(cameraPosition - vWorldPos);
         float fogF = smoothstep(uFogNear, uFogFar, dist);
         col = mix(col, uFogColor, fogF);
+
         gl_FragColor = vec4(col, 1.0);
         #include <colorspace_fragment>
       }

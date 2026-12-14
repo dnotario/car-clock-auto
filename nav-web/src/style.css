@@ -65,6 +65,7 @@ html[data-theme='night'] body {
   width: 100vw;
   height: 100vh;
   cursor: grab;
+  touch-action: none;
 }
 
 #viewport:active {
@@ -439,6 +440,54 @@ html[data-theme='night'] .chip-btn.primary {
   font-size: 12px;
   font-weight: 700;
   color: var(--gmaps-blue);
+}
+
+.fab-btn.active {
+  background: var(--gmaps-blue);
+  color: #ffffff;
+  border-color: transparent;
+}
+
+html[data-theme='night'] .fab-btn.active {
+  color: #0f172a;
+}
+
+.zoom-pill {
+  width: 44px;
+  border-radius: 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.zoom-btn {
+  width: 42px;
+  height: 40px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.zoom-btn:hover {
+  background: var(--surface-subtle);
+  color: var(--gmaps-blue);
+}
+
+.zoom-btn:active {
+  background: var(--surface-hover);
+}
+
+.zoom-divider {
+  height: 1px;
+  margin: 0 8px;
+  background: var(--border);
 }
 
 .toast {

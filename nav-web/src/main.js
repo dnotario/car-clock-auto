@@ -8,9 +8,18 @@ import { RouteRenderer } from './routeRenderer.js';
 import { NavEngine } from './navEngine.js';
 import { TacticalMinimap } from './minimap.js';
 import { MapLabelOverlay } from './labels.js';
+import { SatelliteLayer } from './satellite.js';
 
 const PRESET_CITIES = {
   sf: { lat: 37.7897, lon: -122.4014, label: 'San Francisco', destLat: 37.8024, destLon: -122.4058, destName: 'Coit Tower' },
+  sfWaterfront: {
+    lat: 37.7959,
+    lon: -122.3982,
+    label: 'Embarcadero, SF',
+    destLat: 37.7932,
+    destLon: -122.3922,
+    destName: 'Ferry Building Waterfront',
+  },
   nyc: { lat: 40.7580, lon: -73.9855, label: 'Manhattan', destLat: 40.7484, destLon: -73.9857, destName: 'Empire State Bldg' },
   miami: { lat: 25.7781, lon: -80.1304, label: 'Miami Beach', destLat: 25.7907, destLon: -80.1300, destName: 'Lincoln Road' },
   tokyo: { lat: 35.6595, lon: 139.7004, label: 'Shibuya, Tokyo', destLat: 35.6762, destLon: 139.6993, destName: 'Meiji Jingu' },
@@ -23,6 +32,8 @@ const CAMERA_MODES = [
   { id: 'low', label: 'Low' },
 ];
 const SIM_SPEEDS = [1.0, 1.5, 2.5, 4.0];
+const MIN_ZOOM_SCALE = 0.38;
+const MAX_ZOOM_SCALE = 4.2;
 
 // ---------- DOM References ----------
 const viewport = document.getElementById('viewport');
@@ -55,6 +66,10 @@ const modeButtons = document.querySelectorAll('.mode-btn[data-mode]');
 const btnSimSpeed = document.getElementById('btn-sim-speed');
 const btnCamera = document.getElementById('btn-camera');
 const btnTheme = document.getElementById('btn-theme');
+const btnSatellite = document.getElementById('btn-satellite');
+const btnZoomIn = document.getElementById('btn-zoom-in');
+const btnZoomOut = document.getElementById('btn-zoom-out');
+const attributionText = document.getElementById('attribution-text');
 const themeIconMoon = document.getElementById('theme-icon-moon');
 const themeIconSun = document.getElementById('theme-icon-sun');
 const btnAvatar = document.getElementById('btn-avatar');
@@ -75,13 +90,16 @@ function showToast(msg, durationMs = 2800) {
 
 // ---------- Three.js Clean Cartographic Renderer ----------
 const urlParams = new URLSearchParams(window.location.search);
-const snapshotMode = urlParams.get('snapshot'); // 'day' | 'night' | null
+const snapshotMode = urlParams.get('snapshot'); // 'day' | 'night' | 'waterfront' | 'sat' | 'zoomout' | null
 let activeThemeKey = snapshotMode === 'night' ? 'night' : 'day';
 let activeTheme = THEMES[activeThemeKey];
 document.documentElement.setAttribute('data-theme', activeThemeKey);
 let cameraModeIdx = 0;
 let simSpeedIdx = 1;
 let avatarMode = 'puck';
+let satelliteEnabled = false;
+let targetZoomScale = snapshotMode === 'zoomout' ? 2.6 : 1.0;
+let userZoomScale = targetZoomScale;
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
@@ -107,7 +125,7 @@ viewport.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
 scene.fog = new THREE.Fog(activeTheme.fogColor, activeTheme.fogNear, activeTheme.fogFar);
 
-const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 2200);
+const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.5, 3400);
 
 const skyDome = createSkyDome(activeTheme);
 scene.add(skyDome);
@@ -123,10 +141,11 @@ sunLight.position.set(...activeTheme.sunPos);
 scene.add(sunLight);
 scene.add(sunLight.target);
 
-// ---------- World, Navigation Puck, Route & Engine ----------
+// ---------- World, Satellite Layer, Navigation Puck, Route & Engine ----------
 const projection = new LocalProjection(PRESET_CITIES.sf.lat, PRESET_CITIES.sf.lon);
 const nav = new NavEngine(projection);
 const world = new TileWorld(scene, projection, activeTheme);
+const satellite = new SatelliteLayer(scene, projection);
 const vehicle = new HeroVehicle(scene);
 const routeRenderer = new RouteRenderer(scene, activeTheme);
 
@@ -165,6 +184,30 @@ function setTheme(themeKey) {
   routeRenderer.applyTheme(activeTheme);
 }
 
+function setSatelliteMode(on, silent = false) {
+  satelliteEnabled = Boolean(on);
+  btnSatellite.classList.toggle('active', satelliteEnabled);
+  satellite.setEnabled(satelliteEnabled);
+  world.setSatelliteMode(satelliteEnabled);
+  if (satelliteEnabled) {
+    satellite.updateAround(nav.lat, nav.lon);
+  }
+  attributionText.textContent = satelliteEnabled
+    ? '© OpenStreetMap · OpenFreeMap · Esri World Imagery · OSRM'
+    : '© OpenStreetMap · OpenFreeMap · OSRM';
+  if (!silent) {
+    showToast(satelliteEnabled ? 'Satellite Hybrid imagery on' : 'Apple/Google 3D Map mode', 2000);
+  }
+}
+
+function setZoomScale(scale) {
+  targetZoomScale = Math.max(MIN_ZOOM_SCALE, Math.min(MAX_ZOOM_SCALE, scale));
+}
+
+function zoomByFactor(factor) {
+  setZoomScale(targetZoomScale * factor);
+}
+
 // ---------- Navigation & Location Helpers ----------
 async function navigateTo(destLat, destLon, label = 'Destination') {
   try {
@@ -181,7 +224,9 @@ async function teleportTo(lat, lon, label, isLiveGps = false) {
   routeRenderer.clear();
   nav.setPosition(lat, lon, 0, true);
   world.reset();
+  satellite.reset();
   world.updateAround(lat, lon, nav.x, nav.z);
+  satellite.updateAround(lat, lon);
   locationLabel.textContent = label;
   gpsDot.classList.toggle('live', isLiveGps);
 }
@@ -367,6 +412,13 @@ btnTheme.addEventListener('click', () => {
   setTheme(activeThemeKey === 'day' ? 'night' : 'day');
 });
 
+btnSatellite.addEventListener('click', () => {
+  setSatelliteMode(!satelliteEnabled);
+});
+
+btnZoomIn.addEventListener('click', () => zoomByFactor(0.76));
+btnZoomOut.addEventListener('click', () => zoomByFactor(1.32));
+
 btnAvatar.addEventListener('click', toggleAvatar);
 
 btnVoice.addEventListener('click', () => {
@@ -398,8 +450,16 @@ window.addEventListener('keydown', (e) => {
     cycleCamera();
   } else if (k === 't') {
     setTheme(activeThemeKey === 'day' ? 'night' : 'day');
+  } else if (k === 'm') {
+    setSatelliteMode(!satelliteEnabled);
   } else if (k === 'v') {
     toggleAvatar();
+  } else if (e.key === '+' || e.key === '=') {
+    zoomByFactor(0.78);
+  } else if (e.key === '-' || e.key === '_') {
+    zoomByFactor(1.28);
+  } else if (e.key === '0') {
+    setZoomScale(1.0);
   }
 });
 
@@ -412,25 +472,64 @@ window.addEventListener('keyup', (e) => {
   else if (e.key === ' ') nav.keys.brake = false;
 });
 
-// ---------- Mouse Drag Orbit + Click Map to Drop Pin ----------
+// ---------- Mouse Wheel Zoom, Pinch-to-Zoom, Drag Orbit & Tap-to-Route ----------
 let isDragging = false;
 let dragMoved = 0;
 let lastPtrX = 0;
 let lastPtrY = 0;
 let userYawOffset = 0;
 let userPitchOffset = 0;
+const activePointers = new Map();
+let lastPinchDist = null;
+let wasPinching = false;
 
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
+renderer.domElement.addEventListener(
+  'wheel',
+  (e) => {
+    e.preventDefault();
+    const clamped = Math.max(-180, Math.min(180, e.deltaY));
+    const factor = Math.exp(clamped * 0.0014);
+    zoomByFactor(factor);
+  },
+  { passive: false }
+);
+
+function getPinchDistance() {
+  const pts = Array.from(activePointers.values());
+  if (pts.length < 2) return null;
+  return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+}
+
 renderer.domElement.addEventListener('pointerdown', (e) => {
+  activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (activePointers.size === 2) {
+    lastPinchDist = getPinchDistance();
+    wasPinching = true;
+    isDragging = false;
+    return;
+  }
   isDragging = true;
   dragMoved = 0;
+  wasPinching = false;
   lastPtrX = e.clientX;
   lastPtrY = e.clientY;
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  }
+  if (activePointers.size >= 2) {
+    const dist = getPinchDistance();
+    if (dist && lastPinchDist && dist > 10) {
+      zoomByFactor(lastPinchDist / dist);
+    }
+    lastPinchDist = dist;
+    return;
+  }
   if (!isDragging) return;
   const dx = e.clientX - lastPtrX;
   const dy = e.clientY - lastPtrY;
@@ -441,11 +540,15 @@ window.addEventListener('pointermove', (e) => {
   userPitchOffset = Math.max(-0.2, Math.min(0.65, userPitchOffset + dy * 0.004));
 });
 
-window.addEventListener('pointerup', (e) => {
+function handlePointerEnd(e) {
+  activePointers.delete(e.pointerId);
+  if (activePointers.size < 2) {
+    lastPinchDist = null;
+  }
   if (!isDragging) return;
   isDragging = false;
 
-  if (dragMoved < 6 && e.target === renderer.domElement) {
+  if (!wasPinching && dragMoved < 6 && e.target === renderer.domElement) {
     const ndc = new THREE.Vector2(
       (e.clientX / window.innerWidth) * 2 - 1,
       -(e.clientY / window.innerHeight) * 2 + 1
@@ -460,9 +563,12 @@ window.addEventListener('pointerup', (e) => {
       }
     }
   }
-});
+}
 
-// ---------- Google Maps 3D Navigation Camera (~55 deg Tilted Perspective) ----------
+window.addEventListener('pointerup', handlePointerEnd);
+window.addEventListener('pointercancel', handlePointerEnd);
+
+// ---------- Apple / Google Maps 3D Navigation Camera with Smooth Zoom ----------
 const camPos = new THREE.Vector3(0, 38, 44);
 const camLook = new THREE.Vector3(0, 0, -45);
 
@@ -471,6 +577,16 @@ function updateCamera(dt, snap = false) {
     userYawOffset *= Math.pow(0.22, dt);
     userPitchOffset *= Math.pow(0.22, dt);
   }
+
+  userZoomScale = snap
+    ? targetZoomScale
+    : userZoomScale + (targetZoomScale - userZoomScale) * Math.min(1, dt * 8.5);
+  const zScale = userZoomScale;
+
+  // Dynamically extend horizon fog when zoomed out so wide city views stay crystal clear
+  const fogBoost = Math.max(1.0, zScale * 0.85);
+  scene.fog.near = activeTheme.fogNear * fogBoost;
+  scene.fog.far = activeTheme.fogFar * fogBoost;
 
   const mode = CAMERA_MODES[cameraModeIdx].id;
   const heading = nav.heading + userYawOffset;
@@ -482,26 +598,26 @@ function updateCamera(dt, snap = false) {
   let targetFov = 50;
 
   if (mode === 'chase') {
-    // Classic Google Maps 3D navigation tilt: puck sits cleanly above bottom trip sheet with 4+ blocks visible ahead
     const speedZoom = Math.min(nav.speedMps / 28, 1);
-    const backDist = 52 + speedZoom * 10;
-    const height = 46 + userPitchOffset * 34 + speedZoom * 8;
+    const backDist = (52 + speedZoom * 10) * zScale;
+    const height = (46 + userPitchOffset * 34 + speedZoom * 8) * Math.pow(zScale, 1.08);
+    const lookAhead = 28 * Math.min(2.2, 0.5 + 0.5 * zScale);
     desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * 28, 0, nav.z + fwdZ * 28);
+    desiredLook.set(nav.x + fwdX * lookAhead, 0, nav.z + fwdZ * lookAhead);
     targetFov = 48 + speedZoom * 4;
   } else if (mode === 'drone') {
-    // Elevated top-down overview
-    const backDist = 28;
-    const height = 115 + userPitchOffset * 45;
+    const backDist = 28 * zScale;
+    const height = (115 + userPitchOffset * 45) * zScale;
+    const lookAhead = 26 * Math.min(2.2, 0.5 + 0.5 * zScale);
     desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * 26, 0, nav.z + fwdZ * 26);
+    desiredLook.set(nav.x + fwdX * lookAhead, 0, nav.z + fwdZ * lookAhead);
     targetFov = 46;
   } else {
-    // Closer low-angle 3D perspective
-    const backDist = 18;
-    const height = 12 + userPitchOffset * 18;
+    const backDist = 18 * zScale;
+    const height = (12 + userPitchOffset * 18) * zScale;
+    const lookAhead = 36 * Math.min(2.0, 0.6 + 0.4 * zScale);
     desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-    desiredLook.set(nav.x + fwdX * 36, 2, nav.z + fwdZ * 36);
+    desiredLook.set(nav.x + fwdX * lookAhead, 2, nav.z + fwdZ * lookAhead);
     targetFov = 56;
   }
 
@@ -524,6 +640,7 @@ window.NavBridge = {
     const res = nav.ingestGpsFix(fix);
     if (res?.jumped) {
       world.reset();
+      satellite.reset();
       nav.reprojectRoute();
       if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps);
     }
@@ -532,6 +649,12 @@ window.NavBridge = {
   },
   setTheme(themeKey) {
     setTheme(themeKey === 'night' || themeKey === 'dark' ? 'night' : 'day');
+  },
+  setSatellite(on) {
+    setSatelliteMode(Boolean(on), true);
+  },
+  setZoom(scale) {
+    setZoomScale(Number(scale) || 1.0);
   },
   setDestination(lat, lon, label) {
     return navigateTo(lat, lon, label || 'Destination');
@@ -577,7 +700,8 @@ let totalFramesRendered = 0;
 
 function scheduleNextFrame(renderDurationMs) {
   totalFramesRendered++;
-  if (snapshotMode && totalFramesRendered >= 14 && world.tiles.size >= 9 && world.pendingBuilds.length === 0 && nav.route) {
+  const minSnapFrames = snapshotMode === 'sat' ? 24 : 14;
+  if (snapshotMode && totalFramesRendered >= minSnapFrames && world.tiles.size >= 9 && world.pendingBuilds.length === 0 && nav.route) {
     renderPaused = true;
     document.body.dataset.snapshotReady = 'true';
     return;
@@ -626,6 +750,7 @@ function animate(now) {
   sunLight.target.position.set(nav.x, 0, nav.z);
 
   world.updateAround(nav.lat, nav.lon, nav.x, nav.z);
+  satellite.updateAround(nav.lat, nav.lon);
   const roads = world.getMinimapRoads();
 
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
@@ -690,25 +815,30 @@ function animate(now) {
 async function boot() {
   themeIconMoon.classList.toggle('hidden', activeThemeKey === 'night');
   themeIconSun.classList.toggle('hidden', activeThemeKey === 'day');
-  const sf = PRESET_CITIES.sf;
-  await teleportTo(sf.lat, sf.lon, sf.label, false);
+  const startPreset = snapshotMode === 'waterfront' ? PRESET_CITIES.sfWaterfront : PRESET_CITIES.sf;
+  await teleportTo(startPreset.lat, startPreset.lon, startPreset.label, false);
+  if (snapshotMode === 'sat') {
+    setSatelliteMode(true, true);
+  }
   requestAnimationFrame(animate);
 
   let alreadyGranted = false;
-  try {
-    if (navigator.permissions?.query) {
-      const st = await navigator.permissions.query({ name: 'geolocation' });
-      alreadyGranted = st.state === 'granted';
+  if (!snapshotMode) {
+    try {
+      if (navigator.permissions?.query) {
+        const st = await navigator.permissions.query({ name: 'geolocation' });
+        alreadyGranted = st.state === 'granted';
+      }
+    } catch {
+      alreadyGranted = false;
     }
-  } catch {
-    alreadyGranted = false;
   }
 
   if (alreadyGranted) {
     const gotGps = await useMyCurrentLocation(true);
     if (gotGps) return;
   }
-  await navigateTo(sf.destLat, sf.destLon, sf.destName);
+  await navigateTo(startPreset.destLat, startPreset.destLon, startPreset.destName);
   firstCameraSnap = true;
 }
 
