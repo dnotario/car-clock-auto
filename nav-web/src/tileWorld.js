@@ -18,6 +18,7 @@ import {
   buildDesertTreeGeos,
   buildPalmTreeGeos,
   buildPnwFirTreeGeos,
+  buildTreeLod1Geos,
   getRegionalBiome,
   pickBiomeSpecies,
 } from './trees.js';
@@ -644,6 +645,7 @@ export class TileWorld {
     const con = buildConiferTreeGeos();
     const palm = buildPalmTreeGeos();
     const desert = buildDesertTreeGeos();
+    const lod1 = buildTreeLod1Geos();
     const shadowGeo = new THREE.PlaneGeometry(1, 1);
     shadowGeo.rotateX(-Math.PI / 2);
     this.sharedTreeGeos = {
@@ -657,6 +659,7 @@ export class TileWorld {
       palmCanopy: palm.canopy,
       desertTrunk: desert.trunk,
       desertCanopy: desert.canopy,
+      lod1,
       shadow: shadowGeo,
       streetLamp: buildStreetLampGeo(),
     };
@@ -788,8 +791,6 @@ export class TileWorld {
     this.buildingRoofMat.uniforms.uOpacity.value = op;
     this.buildingWallMat.needsUpdate = true;
     this.buildingRoofMat.needsUpdate = true;
-    this._lastHideMicro = null;
-    this._lastHideTrees = null;
   }
 
   applyTheme(theme) {
@@ -908,27 +909,35 @@ export class TileWorld {
     this.waterMat.uniforms.uTime.value = elapsedSec;
   }
 
-  _applyAltitudeLod(camAlt) {
-    const hideMicro = camAlt > 560;
-    const hideTrees = camAlt > 1150;
-    if (this._lastHideMicro === hideMicro && this._lastHideTrees === hideTrees) return;
-    this._lastHideMicro = hideMicro;
-    this._lastHideTrees = hideTrees;
+  _updateTileLods(camX, camZ, camAlt) {
+    const highAlt = camAlt > 460;
+    const veryHighAlt = camAlt > 1250;
 
-    const showVector = !this.satelliteMode;
-    this.materials.crosswalk.visible = showVector && !hideMicro;
-    this.materials.buildingShadow.visible = showVector && !hideMicro;
-    this.materials.parkPath.visible = showVector && !hideMicro;
-    this.materials.streetLamp.visible = !hideMicro;
-    this.materials.nightLampPool.visible = showVector && Boolean(this.theme.isDark) && !hideMicro;
-    this.materials.treeTrunk.visible = !hideTrees;
-    this.treeCanopyMat.visible = !hideTrees;
+    for (const entry of this.tiles.values()) {
+      if (!entry.group) continue;
+      // Clamped distance from camera to tile's world AABB (0 when inside tile; exact edge distance outside)
+      const dx = Math.max((entry.minX ?? 0) - camX, 0, camX - (entry.maxX ?? 0));
+      const dz = Math.max((entry.minZ ?? 0) - camZ, 0, camZ - (entry.maxZ ?? 0));
+      const edgeDist = Math.hypot(dx, dz);
+
+      // Tier 0 (Near): Current tile (0m) & immediate neighboring tiles (<420m) -> full sculpted LOD0 + micro detail
+      // Tier 1 (Mid):  Surrounding tiles (420–1450m) -> ultra-light 12–24 tri LOD1 canopies, hide sub-pixel micro detail
+      // Tier 2 (Far):  Distant tiles (>1450m) or high zoom-out -> hide trees & local streets; keep macro roads/water/parks/buildings
+      const useLod0 = !highAlt && edgeDist < 420;
+      const useLod1 = !useLod0 && !veryHighAlt && edgeDist < 1450;
+      const showMicro = !highAlt && edgeDist < 380;
+      const showLocal = camAlt < 1100 && edgeDist < 1350;
+
+      if (entry.treeLod0Group) entry.treeLod0Group.visible = useLod0;
+      if (entry.treeLod1Group) entry.treeLod1Group.visible = useLod1;
+      if (entry.microGroup) entry.microGroup.visible = showMicro;
+      if (entry.localRoadGroup) entry.localRoadGroup.visible = showLocal;
+    }
   }
 
-  updateAround(lat, lon, focusX, focusZ, camAlt = 100) {
+  updateAround(lat, lon, focusX, focusZ, camAlt = 100, camX = focusX, camZ = focusZ) {
     this.groundMesh.position.x = focusX;
     this.groundMesh.position.z = focusZ;
-    this._applyAltitudeLod(camAlt);
 
     if (this.pendingBuilds.length > 0) {
       const next = this.pendingBuilds.shift();
@@ -940,7 +949,10 @@ export class TileWorld {
       }
     }
 
-    const activeRadius = !this.offlineOnly && camAlt > 560 ? 2 : TILE_RADIUS;
+    // Per-tile distance LOD runs cheaply every frame (O(loadedTiles) ~9-21 tiles)
+    this._updateTileLods(camX, camZ, camAlt);
+
+    const activeRadius = !this.offlineOnly && camAlt > 620 ? 2 : TILE_RADIUS;
     const center = latLonToTile(lat, lon, TILE_ZOOM);
     const centerKey = `${center.z}/${center.x}/${center.y}/r${activeRadius}`;
     if (centerKey === this.lastCenterKey) return;
@@ -949,7 +961,10 @@ export class TileWorld {
     const offsets = [];
     for (let dx = -activeRadius; dx <= activeRadius; dx++) {
       for (let dy = -activeRadius; dy <= activeRadius; dy++) {
-        offsets.push([dx, dy, dx * dx + dy * dy]);
+        const d2 = dx * dx + dy * dy;
+        // Skip the 4 far-corner tiles at radius 2 (circular 21-tile grid saves 4 distant tiles!)
+        if (activeRadius === 2 && d2 > 5) continue;
+        offsets.push([dx, dy, d2]);
       }
     }
     offsets.sort((a, b) => a[2] - b[2]);
@@ -1159,12 +1174,22 @@ export class TileWorld {
     }
 
     // 2. LUSH APPLE MAPS PARKS & REGIONAL BIOME BOTANICAL TREE GROVES (strictly point-in-polygon verified)
+    const nwLL = tilePointToLatLon(tx, ty, z, 0, 0, 1);
+    const seLL = tilePointToLatLon(tx, ty, z, 1, 1, 1);
+    const nwXZ = this.projection.latLonToXZ(nwLL.lat, nwLL.lon);
+    const seXZ = this.projection.latLonToXZ(seLL.lat, seLL.lon);
+    entry.minX = Math.min(nwXZ.x, seXZ.x);
+    entry.maxX = Math.max(nwXZ.x, seXZ.x);
+    entry.minZ = Math.min(nwXZ.z, seXZ.z);
+    entry.maxZ = Math.max(nwXZ.z, seXZ.z);
+    entry.centerX = (entry.minX + entry.maxX) * 0.5;
+    entry.centerZ = (entry.minZ + entry.maxZ) * 0.5;
     const tileCenter = tilePointToLatLon(tx, ty, z, 0.5, 0.5, 1);
     const biome = getRegionalBiome(tileCenter.lat, tileCenter.lon);
     entry.biome = biome;
 
     const treeSpots = [];
-    const MAX_PARK_TREES = 280;
+    const MAX_PARK_TREES = 220;
     const pointInPoly = (px, pz, ring) => {
       let inside = false;
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -1201,7 +1226,7 @@ export class TileWorld {
             const span = Math.min(spanX, spanZ);
             if (span > 10) {
               const areaEst = spanX * spanZ;
-              const target = Math.min(44, Math.max(5, Math.floor(areaEst / 160)));
+              const target = Math.min(24, Math.max(5, Math.floor(areaEst / 185)));
               let added = 0;
               for (let t = 0; t < target * 10 && added < target && treeSpots.length < MAX_PARK_TREES; t++) {
                 const h1 = coordHash(minX + t * 19.3, minZ + t * 37.1);
@@ -1652,7 +1677,7 @@ export class TileWorld {
     }
 
     // 4b. APPLE MAPS BOULEVARD SIDEWALK TREES & WATERFRONT PALMS (walks full curved polylines cleanly)
-    const MAX_STREET_TREES = 240;
+    const MAX_STREET_TREES = 180;
     let streetTreesAdded = 0;
     const junctionList = Array.from(junctions.values()).filter((j) => j.arms.length >= 3);
     const pointHitsBuilding = (px, pz) => {
@@ -1865,21 +1890,29 @@ export class TileWorld {
     }
     entry.labels = labels;
 
-    const addMesh = (builder, mat) => {
+    const localRoadGroup = new THREE.Group();
+    const microGroup = new THREE.Group();
+    const treeLod0Group = new THREE.Group();
+    const treeLod1Group = new THREE.Group();
+    treeLod1Group.visible = false;
+    tileGroup.add(localRoadGroup, microGroup, treeLod0Group, treeLod1Group);
+
+    const addMesh = (builder, mat, parent = tileGroup) => {
       const geo = builder.build();
       if (!geo) return null;
       const mesh = new THREE.Mesh(geo, mat);
-      tileGroup.add(mesh);
+      parent.add(mesh);
       return mesh;
     };
 
+    // Macro persistent terrain (visible at all LOD distances)
     addMesh(waterBuilder, this.materials.water);
     addMesh(waterShoreBuilder, this.materials.waterShore);
     addMesh(seawallBuilder, this.materials.seawall);
     addMesh(parkBuilder, this.materials.park);
-    addMesh(parkPathBuilder, this.materials.parkPath);
+    addMesh(parkPathBuilder, this.materials.parkPath, microGroup);
 
-    // Instantiate All 5 Sculpted Regional Botanical Tree Species with Authentic Biome Foliage Palette
+    // Instantiate All 5 Sculpted Regional Botanical Tree Species (LOD0 Near + Ultra-Light LOD1 Mid-Distance)
     if (treeSpots.length > 0) {
       const decSpots = treeSpots.filter((t) => t.species === 'deciduous');
       const firSpots = treeSpots.filter((t) => t.species === 'pnwFir');
@@ -1890,18 +1923,21 @@ export class TileWorld {
       const palette = hexPalette.map((h) => new THREE.Color(h));
       const dummy = new THREE.Object3D();
 
-      const buildTreeGroup = (spots, trunkGeo, canopyGeo, shadowScale = 6.4) => {
+      const buildTreeGroup = (spots, trunkGeo, canopyGeo, lod1Geo, shadowScale = 6.4) => {
         if (!spots.length) return;
         const trunkInst = new THREE.InstancedMesh(trunkGeo, this.materials.treeTrunk, spots.length);
         const canopyInst = new THREE.InstancedMesh(canopyGeo, this.materials.treeCanopy, spots.length);
         const shadowInst = new THREE.InstancedMesh(this.sharedTreeGeos.shadow, this.materials.treeShadow, spots.length);
+        const lod1Inst = new THREE.InstancedMesh(lod1Geo, this.materials.treeCanopy, spots.length);
         trunkInst.userData.sharedGeo = true;
         canopyInst.userData.sharedGeo = true;
         shadowInst.userData.sharedGeo = true;
+        lod1Inst.userData.sharedGeo = true;
 
         for (let i = 0; i < spots.length; i++) {
           const { x, z, scale, seed } = spots[i];
           const rotY = seed * Math.PI * 2;
+          const col = palette[i % palette.length];
 
           dummy.position.set(x, 0.048, z);
           dummy.rotation.set(0, 0, 0);
@@ -1915,36 +1951,47 @@ export class TileWorld {
           dummy.updateMatrix();
           trunkInst.setMatrixAt(i, dummy.matrix);
           canopyInst.setMatrixAt(i, dummy.matrix);
+          lod1Inst.setMatrixAt(i, dummy.matrix);
 
-          canopyInst.setColorAt(i, palette[i % palette.length]);
+          canopyInst.setColorAt(i, col);
+          lod1Inst.setColorAt(i, col);
         }
         trunkInst.instanceMatrix.needsUpdate = true;
         canopyInst.instanceMatrix.needsUpdate = true;
         shadowInst.instanceMatrix.needsUpdate = true;
+        lod1Inst.instanceMatrix.needsUpdate = true;
         if (canopyInst.instanceColor) canopyInst.instanceColor.needsUpdate = true;
-        entry.treeInsts.push(canopyInst);
-        tileGroup.add(shadowInst, trunkInst, canopyInst);
+        if (lod1Inst.instanceColor) lod1Inst.instanceColor.needsUpdate = true;
+        entry.treeInsts.push(canopyInst, lod1Inst);
+        treeLod0Group.add(shadowInst, trunkInst, canopyInst);
+        treeLod1Group.add(lod1Inst);
       };
 
-      buildTreeGroup(decSpots, this.sharedTreeGeos.decTrunk, this.sharedTreeGeos.decCanopy, 6.4);
-      buildTreeGroup(firSpots, this.sharedTreeGeos.firTrunk, this.sharedTreeGeos.firCanopy, 5.4);
-      buildTreeGroup(conSpots, this.sharedTreeGeos.conTrunk, this.sharedTreeGeos.conCanopy, 5.0);
-      buildTreeGroup(palmSpots, this.sharedTreeGeos.palmTrunk, this.sharedTreeGeos.palmCanopy, 5.6);
-      buildTreeGroup(desertSpots, this.sharedTreeGeos.desertTrunk, this.sharedTreeGeos.desertCanopy, 6.2);
+      const l1 = this.sharedTreeGeos.lod1;
+      buildTreeGroup(decSpots, this.sharedTreeGeos.decTrunk, this.sharedTreeGeos.decCanopy, l1.deciduous, 6.4);
+      buildTreeGroup(firSpots, this.sharedTreeGeos.firTrunk, this.sharedTreeGeos.firCanopy, l1.pnwFir, 5.4);
+      buildTreeGroup(conSpots, this.sharedTreeGeos.conTrunk, this.sharedTreeGeos.conCanopy, l1.cypress, 5.0);
+      buildTreeGroup(palmSpots, this.sharedTreeGeos.palmTrunk, this.sharedTreeGeos.palmCanopy, l1.palm, 5.6);
+      buildTreeGroup(desertSpots, this.sharedTreeGeos.desertTrunk, this.sharedTreeGeos.desertCanopy, l1.desert, 6.2);
     }
 
-    addMesh(sidewalkBuilder, this.materials.sidewalk);
-    addMesh(curbBuilder, this.materials.curb);
-    addMesh(roadLocalBuilder, this.materials.roadLocal);
+    // Local street details (culled at very high zoom-out / far distance)
+    addMesh(sidewalkBuilder, this.materials.sidewalk, localRoadGroup);
+    addMesh(curbBuilder, this.materials.curb, localRoadGroup);
+    addMesh(roadLocalBuilder, this.materials.roadLocal, localRoadGroup);
+
+    // Macro arterials & freeways (always visible)
     addMesh(roadMajorBuilder, this.materials.roadMajor);
     addMesh(roadHighwayBuilder, this.materials.roadHighway);
     addMesh(roadOnewayBuilder, this.materials.roadOneway);
     addMesh(roadRampBuilder, this.materials.roadRamp);
     addMesh(junctionBuilder, this.materials.roadJunction);
-    addMesh(crosswalkBuilder, this.materials.crosswalk);
-    const bridgeShadowMesh = addMesh(bridgeShadowBuilder, this.materials.bridgeShadow);
+
+    // Near-only micro street details (hidden on surrounding/distant tiles >720m)
+    addMesh(crosswalkBuilder, this.materials.crosswalk, microGroup);
+    const bridgeShadowMesh = addMesh(bridgeShadowBuilder, this.materials.bridgeShadow, microGroup);
     if (bridgeShadowMesh) bridgeShadowMesh.renderOrder = 2;
-    addMesh(bridgeParapetBuilder, this.materials.bridgeParapet);
+    addMesh(bridgeParapetBuilder, this.materials.bridgeParapet, microGroup);
 
     // Sleek minimal L-arm traffic signal / streetlamp poles & warm amber Night Mode intersection glow pools
     if (lampSpots.length > 0) {
@@ -1963,7 +2010,7 @@ export class TileWorld {
         lampInst.setMatrixAt(i, lDummy.matrix);
       }
       lampInst.instanceMatrix.needsUpdate = true;
-      tileGroup.add(lampInst);
+      microGroup.add(lampInst);
     }
 
     if (lampPoolSpots.length > 0) {
@@ -1984,12 +2031,13 @@ export class TileWorld {
         poolInst.setMatrixAt(i, pDummy.matrix);
       }
       poolInst.instanceMatrix.needsUpdate = true;
-      tileGroup.add(poolInst);
+      microGroup.add(poolInst);
     }
 
-    const bShadowMesh = addMesh(buildingShadowBuilder, this.materials.buildingShadow);
+    const bShadowMesh = addMesh(buildingShadowBuilder, this.materials.buildingShadow, microGroup);
     if (bShadowMesh) bShadowMesh.renderOrder = 3;
 
+    // Macro 3D architecture (always visible)
     addMesh(wallBuilder, this.materials.buildingWall);
     addMesh(roofBuilder, this.materials.buildingRoof);
 
@@ -1997,9 +2045,13 @@ export class TileWorld {
       const edgeGeo = new THREE.BufferGeometry();
       edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofEdgePositions, 3));
       const lines = new THREE.LineSegments(edgeGeo, this.materials.buildingEdge);
-      tileGroup.add(lines);
+      microGroup.add(lines);
     }
 
+    entry.localRoadGroup = localRoadGroup;
+    entry.microGroup = microGroup;
+    entry.treeLod0Group = treeLod0Group;
+    entry.treeLod1Group = treeLod1Group;
     entry.group = tileGroup;
     this.group.add(tileGroup);
   }

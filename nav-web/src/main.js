@@ -204,8 +204,9 @@ let userYawOffset = 0;
 let userPitchOffset = 0;
 
 // ---------- Three.js Scene Setup ----------
+const isTouchDevice = window.innerWidth <= 960 || (navigator.maxTouchPoints || 0) > 0;
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isTouchDevice ? 1.5 : 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = activeTheme.isDark ? 1.24 : 1.22;
@@ -1557,7 +1558,7 @@ function animate(now) {
   sunLight.position.set(focusX + activeTheme.sunPos[0], activeTheme.sunPos[1], focusZ + activeTheme.sunPos[2]);
   sunLight.target.position.set(focusX, 0, focusZ);
 
-  world.updateAround(focusLL.lat, focusLL.lon, focusX, focusZ, camAlt);
+  world.updateAround(focusLL.lat, focusLL.lon, focusX, focusZ, camAlt, camPos.x, camPos.z);
   satellite.updateAround(focusLL.lat, focusLL.lon, camAlt);
 
   renderer.render(scene, camera);

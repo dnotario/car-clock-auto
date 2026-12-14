@@ -92,26 +92,25 @@ function makeBranchSegment(ax, ay, az, bx, by, bz, rBottom, rTop, segs = 7) {
 }
 
 /**
- * 1. Broadleaf Deciduous Tree (Oak / Bigleaf Maple / London Plane / Zelkova):
+ * 1. Broadleaf Deciduous Tree (Oak / Bigleaf Maple / London Plane / Zelkova) — LOD0 (~460 tris):
  * - Flared tapered main trunk + 3 visible angled Y-limbs reaching into the canopy
- * - 6 organically sculpted layered foliage boughs with baked crevice AO
+ * - 5 organically sculpted layered foliage boughs with baked crevice AO
  */
 export function buildDeciduousTreeGeos() {
   const trunkParts = [
-    makeBranchSegment(0, 0, 0, 0.06, 1.3, 0.03, 0.34, 0.22, 8),
-    makeBranchSegment(0.06, 1.25, 0.03, 0.0, 2.45, -0.04, 0.22, 0.16, 7),
-    makeBranchSegment(0.02, 2.1, 0.0, 1.05, 3.35, 0.55, 0.13, 0.06, 6),
-    makeBranchSegment(0.02, 2.2, 0.0, -0.95, 3.4, 0.65, 0.12, 0.06, 6),
-    makeBranchSegment(0.02, 2.25, 0.0, -0.1, 3.55, -1.0, 0.12, 0.06, 6),
+    makeBranchSegment(0, 0, 0, 0.06, 1.35, 0.03, 0.34, 0.21, 6),
+    makeBranchSegment(0.06, 1.25, 0.03, 0.0, 2.45, -0.04, 0.21, 0.15, 5),
+    makeBranchSegment(0.02, 2.1, 0.0, 1.0, 3.35, 0.55, 0.12, 0.06, 5),
+    makeBranchSegment(0.02, 2.2, 0.0, -0.92, 3.4, 0.62, 0.12, 0.06, 5),
+    makeBranchSegment(0.02, 2.25, 0.0, -0.08, 3.55, -0.96, 0.12, 0.06, 5),
   ];
 
   const canopyParts = [
-    makeOrganicLobe(1.18, 3.55, 0.65, 1.38, 1.12, 1.28, 2, 1.1, 4.1, 2.55),
-    makeOrganicLobe(-1.12, 3.6, 0.72, 1.32, 1.08, 1.3, 2, 2.7, 4.1, 2.55),
-    makeOrganicLobe(-0.08, 3.7, -1.15, 1.42, 1.14, 1.25, 2, 4.3, 4.1, 2.55),
-    makeOrganicLobe(0.55, 4.55, -0.42, 1.35, 1.15, 1.32, 2, 5.9, 4.1, 2.55),
-    makeOrganicLobe(-0.62, 4.5, 0.15, 1.28, 1.12, 1.26, 2, 7.2, 4.1, 2.55),
-    makeOrganicLobe(0.05, 5.25, -0.05, 1.26, 1.05, 1.22, 2, 8.8, 4.1, 2.55),
+    makeOrganicLobe(1.14, 3.55, 0.62, 1.42, 1.14, 1.32, 1, 1.1, 4.1, 2.55),
+    makeOrganicLobe(-1.08, 3.6, 0.68, 1.36, 1.10, 1.32, 1, 2.7, 4.1, 2.55),
+    makeOrganicLobe(-0.08, 3.7, -1.12, 1.44, 1.15, 1.28, 1, 4.3, 4.1, 2.55),
+    makeOrganicLobe(0.35, 4.55, -0.25, 1.45, 1.18, 1.38, 1, 5.9, 4.1, 2.55),
+    makeOrganicLobe(-0.18, 5.15, 0.12, 1.32, 1.06, 1.28, 1, 8.2, 4.1, 2.55),
   ];
 
   return {
@@ -121,39 +120,49 @@ export function buildDeciduousTreeGeos() {
 }
 
 /**
- * 2. Towering Pacific Northwest Douglas Fir / Western Red Cedar / Boreal Spruce (~9.0m tall):
- * - Tall straight dark evergreen trunk rising into 5 tiered asymmetric bough whorls
- * - Sculpted organic evergreen boughs (not rigid cones) tapering to a graceful fir spire
+ * 2. Towering Pacific Northwest Douglas Fir / Western Red Cedar / Boreal Spruce (~9.0m tall) — LOD0 (~360 tris):
+ * - Tall straight dark evergreen trunk rising into 4 sculpted tiered evergreen bough whorls + spire tip
  */
 export function buildPnwFirTreeGeos() {
   const trunkParts = [
-    makeBranchSegment(0, 0, 0, 0.03, 3.2, 0.02, 0.36, 0.24, 8),
-    makeBranchSegment(0.03, 3.1, 0.02, 0.0, 6.2, -0.02, 0.24, 0.12, 7),
+    makeBranchSegment(0, 0, 0, 0.02, 3.2, 0.01, 0.35, 0.22, 6),
+    makeBranchSegment(0.02, 3.1, 0.01, 0.0, 6.0, -0.01, 0.22, 0.11, 5),
   ];
 
-  const canopyParts = [];
-  // 5 tiered drooping evergreen bough rings tapering smoothly upward
-  const tiers = [
-    { y: 2.65, ringR: 1.05, lobeR: 1.08, lobeY: 0.72, count: 4, phase: 0.2 },
-    { y: 4.05, ringR: 0.86, lobeR: 0.96, lobeY: 0.74, count: 4, phase: 1.0 },
-    { y: 5.4, ringR: 0.65, lobeR: 0.82, lobeY: 0.72, count: 3, phase: 2.1 },
-    { y: 6.7, ringR: 0.42, lobeR: 0.68, lobeY: 0.72, count: 3, phase: 3.4 },
-  ];
-
-  for (const tier of tiers) {
-    for (let i = 0; i < tier.count; i++) {
-      const ang = (i / tier.count) * Math.PI * 2 + tier.phase;
-      const cx = Math.cos(ang) * tier.ringR;
-      const cz = Math.sin(ang) * tier.ringR;
-      canopyParts.push(
-        makeOrganicLobe(cx, tier.y, cz, tier.lobeR, tier.lobeY, tier.lobeR, 1, tier.phase + i * 1.7, 5.2, 3.4)
-      );
+  // Sculpted scalloped evergreen whorl disc (organic fluted bough tier without rigid cone look)
+  const makeFirWhorl = (y, radius, height, phase, segs = 9) => {
+    let geo = new THREE.ConeGeometry(radius, height, segs, 1, false);
+    if (geo.index) geo = geo.toNonIndexed();
+    const pos = geo.getAttribute('position');
+    const occ = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vy = pos.getY(i);
+      const vz = pos.getZ(i);
+      const ang = Math.atan2(vz, vx);
+      const r = Math.hypot(vx, vz);
+      const wave = r > 0.05 ? 1.0 + Math.sin(ang * 5.0 + phase) * 0.16 + Math.cos(ang * 3.0 - phase) * 0.08 : 1.0;
+      const droop = r > 0.05 && vy < 0 ? Math.sin(ang * 5.0 + phase) * 0.16 : 0;
+      const wx = vx * wave;
+      const wy = y + vy + droop;
+      const wz = vz * wave;
+      pos.setXYZ(i, wx, wy, wz);
+      const hNorm = Math.max(0, Math.min(1, (wy - 1.8) / 7.2));
+      const rNorm = Math.min(1, r / Math.max(0.2, radius));
+      occ[i] = Math.max(0.26, Math.min(1.0, 0.34 + hNorm * 0.44 + rNorm * 0.24));
     }
-  }
-  // Core spine foliage & sunlit tapered fir spire tip
-  canopyParts.push(makeOrganicLobe(0, 4.5, 0, 1.12, 1.85, 1.12, 1, 5.3, 5.2, 3.4));
-  canopyParts.push(makeOrganicLobe(0, 7.65, 0, 0.56, 0.88, 0.56, 1, 6.9, 5.2, 3.4));
-  canopyParts.push(makeOrganicLobe(0, 8.65, 0, 0.34, 0.72, 0.34, 1, 8.2, 5.2, 3.4));
+    geo.computeVertexNormals();
+    geo.setAttribute('aOcc', new THREE.BufferAttribute(occ, 1));
+    return geo;
+  };
+
+  const canopyParts = [
+    makeFirWhorl(3.15, 2.15, 2.35, 0.3, 10),
+    makeFirWhorl(4.75, 1.75, 2.25, 1.6, 10),
+    makeFirWhorl(6.25, 1.32, 2.1, 2.9, 9),
+    makeFirWhorl(7.65, 0.88, 1.95, 4.1, 8),
+    makeFirWhorl(8.75, 0.48, 1.55, 5.4, 7),
+  ];
 
   return {
     trunk: mergeGeos(trunkParts),
@@ -162,18 +171,17 @@ export function buildPnwFirTreeGeos() {
 }
 
 /**
- * 3. Sculpted Tapered Cypress / Ornamental Conifer Tree (Mediterranean / Park Cedar):
+ * 3. Sculpted Tapered Cypress / Ornamental Conifer Tree — LOD0 (~260 tris):
  */
 export function buildConiferTreeGeos() {
   const trunkParts = [
-    makeBranchSegment(0, 0, 0, 0, 2.4, 0, 0.28, 0.15, 7),
+    makeBranchSegment(0, 0, 0, 0, 2.3, 0, 0.26, 0.14, 6),
   ];
 
   const canopyParts = [
-    makeOrganicLobe(0, 2.45, 0, 1.48, 1.05, 1.48, 2, 1.4, 4.2, 2.6),
-    makeOrganicLobe(0.12, 3.65, -0.08, 1.26, 1.08, 1.26, 2, 3.2, 4.2, 2.6),
-    makeOrganicLobe(-0.08, 4.85, 0.08, 0.98, 1.04, 0.98, 2, 5.1, 4.2, 2.6),
-    makeOrganicLobe(0, 5.9, 0, 0.64, 0.92, 0.64, 2, 7.3, 4.2, 2.6),
+    makeOrganicLobe(0, 2.55, 0, 1.48, 1.15, 1.48, 1, 1.4, 4.2, 2.6),
+    makeOrganicLobe(0.08, 4.05, -0.06, 1.20, 1.20, 1.20, 1, 3.2, 4.2, 2.6),
+    makeOrganicLobe(-0.04, 5.45, 0.04, 0.82, 1.18, 0.82, 1, 5.4, 4.2, 2.6),
   ];
 
   return {
@@ -183,16 +191,14 @@ export function buildConiferTreeGeos() {
 }
 
 /**
- * 4. Sculpted Coastal / Tropical Palm Tree (ONLY planted in warm Mediterranean/Tropical/Desert regions):
- * - Gently curved 4-segment tapered trunk (~7.2m)
- * - 9 radially arching multi-segment palm fronds with baked inner-crown AO
+ * 4. Sculpted Coastal / Tropical Palm Tree — LOD0 (~290 tris):
+ * - Gently curved 3-segment tapered trunk (~7.2m) + 7 radially arching 3D palm fronds
  */
 export function buildPalmTreeGeos() {
   const trunkParts = [
-    makeBranchSegment(0, 0, 0, 0.14, 1.9, 0.06, 0.34, 0.25, 8),
-    makeBranchSegment(0.14, 1.85, 0.06, 0.32, 3.8, 0.12, 0.25, 0.20, 7),
-    makeBranchSegment(0.32, 3.75, 0.12, 0.44, 5.5, 0.16, 0.20, 0.16, 7),
-    makeBranchSegment(0.44, 5.45, 0.16, 0.48, 6.85, 0.18, 0.16, 0.14, 7),
+    makeBranchSegment(0, 0, 0, 0.18, 2.4, 0.08, 0.34, 0.23, 6),
+    makeBranchSegment(0.18, 2.35, 0.08, 0.38, 4.8, 0.14, 0.23, 0.17, 6),
+    makeBranchSegment(0.38, 4.75, 0.14, 0.48, 6.85, 0.18, 0.17, 0.13, 6),
   ];
 
   const cx = 0.48;
@@ -200,11 +206,11 @@ export function buildPalmTreeGeos() {
   const cz = 0.18;
   const canopyParts = [];
 
-  canopyParts.push(makeOrganicLobe(cx, cy + 0.15, cz, 0.55, 0.48, 0.55, 1, 0.9, cy + 0.2, 2.2));
+  canopyParts.push(makeOrganicLobe(cx, cy + 0.15, cz, 0.55, 0.46, 0.55, 0, 0.9, cy + 0.2, 2.2));
 
-  const fronds = 9;
+  const fronds = 7;
   for (let i = 0; i < fronds; i++) {
-    const ang = (i / fronds) * Math.PI * 2 + (i % 2) * 0.18;
+    const ang = (i / fronds) * Math.PI * 2 + (i % 2) * 0.22;
     const isUpper = i % 3 === 0;
     const dirX = Math.cos(ang);
     const dirZ = Math.sin(ang);
@@ -214,7 +220,7 @@ export function buildPalmTreeGeos() {
     const peakY = isUpper ? 1.15 : 0.65;
     const tipDrop = isUpper ? 0.35 : -0.55;
 
-    const segs = 4;
+    const segs = 3;
     const positions = [];
     const occs = [];
     const spine = [];
@@ -222,7 +228,7 @@ export function buildPalmTreeGeos() {
       const t = s / segs;
       const dist = t * reach;
       const archY = Math.sin(t * Math.PI * 0.78) * peakY + t * t * tipDrop;
-      const halfW = Math.sin(Math.pow(t, 0.65) * Math.PI) * (isUpper ? 0.42 : 0.48) + 0.05;
+      const halfW = Math.sin(Math.pow(t, 0.65) * Math.PI) * (isUpper ? 0.44 : 0.50) + 0.05;
       spine.push({
         x: cx + dirX * dist,
         y: cy + archY,
@@ -273,27 +279,54 @@ export function buildPalmTreeGeos() {
 }
 
 /**
- * 5. Sculpted Arid Southwest Desert Mesquite / Palo Verde / Acacia Tree:
- * - Low gnarled multi-stem branching trunk spreading wide into an airy flat-topped umbrella canopy
+ * 5. Sculpted Arid Southwest Desert Mesquite / Palo Verde / Acacia Tree — LOD0 (~280 tris):
  */
 export function buildDesertTreeGeos() {
   const trunkParts = [
-    makeBranchSegment(0, 0, 0, 0.15, 1.1, 0.05, 0.28, 0.18, 7),
-    makeBranchSegment(0.12, 0.95, 0.04, 1.35, 2.55, 0.65, 0.14, 0.06, 6),
-    makeBranchSegment(0.10, 0.95, 0.04, -1.25, 2.65, 0.45, 0.13, 0.06, 6),
-    makeBranchSegment(0.12, 1.0, 0.02, 0.05, 2.75, -1.2, 0.13, 0.06, 6),
+    makeBranchSegment(0, 0, 0, 0.15, 1.1, 0.05, 0.28, 0.18, 6),
+    makeBranchSegment(0.12, 0.95, 0.04, 1.35, 2.55, 0.65, 0.13, 0.06, 5),
+    makeBranchSegment(0.10, 0.95, 0.04, -1.25, 2.65, 0.45, 0.13, 0.06, 5),
+    makeBranchSegment(0.12, 1.0, 0.02, 0.05, 2.75, -1.2, 0.13, 0.06, 5),
   ];
 
   const canopyParts = [
-    makeOrganicLobe(1.45, 2.85, 0.72, 1.55, 0.68, 1.38, 1, 1.2, 3.1, 2.8),
-    makeOrganicLobe(-1.35, 2.95, 0.52, 1.48, 0.66, 1.42, 1, 2.9, 3.1, 2.8),
-    makeOrganicLobe(0.08, 3.05, -1.25, 1.52, 0.68, 1.32, 1, 4.5, 3.1, 2.8),
-    makeOrganicLobe(0.05, 3.45, -0.05, 1.65, 0.62, 1.55, 1, 6.1, 3.1, 2.8),
+    makeOrganicLobe(1.35, 2.85, 0.65, 1.55, 0.68, 1.38, 1, 1.2, 3.1, 2.8),
+    makeOrganicLobe(-1.28, 2.95, 0.50, 1.48, 0.66, 1.42, 1, 2.9, 3.1, 2.8),
+    makeOrganicLobe(0.05, 3.15, -0.55, 1.65, 0.65, 1.55, 1, 5.1, 3.1, 2.8),
   ];
 
   return {
     trunk: mergeGeos(trunkParts),
     canopy: mergeGeos(canopyParts),
+  };
+}
+
+/**
+ * Ultra-Light Distant LOD1 Tree Canopy Geometries (~20-32 tris each, single draw call per species):
+ * Used on mid-distance tiles (>720m) or high overview zoom so wide city vistas run at a locked 60fps.
+ */
+export function buildTreeLod1Geos() {
+  const makeLowCone = (y, r, h, segs = 6) => {
+    let geo = new THREE.ConeGeometry(r, h, segs, 1, false);
+    if (geo.index) geo = geo.toNonIndexed();
+    const pos = geo.getAttribute('position');
+    const occ = new Float32Array(pos.count);
+    for (let i = 0; i < pos.count; i++) {
+      const wy = y + pos.getY(i);
+      pos.setY(i, wy);
+      occ[i] = Math.max(0.35, Math.min(1.0, 0.38 + (wy / (y + h * 0.5)) * 0.58));
+    }
+    geo.computeVertexNormals();
+    geo.setAttribute('aOcc', new THREE.BufferAttribute(occ, 1));
+    return geo;
+  };
+
+  return {
+    deciduous: makeOrganicLobe(0, 4.1, 0, 2.35, 2.0, 2.35, 0, 1.3, 4.1, 2.5),
+    pnwFir: mergeGeos([makeLowCone(4.2, 2.1, 4.2, 6), makeLowCone(7.2, 1.35, 3.8, 6)]),
+    cypress: makeLowCone(4.2, 1.55, 5.2, 6),
+    palm: makeOrganicLobe(0.45, 7.0, 0.16, 2.25, 0.95, 2.25, 0, 2.1, 7.0, 2.4),
+    desert: makeOrganicLobe(0, 3.0, 0, 2.55, 0.95, 2.55, 0, 3.7, 3.0, 2.6),
   };
 }
 
