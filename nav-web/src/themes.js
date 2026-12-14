@@ -317,9 +317,7 @@ export function createBuildingMaterial(theme) {
       varying float vTint;
 
       float hash21(vec2 p) {
-        p = fract(p * vec2(123.34, 456.21));
-        p += dot(p, p + 45.32);
-        return fract(p.x * p.y);
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
       }
 
       void main() {
@@ -327,19 +325,23 @@ export function createBuildingMaterial(theme) {
         vec3 V = normalize(cameraPosition - vWorldPos);
         vec3 L = normalize(uSunDir);
 
+        bool isPenthouse = vTint < 0.0;
+        float tintVal = abs(vTint);
+        float bSeed = floor(tintVal * 64.0 + 0.5);
+
         // Soft vertical gradient + strong base contact ambient occlusion
         float ao = smoothstep(0.0, 0.85, vHeightRatio);
-        float baseAO = mix(0.84, 1.0, smoothstep(0.0, 2.8, vWorldPos.y));
+        float baseAO = isPenthouse ? mix(0.90, 1.0, ao) : mix(0.82, 1.0, smoothstep(0.0, 3.0, vWorldPos.y));
         vec3 baseCol = mix(uBaseColor, uTopColor, ao);
 
         // Subtle architectural material archetype tinting (warm stone / crisp concrete / cool glass)
         vec3 warmTint = mix(vec3(0.95, 0.92, 0.87), vec3(0.27, 0.30, 0.38), uIsDark);
         vec3 coolGlass = mix(vec3(0.80, 0.88, 0.95), vec3(0.18, 0.26, 0.38), uIsDark);
-        float isWarm = 1.0 - smoothstep(0.28, 0.40, vTint);
-        float isGlassTower = smoothstep(0.68, 0.78, vTint);
+        float isWarm = 1.0 - smoothstep(0.28, 0.40, tintVal);
+        float isGlassTower = smoothstep(0.68, 0.78, tintVal);
         baseCol = mix(baseCol, baseCol * warmTint * (uIsDark > 0.5 ? 2.8 : 1.02), isWarm * 0.35);
         baseCol = mix(baseCol, coolGlass, isGlassTower * (uIsDark > 0.5 ? 0.25 : 0.22));
-        baseCol *= (0.96 + vTint * 0.08);
+        baseCol *= (0.96 + tintVal * 0.08);
 
         // Crisp directional sunlight + gentle sky rim bounce
         float ndl = dot(N, L);
@@ -353,38 +355,41 @@ export function createBuildingMaterial(theme) {
         float fy = fract(vWorldPos.y / floorH);
         float fx = fract(wallU / colW);
 
-        // Keep ground-floor lobby plinth and top cornice clean
+        // Keep ground-floor lobby plinth, top cornice, and rooftop mechanical penthouses clean
         float abovePlinth = smoothstep(2.4, 3.0, vWorldPos.y);
-        float belowRoof = 1.0 - smoothstep(0.92, 0.97, vHeightRatio);
+        float belowRoof = 1.0 - smoothstep(0.91, 0.96, vHeightRatio);
         float winY = smoothstep(0.22, 0.28, fy) * (1.0 - smoothstep(0.76, 0.82, fy));
         float winX = isGlassTower > 0.5
-          ? smoothstep(0.06, 0.12, fx) * (1.0 - smoothstep(0.88, 0.94, fx))
+          ? smoothstep(0.08, 0.14, fx) * (1.0 - smoothstep(0.86, 0.92, fx))
           : smoothstep(0.18, 0.24, fx) * (1.0 - smoothstep(0.76, 0.82, fx));
-        float winMask = winX * winY * abovePlinth * belowRoof;
+        float winMask = isPenthouse ? 0.0 : (winX * winY * abovePlinth * belowRoof);
 
-        // Subtle parapet/floor spandrel band
-        float spandrel = smoothstep(0.90, 0.97, fy);
-        vec3 col = baseCol * light * baseAO * (1.0 - spandrel * 0.055);
+        // Subtle parapet/floor spandrel band (or fine mechanical louver lines on penthouses)
+        float spandrel = isPenthouse
+          ? smoothstep(0.78, 0.92, fract(vWorldPos.y / 0.95)) * 0.06
+          : smoothstep(0.90, 0.97, fy) * 0.055;
+        vec3 col = baseCol * light * baseAO * (1.0 - spandrel);
 
         // Subtle lobby plinth darkening on ground floor
-        float plinthMask = 1.0 - smoothstep(2.2, 2.8, vWorldPos.y);
-        col *= (1.0 - plinthMask * 0.065);
+        float plinthMask = isPenthouse ? 0.0 : (1.0 - smoothstep(2.2, 2.8, vWorldPos.y));
+        col *= (1.0 - plinthMask * 0.075);
 
-        // Window shading: soft sky-reflective glass in Day; warm-lit + moonlit windows in Dark
+        // Crisp, speckle-free window panes using exact quantized integer window IDs
         vec2 winId = vec2(floor(wallU / colW), floor(vWorldPos.y / floorH));
-        float wHash = hash21(winId + vec2(vTint * 37.0, vTint * 19.0));
+        float wHash = hash21(winId + vec2(bSeed * 1.37, bSeed * 2.91));
+        float paneTone = hash21(winId + vec2(bSeed * 3.13 + 17.0, bSeed * 0.71));
 
         if (uIsDark < 0.5) {
-          vec3 dayGlass = mix(vec3(0.56, 0.67, 0.78), uSkyColor, 0.35 + fresnel * 0.45);
-          dayGlass *= (0.86 + 0.18 * (ndl * 0.5 + 0.5) + wHash * 0.08);
-          float glassStrength = mix(0.28, 0.52, isGlassTower);
+          vec3 dayGlass = mix(vec3(0.55, 0.67, 0.79), uSkyColor, 0.36 + fresnel * 0.44);
+          dayGlass *= (0.88 + 0.16 * (ndl * 0.5 + 0.5) + (wHash - 0.5) * 0.08);
+          float glassStrength = mix(0.28, 0.50, isGlassTower);
           col = mix(col, dayGlass, winMask * glassStrength);
         } else {
-          vec3 darkGlass = mix(vec3(0.09, 0.13, 0.20), uSkyColor * 0.75, 0.2 + fresnel * 0.4);
-          float isLit = step(0.64, wHash);
-          vec3 warmGlow = mix(vec3(0.96, 0.82, 0.54), vec3(0.84, 0.90, 1.0), step(0.86, wHash));
-          vec3 nightWin = mix(darkGlass, warmGlow * (0.58 + 0.25 * fract(wHash * 13.7)), isLit);
-          col = mix(col, nightWin, winMask * mix(0.52, 0.72, isGlassTower));
+          vec3 darkGlass = mix(vec3(0.08, 0.12, 0.19), uSkyColor * 0.72, 0.22 + fresnel * 0.38);
+          float isLit = step(0.66, wHash);
+          vec3 warmGlow = mix(vec3(0.98, 0.83, 0.52), vec3(0.84, 0.91, 1.0), step(0.85, paneTone));
+          vec3 nightWin = mix(darkGlass, warmGlow * (0.52 + 0.26 * paneTone), isLit);
+          col = mix(col, nightWin, winMask * mix(0.56, 0.76, isGlassTower));
         }
 
         // Gentle sky specular rim on glass towers

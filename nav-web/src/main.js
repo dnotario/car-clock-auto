@@ -111,6 +111,7 @@ let userZoomScale = targetZoomScale;
 
 const renderer = new THREE.WebGLRenderer({
   antialias: true,
+  stencil: true,
   powerPreference: 'high-performance',
   preserveDrawingBuffer: Boolean(snapshotMode),
 });

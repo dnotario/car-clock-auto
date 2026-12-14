@@ -439,6 +439,16 @@ export class TileWorld {
       buildingWall: this.buildingWallMat,
       buildingRoof: this.buildingRoofMat,
       buildingEdge: new THREE.LineBasicMaterial({ color: theme.buildingEdge }),
+      buildingShadow: new THREE.MeshBasicMaterial({
+        color: theme.isDark ? 0x050912 : 0x26384f,
+        transparent: true,
+        opacity: theme.isDark ? 0.30 : 0.145,
+        depthWrite: false,
+        stencilWrite: true,
+        stencilRef: 1,
+        stencilFunc: THREE.NotEqualStencilFunc,
+        stencilZPass: THREE.ReplaceStencilOp,
+      }),
     };
   }
 
@@ -466,6 +476,7 @@ export class TileWorld {
     this.materials.roadHighway.visible = !this.satelliteMode;
     this.materials.roadJunction.visible = !this.satelliteMode;
     this.materials.crosswalk.visible = !this.satelliteMode;
+    this.materials.buildingShadow.visible = !this.satelliteMode;
 
     // Make 3D buildings softly translucent architectural silhouettes in Satellite Hybrid mode
     const op = this.satelliteMode ? 0.48 : 1.0;
@@ -489,6 +500,8 @@ export class TileWorld {
     this.materials.roadJunction.color.setHex(theme.roadJunctionAsphalt);
     this.materials.crosswalk.color.setHex(theme.crosswalkColor);
     this.materials.buildingEdge.color.setHex(theme.buildingEdge);
+    this.materials.buildingShadow.color.setHex(theme.isDark ? 0x050912 : 0x26384f);
+    this.materials.buildingShadow.opacity = theme.isDark ? 0.30 : 0.145;
 
     // Swap Apple Maps DCE road lane textures for Day / Dark
     if (this.roadTextures) {
@@ -713,6 +726,7 @@ export class TileWorld {
 
     const wallBuilder = new BuildingWallBuilder();
     const roofBuilder = new MeshBuilder();
+    const buildingShadowBuilder = new MeshBuilder();
     const roofEdgePositions = [];
 
     const toXZ = (pt, extent) => {
@@ -1049,6 +1063,10 @@ export class TileWorld {
           const rawH = Number(f.properties.render_height);
           const height = rawH > 1 ? Math.min(4.2 + Math.log1p(rawH) * 4.4, 24) : 5.2 + hSeed * 4.8;
           const topY = Math.max(minH + 3.0, height);
+          const shScale = Math.min(topY * 0.5, 11.5);
+          const shX = -0.78 * shScale;
+          const shZ = -0.52 * shScale;
+          const shY = 0.172;
 
           for (let rIdx = 0; rIdx < ringsXZ.length; rIdx++) {
             const ring = ringsXZ[rIdx];
@@ -1077,6 +1095,17 @@ export class TileWorld {
               wallBuilder.addWallQuad(a.x, minH, a.z, b.x, minH, b.z, topY, nx, nz, hSeed);
 
               if (isOuter) {
+                // Cast directional ground shadow quad from sun-away facade edges (upward CCW guaranteed since n.sh > 0)
+                if (minH < 1.0 && nx * shX + nz * shZ > 0.01) {
+                  buildingShadowBuilder.addQuad(
+                    a.x, shY, a.z,
+                    b.x, shY, b.z,
+                    b.x + shX, shY, b.z + shZ,
+                    a.x + shX, shY, a.z + shZ,
+                    0, 1, 0
+                  );
+                }
+
                 roofEdgePositions.push(a.x, topY + 0.04, a.z, b.x, topY + 0.04, b.z);
                 const pPrev = ring[(k - 1 + ring.length) % ring.length];
                 const pdx = pA.x - pPrev.x;
@@ -1090,6 +1119,11 @@ export class TileWorld {
                 }
               }
             }
+          }
+
+          if (minH < 1.0) {
+            const shiftedOuter = outer.map((p) => ({ x: p.x + shX, z: p.z + shZ }));
+            addFlatPolygon(buildingShadowBuilder, [shiftedOuter], shY);
           }
 
           addFlatPolygon(roofBuilder, ringsXZ, topY);
@@ -1119,7 +1153,7 @@ export class TileWorld {
               // Only add penthouse if all 4 corners lie strictly inside the main roof polygon
               if (pRing.every((pt) => pointInPoly(pt.x, pt.z, outer))) {
                 const phTop = topY + 2.0 + hSeed * 1.8;
-                // pRing has positive XZ shoelace (outward CCW when walking p0->p1->p2->p3)
+                const phTint = -Math.max(0.08, hSeed * 0.92);
                 for (let k = 0; k < 4; k++) {
                   const a = pRing[k];
                   const b = pRing[(k + 1) % 4];
@@ -1128,7 +1162,7 @@ export class TileWorld {
                   const sl = Math.hypot(dx, dz);
                   const nx = dz / sl;
                   const nz = -dx / sl;
-                  wallBuilder.addWallQuad(a.x, topY, a.z, b.x, topY, b.z, phTop, nx, nz, hSeed * 0.92);
+                  wallBuilder.addWallQuad(a.x, topY, a.z, b.x, topY, b.z, phTop, nx, nz, phTint);
                   roofEdgePositions.push(a.x, phTop + 0.04, a.z, b.x, phTop + 0.04, b.z);
                 }
                 addFlatPolygon(roofBuilder, [pRing], phTop);
@@ -1318,6 +1352,9 @@ export class TileWorld {
     addMesh(roadHighwayBuilder, this.materials.roadHighway);
     addMesh(junctionBuilder, this.materials.roadJunction);
     addMesh(crosswalkBuilder, this.materials.crosswalk);
+
+    const bShadowMesh = addMesh(buildingShadowBuilder, this.materials.buildingShadow);
+    if (bShadowMesh) bShadowMesh.renderOrder = 3;
 
     addMesh(wallBuilder, this.materials.buildingWall);
     addMesh(roofBuilder, this.materials.buildingRoof);
