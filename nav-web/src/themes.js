@@ -230,13 +230,15 @@ export function createRoadTextures(theme) {
  * Clean atmospheric sky dome (sRGB color-accurate).
  */
 export function createSkyDome(theme) {
-  const geo = new THREE.SphereGeometry(1600, 32, 18);
+  const geo = new THREE.SphereGeometry(2400, 32, 18);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     uniforms: {
       uTopColor: { value: new THREE.Color(theme.skyTop) },
       uHorizonColor: { value: new THREE.Color(theme.skyHorizon) },
+      uSunDir: { value: new THREE.Vector3(...theme.sunPos).normalize() },
+      uIsDark: { value: theme.isDark ? 1.0 : 0.0 },
     },
     vertexShader: `
       varying vec3 vDir;
@@ -248,12 +250,24 @@ export function createSkyDome(theme) {
     fragmentShader: `
       uniform vec3 uTopColor;
       uniform vec3 uHorizonColor;
+      uniform vec3 uSunDir;
+      uniform float uIsDark;
       varying vec3 vDir;
       void main() {
-        float h = clamp(vDir.y, 0.0, 1.0);
-        float t = smoothstep(0.0, 0.42, h);
+        vec3 d = normalize(vDir);
+        float h = clamp(d.y, 0.0, 1.0);
+        float t = smoothstep(0.0, 0.44, h);
         vec3 col = mix(uHorizonColor, uTopColor, t);
+
+        // Directional atmospheric solar/lunar Mie horizon scattering
+        float sunAlign = max(dot(d, normalize(uSunDir)), 0.0);
+        float horizonBand = 1.0 - smoothstep(0.0, 0.36, h);
+        vec3 glowCol = uIsDark > 0.5 ? vec3(0.32, 0.46, 0.72) : vec3(1.0, 0.94, 0.82);
+        col += glowCol * pow(sunAlign, 4.0) * horizonBand * (uIsDark > 0.5 ? 0.22 : 0.28);
+        col += glowCol * pow(sunAlign, 28.0) * (uIsDark > 0.5 ? 0.16 : 0.22);
+
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
@@ -400,6 +414,7 @@ export function createBuildingMaterial(theme) {
         col = mix(col, uFogColor, fogF);
 
         gl_FragColor = vec4(col, uOpacity);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
@@ -449,6 +464,7 @@ export function createRoofMaterial(theme) {
         float fogF = smoothstep(uFogNear, uFogFar, dist);
         col = mix(col, uFogColor, fogF);
         gl_FragColor = vec4(col, uOpacity);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
@@ -528,6 +544,7 @@ export function createTreeCanopyMaterial(theme) {
         col = mix(col, uFogColor, fogF);
 
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
@@ -597,6 +614,7 @@ export function createWaterMaterial(theme) {
         col = mix(col, uFogColor, fogF);
 
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,
@@ -641,6 +659,7 @@ export function createParkMaterial(theme) {
         col = mix(col, uFogColor, fogF);
 
         gl_FragColor = vec4(col, 1.0);
+        #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }
     `,

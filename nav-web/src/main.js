@@ -130,6 +130,8 @@ try {
 renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = activeTheme.isDark ? 1.18 : 1.06;
 viewport.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -172,6 +174,7 @@ function setTheme(themeKey) {
   activeThemeKey = themeKey;
   activeTheme = THEMES[themeKey];
   document.documentElement.setAttribute('data-theme', themeKey);
+  renderer.toneMappingExposure = activeTheme.isDark ? 1.18 : 1.06;
 
   themeIconMoon.classList.toggle('hidden', themeKey === 'night');
   themeIconSun.classList.toggle('hidden', themeKey === 'day');
@@ -182,6 +185,8 @@ function setTheme(themeKey) {
 
   skyDome.material.uniforms.uTopColor.value.setHex(activeTheme.skyTop);
   skyDome.material.uniforms.uHorizonColor.value.setHex(activeTheme.skyHorizon);
+  skyDome.material.uniforms.uSunDir.value.set(...activeTheme.sunPos).normalize();
+  skyDome.material.uniforms.uIsDark.value = activeTheme.isDark ? 1.0 : 0.0;
 
   ambientLight.color.setHex(activeTheme.ambientColor);
   ambientLight.intensity = activeTheme.ambientIntensity;
