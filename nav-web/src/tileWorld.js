@@ -287,48 +287,58 @@ function addTexturedRoadRibbon(builder, pts, width, y) {
   }
 }
 
-/** Stamp a crisp Apple Maps DCE zebra crosswalk + stop bar across an intersection arm */
+/** Stamp a crisp Apple Maps DCE zebra crosswalk + stop bar across an intersection arm (upward CCW winding) */
 function addZebraCrosswalk(builder, jx, jz, dirX, dirZ, roadWidth, setbackDist, y) {
   const perpX = -dirZ;
   const perpZ = dirX;
-  const usableW = roadWidth * 0.78;
-  const stripes = roadWidth >= 9.5 ? 6 : 4;
-  const stripeW = (usableW / stripes) * 0.5;
-  const stripeLen = 2.4;
+  const usableW = roadWidth * 0.8;
+  const stripes = roadWidth >= 9.2 ? 6 : 4;
+  const stripeW = (usableW / stripes) * 0.54;
+  const stripeLen = 2.6;
 
   // Crosswalk center position along the road arm
   const cx = jx + dirX * setbackDist;
   const cz = jz + dirZ * setbackDist;
 
+  // Upward CCW quad helper: (a, d, c, b) since perp x dir = +Y in right-handed XZ
+  const pushUpQuad = (px, pz, hw, hl) => {
+    const ax = px - perpX * hw - dirX * hl;
+    const az = pz - perpZ * hw - dirZ * hl;
+    const bx = px + perpX * hw - dirX * hl;
+    const bz = pz + perpZ * hw - dirZ * hl;
+    const cx2 = px + perpX * hw + dirX * hl;
+    const cz2 = pz + perpZ * hw + dirZ * hl;
+    const dx = px - perpX * hw + dirX * hl;
+    const dz = pz - perpZ * hw + dirZ * hl;
+    builder.addQuad(ax, y, az, bx, y, bz, cx2, y, cz2, dx, y, dz, 0, 1, 0);
+  };
+
   for (let i = 0; i < stripes; i++) {
     const frac = (i + 0.5) / stripes - 0.5;
     const off = frac * usableW;
-    const sx = cx + perpX * off;
-    const sz = cz + perpZ * off;
-    const hw = stripeW * 0.5;
-    const hl = stripeLen * 0.5;
-
-    builder.addQuad(
-      sx - perpX * hw - dirX * hl, y, sz - perpZ * hw - dirZ * hl,
-      sx - perpX * hw + dirX * hl, y, sz - perpZ * hw + dirZ * hl,
-      sx + perpX * hw + dirX * hl, y, sz + perpZ * hw + dirZ * hl,
-      sx + perpX * hw - dirX * hl, y, sz + perpZ * hw - dirZ * hl,
-      0, 1, 0
-    );
+    pushUpQuad(cx + perpX * off, cz + perpZ * off, stripeW * 0.5, stripeLen * 0.5);
   }
 
-  // Crisp stop bar on the right-hand approaching lane just behind the crosswalk
-  const stopX = jx + dirX * (setbackDist + stripeLen * 0.5 + 1.1) + perpX * (roadWidth * 0.22);
-  const stopZ = jz + dirZ * (setbackDist + stripeLen * 0.5 + 1.1) + perpZ * (roadWidth * 0.22);
-  const stopHalfW = roadWidth * 0.21;
-  const stopHalfT = 0.24;
-  builder.addQuad(
-    stopX - perpX * stopHalfW - dirX * stopHalfT, y, stopZ - perpZ * stopHalfW - dirZ * stopHalfT,
-    stopX - perpX * stopHalfW + dirX * stopHalfT, y, stopZ - perpZ * stopHalfW + dirZ * stopHalfT,
-    stopX + perpX * stopHalfW + dirX * stopHalfT, y, stopZ + perpZ * stopHalfW + dirZ * stopHalfT,
-    stopX + perpX * stopHalfW - dirX * stopHalfT, y, stopZ + perpZ * stopHalfW - dirZ * stopHalfT,
-    0, 1, 0
-  );
+  // Crisp white stop bar on the right-hand approaching lane just behind the crosswalk
+  const stopX = jx + dirX * (setbackDist + stripeLen * 0.5 + 1.15) + perpX * (roadWidth * 0.21);
+  const stopZ = jz + dirZ * (setbackDist + stripeLen * 0.5 + 1.15) + perpZ * (roadWidth * 0.21);
+  pushUpQuad(stopX, stopZ, roadWidth * 0.21, 0.26);
+}
+
+/** Exact 2D segment-segment intersection on XZ plane (returns { x, z, t, u } or null) */
+function segIntersect2D(ax, az, bx, bz, cx, cz, dx, dz) {
+  const rx = bx - ax;
+  const rz = bz - az;
+  const sx = dx - cx;
+  const sz = dz - cz;
+  const denom = rx * sz - rz * sx;
+  if (Math.abs(denom) < 1e-4) return null; // Parallel or collinear
+  const qpx = cx - ax;
+  const qpz = cz - az;
+  const t = (qpx * sz - qpz * sx) / denom;
+  const u = (qpx * rz - qpz * rx) / denom;
+  if (t < 0.01 || t > 0.99 || u < 0.01 || u > 0.99) return null;
+  return { x: ax + t * rx, z: az + t * rz, t, u };
 }
 
 export class TileWorld {
@@ -411,6 +421,7 @@ export class TileWorld {
         opacity: 0.48,
       }),
       park: new THREE.MeshBasicMaterial({ color: theme.parkColor }),
+      parkPath: new THREE.MeshBasicMaterial({ color: theme.parkPathColor }),
       treeTrunk: new THREE.MeshLambertMaterial({ color: theme.treeTrunk }),
       treeCanopy: this.treeCanopyMat,
       treeShadow: new THREE.MeshBasicMaterial({
@@ -447,6 +458,7 @@ export class TileWorld {
     this.materials.water.visible = !this.satelliteMode;
     this.materials.waterShore.visible = !this.satelliteMode;
     this.materials.park.visible = !this.satelliteMode;
+    this.materials.parkPath.visible = !this.satelliteMode;
     this.materials.sidewalk.visible = !this.satelliteMode;
     this.materials.curb.visible = !this.satelliteMode;
     this.materials.roadLocal.visible = !this.satelliteMode;
@@ -470,6 +482,7 @@ export class TileWorld {
     this.materials.ground.color.setHex(theme.groundColor);
     this.materials.waterShore.color.setHex(theme.waterShallow);
     this.materials.park.color.setHex(theme.parkColor);
+    this.materials.parkPath.color.setHex(theme.parkPathColor);
     this.materials.treeTrunk.color.setHex(theme.treeTrunk);
     this.materials.sidewalk.color.setHex(theme.sidewalkColor);
     this.materials.curb.color.setHex(theme.curbColor);
@@ -685,6 +698,7 @@ export class TileWorld {
     const waterBuilder = new MeshBuilder();
     const waterShoreBuilder = new MeshBuilder();
     const parkBuilder = new MeshBuilder();
+    const parkPathBuilder = new MeshBuilder();
 
     const sidewalkBuilder = new MeshBuilder();
     const curbBuilder = new MeshBuilder();
@@ -722,7 +736,7 @@ export class TileWorld {
             const p = smoothedOuter[k];
             if (isTileEdge(p)) {
               if (coastPts.length >= 2) {
-                addFlatCappedRibbon(waterShoreBuilder, coastPts, 7.5, -0.11);
+                addFlatCappedRibbon(waterShoreBuilder, coastPts, 8.5, -0.11);
               }
               coastPts.length = 0;
             } else {
@@ -730,7 +744,7 @@ export class TileWorld {
             }
           }
           if (coastPts.length >= 2) {
-            addFlatCappedRibbon(waterShoreBuilder, coastPts, 7.5, -0.11);
+            addFlatCappedRibbon(waterShoreBuilder, coastPts, 8.5, -0.11);
           }
         }
       }
@@ -746,9 +760,9 @@ export class TileWorld {
       }
     }
 
-    // 2. PARKS & SCULPTED BOTANICAL TREES (strictly point-in-polygon verified)
+    // 2. LUSH APPLE MAPS PARKS & SCULPTED BOTANICAL TREE GROVES (strictly point-in-polygon verified)
     const treeSpots = [];
-    const MAX_PARK_TREES = 56;
+    const MAX_PARK_TREES = 180;
     const pointInPoly = (px, pz, ring) => {
       let inside = false;
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -783,19 +797,20 @@ export class TileWorld {
             const spanX = maxX - minX;
             const spanZ = maxZ - minZ;
             const span = Math.min(spanX, spanZ);
-            if (span > 12) {
-              const target = Math.min(8, Math.floor(span / 20) + 2);
+            if (span > 10) {
+              const areaEst = spanX * spanZ;
+              const target = Math.min(44, Math.max(4, Math.floor(areaEst / 150)));
               let added = 0;
               for (let t = 0; t < target * 4 && added < target && treeSpots.length < MAX_PARK_TREES; t++) {
                 const h1 = coordHash(minX + t * 19.3, minZ + t * 37.1);
                 const h2 = coordHash(minZ + t * 23.7, minX + t * 41.9);
-                const px = minX + (0.12 + h1 * 0.76) * spanX;
-                const pz = minZ + (0.12 + h2 * 0.76) * spanZ;
+                const px = minX + (0.08 + h1 * 0.84) * spanX;
+                const pz = minZ + (0.08 + h2 * 0.84) * spanZ;
                 if (!pointInPoly(px, pz, outer)) continue;
-                // Avoid crowding right on top of another tree
+                // Natural Apple Maps botanical grove spacing
                 let tooClose = false;
                 for (const ex of treeSpots) {
-                  if (Math.hypot(ex.x - px, ex.z - pz) < 7.5) {
+                  if (Math.hypot(ex.x - px, ex.z - pz) < 6.0) {
                     tooClose = true;
                     break;
                   }
@@ -804,9 +819,9 @@ export class TileWorld {
                 treeSpots.push({
                   x: px,
                   z: pz,
-                  scale: 0.9 + h1 * 0.52,
+                  scale: 1.0 + h1 * 0.62,
                   seed: h2,
-                  isConifer: h2 > 0.74,
+                  isConifer: h2 > 0.72,
                 });
                 added++;
               }
@@ -823,24 +838,25 @@ export class TileWorld {
     // 3. APPLE MAPS DCE MULTI-LANE ROADS, SIDEWALKS, JUNCTION PADS & ZEBRA CROSSWALKS
     const transLayer = tile.layers.transportation;
     const minimapRoads = [];
-    // Spatial map of road intersections: bucketKey -> { x, z, maxWidth, y, arms: [{dx, dz, width, crosswalk}] }
+    // Spatial map of road intersections: bucketKey -> { x, z, maxWidth, y, arms: [{dx, dz, width, len, crosswalk}] }
     const junctions = new Map();
-    const recordJunction = (pt, neighborPt, spec, y) => {
-      const dx = neighborPt.x - pt.x;
-      const dz = neighborPt.z - pt.z;
-      const len = Math.hypot(dx, dz);
-      if (len < 6) return;
-      const key = `${Math.round(pt.x / 3.5)},${Math.round(pt.z / 3.5)}`;
+    const recordJunctionArm = (jx, jz, dx, dz, len, width, y, crosswalk) => {
+      if (len < 5.5) return;
+      const key = `${Math.round(jx / 4.5)},${Math.round(jz / 4.5)}`;
       let j = junctions.get(key);
       if (!j) {
-        j = { x: pt.x, z: pt.z, maxWidth: spec.width, y, arms: [] };
+        j = { x: jx, z: jz, maxWidth: width, y, arms: [] };
         junctions.set(key, j);
       } else {
-        if (spec.width > j.maxWidth) j.maxWidth = spec.width;
+        if (width > j.maxWidth) j.maxWidth = width;
         if (y > j.y) j.y = y;
       }
-      j.arms.push({ dx: dx / len, dz: dz / len, width: spec.width, len, crosswalk: spec.crosswalk });
+      j.arms.push({ dx, dz, width, len, crosswalk });
     };
+
+    // Collect car road segments for exact 2D segment-segment street crossing detection
+    const roadSegments = [];
+    let polyIdCounter = 0;
 
     if (transLayer) {
       for (let i = 0; i < transLayer.length; i++) {
@@ -856,10 +872,21 @@ export class TileWorld {
         for (const line of f.loadGeometry()) {
           if (line.length < 2) continue;
           const pts = line.map((p) => toXZ(p, f.extent));
+          const polyId = polyIdCounter++;
 
-          if (cls !== 'path' && cls !== 'track') {
-            minimapRoads.push({ pts, tier: spec.tier });
+          // Footpaths / park paths render softly in warm stone BELOW car roads so they never cut across streets
+          if (cls === 'path' || cls === 'track') {
+            let totalLen = 0;
+            for (let k = 0; k < pts.length - 1; k++) {
+              totalLen += Math.hypot(pts[k + 1].x - pts[k].x, pts[k + 1].z - pts[k].z);
+            }
+            if (totalLen >= 10) {
+              addFlatCappedRibbon(parkPathBuilder, pts, spec.width, 0.032 + bridgeY);
+            }
+            continue;
           }
+
+          minimapRoads.push({ pts, tier: spec.tier });
 
           let roadY = 0.09 + bridgeY;
           if (spec.tier === 'highway') {
@@ -874,16 +901,37 @@ export class TileWorld {
             addTexturedRoadRibbon(roadMajorBuilder, pts, spec.width, roadY);
           } else {
             roadY = 0.09 + bridgeY;
-            if (spec.sidewalk > 0) addFlatCappedRibbon(sidewalkBuilder, pts, spec.width + spec.sidewalk * 2, 0.035 + bridgeY);
+            if (spec.sidewalk > 0) addFlatCappedRibbon(sidewalkBuilder, pts, spec.width + spec.sidewalk * 2, 0.036 + bridgeY);
             if (spec.curb > 0) addFlatCappedRibbon(curbBuilder, pts, spec.width + spec.curb, 0.065 + bridgeY);
             addTexturedRoadRibbon(roadLocalBuilder, pts, spec.width, roadY);
           }
 
-          // Record vertices for clean asphalt junction pads & crosswalk placement
-          if (!isBridge && cls !== 'path' && cls !== 'track' && cls !== 'motorway') {
-            for (let k = 0; k < pts.length; k++) {
-              if (k > 0) recordJunction(pts[k], pts[k - 1], spec, roadY);
-              if (k < pts.length - 1) recordJunction(pts[k], pts[k + 1], spec, roadY);
+          // Record shared vertices + segments for exact intersection & crosswalk placement
+          if (!isBridge && cls !== 'motorway' && cls !== 'service') {
+            for (let k = 0; k < pts.length - 1; k++) {
+              const a = pts[k];
+              const b = pts[k + 1];
+              const dx = b.x - a.x;
+              const dz = b.z - a.z;
+              const len = Math.hypot(dx, dz);
+              if (len < 3.0) continue;
+              const ux = dx / len;
+              const uz = dz / len;
+              recordJunctionArm(a.x, a.z, ux, uz, len, spec.width, roadY, spec.crosswalk);
+              recordJunctionArm(b.x, b.z, -ux, -uz, len, spec.width, roadY, spec.crosswalk);
+              roadSegments.push({
+                ax: a.x,
+                az: a.z,
+                bx: b.x,
+                bz: b.z,
+                ux,
+                uz,
+                len,
+                width: spec.width,
+                y: roadY,
+                crosswalk: spec.crosswalk,
+                polyId,
+              });
             }
           }
         }
@@ -891,22 +939,76 @@ export class TileWorld {
     }
     entry.roads = minimapRoads;
 
+    // Spatial-grid 2D segment-segment intersection pass (catches all mid-segment crossings like Sutter St x Grant Ave)
+    const CELL_SIZE = 48;
+    const segGrid = new Map();
+    for (let idx = 0; idx < roadSegments.length; idx++) {
+      const s = roadSegments[idx];
+      const minCX = Math.floor(Math.min(s.ax, s.bx) / CELL_SIZE);
+      const maxCX = Math.floor(Math.max(s.ax, s.bx) / CELL_SIZE);
+      const minCZ = Math.floor(Math.min(s.az, s.bz) / CELL_SIZE);
+      const maxCZ = Math.floor(Math.max(s.az, s.bz) / CELL_SIZE);
+      for (let cx = minCX; cx <= maxCX; cx++) {
+        for (let cz = minCZ; cz <= maxCZ; cz++) {
+          const gKey = `${cx},${cz}`;
+          let bucket = segGrid.get(gKey);
+          if (!bucket) {
+            bucket = [];
+            segGrid.set(gKey, bucket);
+          }
+          bucket.push(idx);
+        }
+      }
+    }
+    const testedPairs = new Set();
+    for (const bucket of segGrid.values()) {
+      for (let aIdx = 0; aIdx < bucket.length; aIdx++) {
+        const i = bucket[aIdx];
+        const s1 = roadSegments[i];
+        for (let bIdx = aIdx + 1; bIdx < bucket.length; bIdx++) {
+          const jIdx = bucket[bIdx];
+          const s2 = roadSegments[jIdx];
+          if (s1.polyId === s2.polyId) continue;
+          const pairKey = i < jIdx ? i * 65536 + jIdx : jIdx * 65536 + i;
+          if (testedPairs.has(pairKey)) continue;
+          testedPairs.add(pairKey);
+
+          // Skip nearly parallel segments (< ~22 deg)
+          const crossMag = Math.abs(s1.ux * s2.uz - s1.uz * s2.ux);
+          if (crossMag < 0.36) continue;
+
+          const hit = segIntersect2D(s1.ax, s1.az, s1.bx, s1.bz, s2.ax, s2.az, s2.bx, s2.bz);
+          if (!hit) continue;
+
+          const maxY = Math.max(s1.y, s2.y);
+          const d1Fwd = (1 - hit.t) * s1.len;
+          const d1Back = hit.t * s1.len;
+          const d2Fwd = (1 - hit.u) * s2.len;
+          const d2Back = hit.u * s2.len;
+          recordJunctionArm(hit.x, hit.z, s1.ux, s1.uz, d1Fwd, s1.width, maxY, s1.crosswalk);
+          recordJunctionArm(hit.x, hit.z, -s1.ux, -s1.uz, d1Back, s1.width, maxY, s1.crosswalk);
+          recordJunctionArm(hit.x, hit.z, s2.ux, s2.uz, d2Fwd, s2.width, maxY, s2.crosswalk);
+          recordJunctionArm(hit.x, hit.z, -s2.ux, -s2.uz, d2Back, s2.width, maxY, s2.crosswalk);
+        }
+      }
+    }
+
     // Build clean unmarked asphalt junction pads & Apple Maps DCE zebra crosswalks!
     for (const j of junctions.values()) {
       if (j.arms.length < 3) continue; // True 3-way or 4-way intersection!
-      const padRadius = j.maxWidth * 0.62;
-      addRoundCap(junctionBuilder, j.x, j.z, padRadius, j.y + 0.014, 12);
+      const padRadius = j.maxWidth * 0.6;
+      addRoundCap(junctionBuilder, j.x, j.z, padRadius, j.y + 0.016, 14);
 
-      // Deduplicate approaching arms by angle bucket (~35 deg)
+      // Deduplicate approaching arms by angle bucket (~34 deg)
       const stampedAngles = [];
       for (const arm of j.arms) {
-        if (!arm.crosswalk || arm.len < padRadius + 5.5) continue;
+        if (!arm.crosswalk || arm.len < padRadius + 4.0) continue;
         const ang = Math.atan2(arm.dz, arm.dx);
         let dup = false;
         for (const prev of stampedAngles) {
           let diff = Math.abs(ang - prev);
           if (diff > Math.PI) diff = Math.PI * 2 - diff;
-          if (diff < 0.55) {
+          if (diff < 0.58) {
             dup = true;
             break;
           }
@@ -921,8 +1023,8 @@ export class TileWorld {
           arm.dx,
           arm.dz,
           arm.width,
-          padRadius + 1.8,
-          j.y + 0.028
+          padRadius + 1.5,
+          j.y + 0.032
         );
       }
     }
@@ -1115,6 +1217,7 @@ export class TileWorld {
     addMesh(waterBuilder, this.materials.water);
     addMesh(waterShoreBuilder, this.materials.waterShore);
     addMesh(parkBuilder, this.materials.park);
+    addMesh(parkPathBuilder, this.materials.parkPath);
 
     // Instantiate Sculpted Deciduous & Conifer Botanical Trees with Per-Instance Natural Hues
     if (treeSpots.length > 0) {

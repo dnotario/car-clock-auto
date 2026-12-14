@@ -20,6 +20,14 @@ const PRESET_CITIES = {
     destLon: -122.3922,
     destName: 'Ferry Building Waterfront',
   },
+  sfBay: {
+    lat: 37.7916,
+    lon: -122.3905,
+    label: 'Rincon Park & Bay',
+    destLat: 37.7966,
+    destLon: -122.3955,
+    destName: 'Ferry Building Pier',
+  },
   nyc: { lat: 40.7580, lon: -73.9855, label: 'Manhattan', destLat: 40.7484, destLon: -73.9857, destName: 'Empire State Bldg' },
   miami: { lat: 25.7781, lon: -80.1304, label: 'Miami Beach', destLat: 25.7907, destLon: -80.1300, destName: 'Lincoln Road' },
   tokyo: { lat: 35.6595, lon: 139.7004, label: 'Shibuya, Tokyo', destLat: 35.6762, destLon: 139.6993, destName: 'Meiji Jingu' },
@@ -815,7 +823,12 @@ function animate(now) {
 async function boot() {
   themeIconMoon.classList.toggle('hidden', activeThemeKey === 'night');
   themeIconSun.classList.toggle('hidden', activeThemeKey === 'day');
-  const startPreset = snapshotMode === 'waterfront' ? PRESET_CITIES.sfWaterfront : PRESET_CITIES.sf;
+  const startPreset =
+    snapshotMode === 'waterfront'
+      ? PRESET_CITIES.sfWaterfront
+      : snapshotMode === 'bay'
+        ? PRESET_CITIES.sfBay
+        : PRESET_CITIES.sf;
   await teleportTo(startPreset.lat, startPreset.lon, startPreset.label, false);
   if (snapshotMode === 'sat') {
     setSatelliteMode(true, true);
