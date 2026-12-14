@@ -456,7 +456,27 @@ function zoomByFactor(factor) {
   setZoomScale(targetZoomScale * factor);
 }
 
-function setDriveMode(mode) {
+let latestAndroidGpsFix = null;
+let hasExplicitDriveMode = false;
+let hasAppliedInitialAndroidGps = false;
+
+function applyLiveGpsFix(fix) {
+  if (!fix || nav.driveMode !== 'gps') return;
+  const res = nav.ingestGpsFix(fix);
+  if (res?.ignored) return;
+  if (res?.jumped) {
+    world.reset();
+    satellite.reset();
+    nav.reprojectRoute();
+    if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps, nav.route.stops);
+  }
+  gpsDot.classList.add('live');
+  btnGpsFab.classList.add('active');
+  locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
+}
+
+function setDriveMode(mode, { explicit = true } = {}) {
+  if (explicit) hasExplicitDriveMode = true;
   nav.driveMode = mode;
   document.querySelectorAll('[data-mode]').forEach((b) => {
     b.classList.toggle('active', b.dataset.mode === mode);
@@ -465,8 +485,12 @@ function setDriveMode(mode) {
   wasdHint.classList.toggle('hidden', mode !== 'manual');
 
   if (mode === 'gps') {
+    if (latestAndroidGpsFix) {
+      applyLiveGpsFix(latestAndroidGpsFix);
+    }
     nav.startGpsWatch(
       (fix, res) => {
+        if (nav.driveMode !== 'gps') return;
         if (res?.jumped) {
           world.reset();
           satellite.reset();
@@ -477,10 +501,16 @@ function setDriveMode(mode) {
         btnGpsFab.classList.add('active');
         locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
       },
-      () => showToast('Live GPS unavailable; using Simulation mode', 2800)
+      () => {
+        if (!latestAndroidGpsFix) {
+          showToast('Live GPS unavailable; using Simulation mode', 2800);
+        }
+      }
     );
   } else {
     nav.stopGpsWatch();
+    gpsDot.classList.remove('live');
+    btnGpsFab.classList.remove('active');
   }
 }
 
@@ -628,19 +658,32 @@ async function teleportTo(lat, lon, label, isLiveGps = false) {
   satellite.updateAround(lat, lon, 100);
   locationLabel.textContent = label;
   previewOriginLabel.textContent = isLiveGps ? 'Your GPS Location' : label;
+  if (!isLiveGps && nav.driveMode === 'gps') {
+    setDriveMode('auto', { explicit: true });
+  }
   gpsDot.classList.toggle('live', isLiveGps);
   btnGpsFab.classList.toggle('active', isLiveGps);
   setUxState('explore');
 }
 
 async function useMyCurrentLocation(silent = false) {
+  if (latestAndroidGpsFix) {
+    const fix = latestAndroidGpsFix;
+    const label = `${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
+    await teleportTo(fix.lat, fix.lon, `GPS · ${label}`, true);
+    if (fix.heading !== null && Number.isFinite(fix.heading)) nav.heading = fix.heading;
+    setDriveMode('gps', { explicit: !silent });
+    if (!silent) showToast('Centered on your GPS location', 2400);
+    return true;
+  }
   if (!silent) showToast('Locating your GPS...', 2000);
   try {
     const fix = await nav.locateOnce();
+    if (silent && (hasExplicitDriveMode || nav.isNavigating)) return false;
     const label = `${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
     await teleportTo(fix.lat, fix.lon, `GPS · ${label}`, true);
     if (fix.heading !== null) nav.heading = fix.heading;
-    setDriveMode('gps');
+    setDriveMode('gps', { explicit: !silent });
     showToast('Centered on your GPS location', 2400);
     return true;
   } catch {
@@ -1448,16 +1491,20 @@ function updateCamera(dt, snap = false) {
 // ---------- Android WebView Integration Bridge ----------
 window.NavBridge = {
   setGps(fix) {
-    if (nav.driveMode !== 'gps') setDriveMode('gps');
-    const res = nav.ingestGpsFix(fix);
-    if (res?.jumped) {
-      world.reset();
-      satellite.reset();
-      nav.reprojectRoute();
-      if (nav.route) routeRenderer.setRoute(nav.route.points, nav.route.steps, nav.route.stops);
+    if (!fix || !Number.isFinite(fix.lat) || !Number.isFinite(fix.lon)) return;
+    latestAndroidGpsFix = fix;
+
+    // One-time initial GPS lock on idle Explore startup if the user hasn't picked Auto-Drive / Manual or started a route
+    if (!hasAppliedInitialAndroidGps && !hasExplicitDriveMode && !nav.isNavigating && uxState === 'explore') {
+      hasAppliedInitialAndroidGps = true;
+      setDriveMode('gps', { explicit: false });
+      return;
     }
-    gpsDot.classList.add('live');
-    locationLabel.textContent = `GPS · ${fix.lat.toFixed(4)}, ${fix.lon.toFixed(4)}`;
+
+    // Respect Auto-Drive and Manual modes: ignore live GPS updates while not in 'gps' mode
+    if (nav.driveMode !== 'gps') return;
+
+    applyLiveGpsFix(fix);
   },
   setTheme(themeKey) {
     setTheme(themeKey === 'night' || themeKey === 'dark' ? 'night' : 'day');
