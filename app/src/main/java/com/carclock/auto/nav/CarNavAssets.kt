@@ -17,14 +17,63 @@ object CarNavAssets {
 
     const val HOST = "nav.carclock.local"
     const val ORIGIN = "https://$HOST"
+    const val LIVE_PAGES_URL = "https://dnotario.github.io/my-auto/"
+    const val LOCAL_DEV_URL = "http://127.0.0.1:5173/"
     private const val ASSET_PREFIX = "nav/"
 
-    fun startUrl(nightMode: Boolean): String {
+    /**
+     * Normalizes an optional override URL (e.g. GitHub Pages or a local Vite dev server).
+     * Returns `null` for blank input (meaning: use bundled offline assets) or invalid URLs.
+     */
+    fun normalizeBaseUrl(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
+        if (scheme != "https" && scheme != "http") return null
+        val host = uri.host?.trim().orEmpty()
+        if (host.isEmpty()) return null
+        val portPart = if (uri.port != -1) ":${uri.port}" else ""
+        val path = uri.rawPath.orEmpty().ifEmpty { "/" }
+        val queryPart = uri.rawQuery?.takeIf { it.isNotEmpty() }?.let { "?$it" }.orEmpty()
+        return "$scheme://${host.lowercase(Locale.US)}$portPart$path$queryPart"
+    }
+
+    /** Returns normalized `"scheme://host[:port]"` for strict same-origin WebView checks. */
+    fun originOf(rawUrl: String?): String? {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return null
+        val uri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase(Locale.US) ?: return null
+        if (scheme != "https" && scheme != "http") return null
+        val host = uri.host?.trim()?.lowercase(Locale.US).orEmpty()
+        if (host.isEmpty()) return null
+        val defaultPort = (scheme == "http" && uri.port == 80) || (scheme == "https" && uri.port == 443)
+        val portPart = if (uri.port != -1 && !defaultPort) ":${uri.port}" else ""
+        return "$scheme://$host$portPart"
+    }
+
+    fun startUrl(nightMode: Boolean, customBaseUrl: String? = null): String {
         val theme = if (nightMode) "night" else "day"
-        return "$ORIGIN/index.html?theme=$theme"
+        val normalized = normalizeBaseUrl(customBaseUrl)
+        if (normalized == null) {
+            return "$ORIGIN/index.html?theme=$theme"
+        }
+        val sep = if ('?' in normalized) "&" else "?"
+        return "${normalized}${sep}theme=$theme"
     }
 
     fun isVirtualHost(host: String?): Boolean = host.equals(HOST, ignoreCase = true)
+
+    /**
+     * Checks whether [targetUrl] belongs to the currently active Drive3D origin
+     * (either the bundled virtual host `https://nav.carclock.local` or an explicit dev/live URL).
+     */
+    fun isAllowedUrl(targetUrl: String?, activeBaseUrl: String?): Boolean {
+        val targetOrigin = originOf(targetUrl) ?: return false
+        val expectedOrigin = originOf(normalizeBaseUrl(activeBaseUrl) ?: ORIGIN) ?: ORIGIN
+        return targetOrigin == expectedOrigin
+    }
 
     /**
      * Normalizes a URL path to a safe Android asset path under `nav/`, rejecting directory
