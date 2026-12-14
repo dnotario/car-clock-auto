@@ -41,8 +41,8 @@ export class RouteRenderer {
         varying vec2 vUv;
 
         void main() {
-          // Smoothly trim/fade out the route behind the navigation puck (vUv.y < uProgressDist)
-          float behindFade = smoothstep(uProgressDist - 12.0, uProgressDist - 1.0, vUv.y);
+          // Smoothly trim/fade out the route right behind the navigation puck (no stray tail!)
+          float behindFade = smoothstep(uProgressDist - 2.4, uProgressDist + 0.3, vUv.y);
           if (behindFade < 0.02) discard;
 
           float cx = abs(vUv.x - 0.5) * 2.0;
@@ -213,35 +213,83 @@ export class RouteRenderer {
 
   _smoothRoutePoints(rawPts) {
     if (rawPts.length < 3) return rawPts;
-    let pts = rawPts;
-    for (let iter = 0; iter < 2; iter++) {
-      if (pts.length > 420) break;
-      const next = [pts[0]];
-      for (let i = 0; i < pts.length - 1; i++) {
-        const a = pts[i];
-        const b = pts[i + 1];
-        const len = Math.hypot(b.x - a.x, b.z - a.z);
-        // Subdivide short/medium segments (roundabouts, ramps, turns) while preserving long straightaways
-        if (len > 45 || len < 1.5) {
-          if (i > 0) next.push(a);
-          continue;
-        }
-        if (i > 0) {
-          next.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 });
-        }
-        if (i < pts.length - 2) {
-          next.push({ x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+    // Step 1: Deduplicate near-identical consecutive points
+    const clean = [rawPts[0]];
+    for (let i = 1; i < rawPts.length; i++) {
+      const prev = clean[clean.length - 1];
+      if (Math.hypot(rawPts[i].x - prev.x, rawPts[i].z - prev.z) > 0.35) {
+        clean.push(rawPts[i]);
+      }
+    }
+    if (clean.length < 3) return clean;
+
+    // Step 2: Fillet sharp street corners (e.g. 90° Kearny St turn) with smooth quadratic Bezier arcs
+    const out = [clean[0]];
+    for (let i = 1; i < clean.length - 1; i++) {
+      const a = clean[i - 1];
+      const b = clean[i];
+      const c = clean[i + 1];
+      const v1x = b.x - a.x;
+      const v1z = b.z - a.z;
+      const v2x = c.x - b.x;
+      const v2z = c.z - b.z;
+      const l1 = Math.hypot(v1x, v1z);
+      const l2 = Math.hypot(v2x, v2z);
+      if (l1 < 0.4 || l2 < 0.4) {
+        out.push(b);
+        continue;
+      }
+      const dot = Math.max(-1, Math.min(1, (v1x * v2x + v1z * v2z) / (l1 * l2)));
+      const turnAng = Math.acos(dot);
+      if (turnAng < 0.08) {
+        out.push(b);
+        continue;
+      }
+
+      // Fillet radius scales naturally with turn sharpness and adjacent block lengths (up to 8.5m)
+      const maxR = Math.min(8.5, l1 * 0.42, l2 * 0.42);
+      const filletR = Math.min(maxR, 2.5 + turnAng * 4.2);
+      const pStart = { x: b.x - (v1x / l1) * filletR, z: b.z - (v1z / l1) * filletR };
+      const pEnd = { x: b.x + (v2x / l2) * filletR, z: b.z + (v2z / l2) * filletR };
+
+      const steps = Math.max(4, Math.min(12, Math.ceil(turnAng / 0.14)));
+      out.push(pStart);
+      for (let s = 1; s < steps; s++) {
+        const t = s / steps;
+        const omt = 1 - t;
+        out.push({
+          x: omt * omt * pStart.x + 2 * omt * t * b.x + t * t * pEnd.x,
+          z: omt * omt * pStart.z + 2 * omt * t * b.z + t * t * pEnd.z,
+        });
+      }
+      out.push(pEnd);
+    }
+    out.push(clean[clean.length - 1]);
+
+    // Step 3: Light Laplacian relaxation pass on interior curved vertices so multi-point curves (like Embarcadero) have zero micro-kinks
+    const dedup = [out[0]];
+    for (let i = 1; i < out.length; i++) {
+      const prev = dedup[dedup.length - 1];
+      if (Math.hypot(out[i].x - prev.x, out[i].z - prev.z) > 0.6) dedup.push(out[i]);
+    }
+    if (dedup.length >= 4) {
+      const relaxed = dedup.map((p) => ({ x: p.x, z: p.z }));
+      for (let i = 1; i < dedup.length - 1; i++) {
+        const dPrev = Math.hypot(dedup[i].x - dedup[i - 1].x, dedup[i].z - dedup[i - 1].z);
+        const dNext = Math.hypot(dedup[i + 1].x - dedup[i].x, dedup[i + 1].z - dedup[i].z);
+        if (dPrev < 16 && dNext < 16) {
+          relaxed[i].x = dedup[i].x * 0.56 + (dedup[i - 1].x + dedup[i + 1].x) * 0.22;
+          relaxed[i].z = dedup[i].z * 0.56 + (dedup[i - 1].z + dedup[i + 1].z) * 0.22;
         }
       }
-      next.push(pts[pts.length - 1]);
-      pts = next;
+      return relaxed;
     }
-    return pts;
+    return dedup;
   }
 
   _buildRibbon(rawPts) {
     const pts = this._smoothRoutePoints(rawPts);
-    const halfWidth = 3.05; // Slightly wider to carry soft translucent outer glow halo
+    const halfWidth = 1.92; // Sleek Apple/Google navigation proportions (keeps road markings & crosswalks crisp!)
     const y = 0.46;
     const positions = [];
     const uvs = [];
@@ -250,23 +298,50 @@ export class RouteRenderer {
     let dist = 0;
     const normals = [];
     for (let i = 0; i < pts.length; i++) {
-      let dx = 0, dz = 0;
+      let n1x = 0, n1z = 0, n2x = 0, n2z = 0;
+      let has1 = false, has2 = false;
+      let l1 = 10, l2 = 10;
       if (i > 0) {
         const d1x = pts[i].x - pts[i - 1].x;
         const d1z = pts[i].z - pts[i - 1].z;
-        const l1 = Math.hypot(d1x, d1z) || 1;
-        dx += d1x / l1;
-        dz += d1z / l1;
+        l1 = Math.hypot(d1x, d1z);
+        if (l1 > 1e-4) {
+          n1x = -d1z / l1;
+          n1z = d1x / l1;
+          has1 = true;
+        }
       }
       if (i < pts.length - 1) {
         const d2x = pts[i + 1].x - pts[i].x;
         const d2z = pts[i + 1].z - pts[i].z;
-        const l2 = Math.hypot(d2x, d2z) || 1;
-        dx += d2x / l2;
-        dz += d2z / l2;
+        l2 = Math.hypot(d2x, d2z);
+        if (l2 > 1e-4) {
+          n2x = -d2z / l2;
+          n2z = d2x / l2;
+          has2 = true;
+        }
       }
-      const len = Math.hypot(dx, dz) || 1;
-      normals.push({ nx: -dz / len, nz: dx / len });
+      if (has1 && has2) {
+        const ax = n1x + n2x;
+        const az = n1z + n2z;
+        const al = Math.hypot(ax, az);
+        if (al > 0.2) {
+          const mx = ax / al;
+          const mz = az / al;
+          const dot = Math.max(0.76, mx * n2x + mz * n2z);
+          const tanHalf = Math.sqrt(Math.max(0, 1 - dot * dot)) / dot;
+          const minL = Math.min(l1, l2);
+          const maxScaleByLen = tanHalf > 1e-4 ? Math.max(1.0, (minL * 0.42) / (halfWidth * tanHalf)) : 1.18;
+          const scale = Math.min(1.18, 1.0 / dot, maxScaleByLen);
+          normals.push({ nx: mx * scale, nz: mz * scale });
+        } else {
+          normals.push({ nx: n2x, nz: n2z });
+        }
+      } else if (has2) {
+        normals.push({ nx: n2x, nz: n2z });
+      } else {
+        normals.push({ nx: n1x, nz: n1z });
+      }
     }
 
     for (let i = 0; i < pts.length; i++) {
@@ -292,10 +367,10 @@ export class RouteRenderer {
     this.ribbonMesh.renderOrder = 6;
     this.group.add(this.ribbonMesh);
 
-    // Subtle round end-cap only at destination end (start end trims dynamically behind puck)
+    // Smooth 24-segment round end-cap at destination end
     const capPos = [];
     const endPt = pts[pts.length - 1];
-    const segs = 12;
+    const segs = 24;
     const r = halfWidth * 0.78;
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
