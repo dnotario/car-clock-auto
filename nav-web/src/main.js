@@ -1618,7 +1618,7 @@ function animate(now) {
   satellite.updateAround(focusLL.lat, focusLL.lon, camAlt);
 
   renderer.render(scene, camera);
-  labelOverlay.render(camera, world.getStreetLabels(), focusX, focusZ, activeTheme, nav.route);
+  labelOverlay.render(camera, world.getStreetLabels(), focusX, focusZ, activeTheme, nav.route, camAlt);
 
   // Speedometer: cleanly shown during active driving or whenever moving
   const mph = Math.round(hud.speedMps * 2.23694);

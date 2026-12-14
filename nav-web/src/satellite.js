@@ -12,10 +12,10 @@ import { latLonToTile, tilePointToLatLon } from './geo.js';
  * valid lower-zoom imagery underneath shines through seamlessly.
  */
 const LOD_TIERS = [
-  { z: 14, radius: 3, renderOrder: -90, minBytes: 1000, maxAlt: Infinity },
-  { z: 16, radius: 3, renderOrder: -88, minBytes: 1200, maxAlt: 3200 },
-  { z: 18, radius: 3, renderOrder: -86, minBytes: 2800, maxAlt: 950 },
-  { z: 19, radius: 2, renderOrder: -84, minBytes: 3000, maxAlt: 420 },
+  { z: 14, radius: 3, renderOrder: -90, minBytes: 1000, minAlt: 780, maxAlt: Infinity },
+  { z: 16, radius: 2, renderOrder: -88, minBytes: 1200, minAlt: 0, maxAlt: 2200 },
+  { z: 18, radius: 2, renderOrder: -86, minBytes: 2800, minAlt: 0, maxAlt: 880 },
+  { z: 19, radius: 2, renderOrder: -84, minBytes: 3000, minAlt: 0, maxAlt: 360 },
 ];
 
 export class SatelliteLayer {
@@ -72,7 +72,7 @@ export class SatelliteLayer {
     if (!this.enabled) return;
 
     for (const tier of LOD_TIERS) {
-      const active = camAlt <= tier.maxAlt;
+      const active = camAlt >= tier.minAlt && camAlt <= tier.maxAlt;
       const tierGroup = this.tierGroups.get(tier.z);
       if (tierGroup) tierGroup.visible = active;
       if (!active) continue;

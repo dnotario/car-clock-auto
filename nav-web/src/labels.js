@@ -24,7 +24,7 @@ export class MapLabelOverlay {
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   }
 
-  render(camera, labels, carX, carZ, theme, route = null) {
+  render(camera, labels, carX, carZ, theme, route = null, camAlt = 100) {
     const ctx = this.ctx;
     ctx.clearRect(0, 0, this.w, this.h);
     camera.updateMatrixWorld();
@@ -37,10 +37,14 @@ export class MapLabelOverlay {
       { x: this.w * 0.5 - 220, y: this.h - 92, w: 440, h: 92 },   // Bottom-center arrival pill or route preview
     ];
 
+    const maxDist = Math.max(420, Math.min(2800, camAlt * 2.2));
+    const minPriority = camAlt >= 1050 ? 4 : camAlt >= 480 ? 3 : 1;
+
     const candidates = [];
-    const consider = (item, boost = 0) => {
+    const consider = (item, boost = 0, ignorePriority = false) => {
+      if (!ignorePriority && !item.isPoi && (item.priority || 1) < minPriority) return;
       const dist = Math.hypot(item.x - carX, item.z - carZ);
-      if (dist < 22 || dist > 420) return;
+      if (dist < 22 || dist > maxDist) return;
 
       this._vec.set(item.x, item.y ?? 3.0, item.z);
       this._vec.project(camera);
@@ -57,13 +61,13 @@ export class MapLabelOverlay {
     if (route?.steps) {
       for (const s of route.steps) {
         if (s.type === 'arrive' && route.destLabel) {
-          consider({ name: route.destLabel, x: s.x, z: s.z, y: 12, priority: 10, isDest: true });
+          consider({ name: route.destLabel, x: s.x, z: s.z, y: 12, priority: 10, isDest: true }, 0, true);
         } else if (s.roadName) {
           const short = s.roadName
             .replace(/\bStreet\b/g, 'St')
             .replace(/\bAvenue\b/g, 'Ave')
             .replace(/\bBoulevard\b/g, 'Blvd');
-          consider({ name: short, x: s.x, z: s.z, y: 4.0, priority: 8 });
+          consider({ name: short, x: s.x, z: s.z, y: 4.0, priority: 8 }, 0, true);
         }
       }
     }

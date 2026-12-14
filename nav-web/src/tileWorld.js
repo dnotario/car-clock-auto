@@ -922,29 +922,51 @@ export class TileWorld {
     this.waterMat.uniforms.uTime.value = elapsedSec;
   }
 
+  _tileEdgeDist(entry, camX, camZ) {
+    const dx = Math.max((entry.minX ?? 0) - camX, 0, camX - (entry.maxX ?? 0));
+    const dz = Math.max((entry.minZ ?? 0) - camZ, 0, camZ - (entry.maxZ ?? 0));
+    return Math.hypot(dx, dz);
+  }
+
   _updateTileLods(camX, camZ, camAlt) {
-    const highAlt = camAlt > 460;
-    const veryHighAlt = camAlt > 1250;
+    // 4-Tier Zoom-Out & Distance LOD:
+    //  Tier 0 (Street, <440m):       Full LOD0 trees, micro detail, local streets, 3D building walls + roofs
+    //  Tier 1 (Neighborhood, <750m): LOD1 12–24 tri trees, 3D building walls + roofs, arterials, shorelines
+    //  Tier 2 (City, 750–1350m):     Flat roof footprints ONLY (drops 3D walls + window shader!), arterials/highways
+    //  Tier 3 (Regional, >=1350m):   Highways + water + parks ONLY (3–4 draw calls/tile, ~96% lighter!)
+    const showLod0Alt = camAlt < 440;
+    const showMicroAlt = camAlt < 420;
+    const showLocalAlt = camAlt < 560;
+    const showJunctionAlt = camAlt < 720;
+    const showWallAlt = camAlt < 750;
+    const showShoreAlt = camAlt < 750;
+    const showLod1Alt = camAlt < 1050;
+    const showRoofAlt = camAlt < 1350;
+    const showArterialAlt = camAlt < 1750;
 
     for (const entry of this.tiles.values()) {
       if (!entry.group) continue;
-      // Clamped distance from camera to tile's world AABB (0 when inside tile; exact edge distance outside)
-      const dx = Math.max((entry.minX ?? 0) - camX, 0, camX - (entry.maxX ?? 0));
-      const dz = Math.max((entry.minZ ?? 0) - camZ, 0, camZ - (entry.maxZ ?? 0));
-      const edgeDist = Math.hypot(dx, dz);
+      const edgeDist = this._tileEdgeDist(entry, camX, camZ);
 
-      // Tier 0 (Near): Current tile (0m) & immediate neighboring tiles (<420m) -> full sculpted LOD0 + micro detail
-      // Tier 1 (Mid):  Surrounding tiles (420–1450m) -> ultra-light 12–24 tri LOD1 canopies, hide sub-pixel micro detail
-      // Tier 2 (Far):  Distant tiles (>1450m) or high zoom-out -> hide trees & local streets; keep macro roads/water/parks/buildings
-      const useLod0 = !highAlt && edgeDist < 420;
-      const useLod1 = !useLod0 && !veryHighAlt && edgeDist < 1450;
-      const showMicro = !highAlt && edgeDist < 380;
-      const showLocal = camAlt < 1100 && edgeDist < 1350;
+      const useLod0 = showLod0Alt && edgeDist < 420;
+      const useLod1 = !useLod0 && showLod1Alt && edgeDist < 1350;
+      const showMicro = showMicroAlt && edgeDist < 380;
+      const showLocal = showLocalAlt && edgeDist < 820;
+      const showShore = showShoreAlt && edgeDist < 1200;
+      const showJunction = showJunctionAlt && edgeDist < 1150;
+      const showArterial = showArterialAlt && edgeDist < 2800;
+      const showWalls = showWallAlt && edgeDist < 1200;
+      const showRoofs = showRoofAlt && edgeDist < 2100;
 
       if (entry.treeLod0Group) entry.treeLod0Group.visible = useLod0;
       if (entry.treeLod1Group) entry.treeLod1Group.visible = useLod1;
       if (entry.microGroup) entry.microGroup.visible = showMicro;
       if (entry.localRoadGroup) entry.localRoadGroup.visible = showLocal;
+      if (entry.shoreDetailGroup) entry.shoreDetailGroup.visible = showShore;
+      if (entry.junctionGroup) entry.junctionGroup.visible = showJunction;
+      if (entry.arterialGroup) entry.arterialGroup.visible = showArterial;
+      if (entry.buildingWallMesh) entry.buildingWallMesh.visible = showWalls;
+      if (entry.buildingRoofMesh) entry.buildingRoofMesh.visible = showRoofs;
     }
   }
 
@@ -955,14 +977,45 @@ export class TileWorld {
     if (this.pendingBuilds.length > 0) {
       const next = this.pendingBuilds.shift();
       if (this.tiles.has(next.key)) {
+        const edgeDist = this._tileEdgeDist(next.entry, camX, camZ);
+        const macroOnly = !this.offlineOnly && (camAlt > 560 || edgeDist > 640);
         const tile = new VectorTile(new Pbf(next.buf));
-        this._buildTileGeometry(tile, next.entry);
+        this._buildTileGeometry(tile, next.entry, { macroOnly });
+        if (macroOnly) {
+          next.entry.rawBuf = next.buf;
+          next.entry.detailBuilt = false;
+        } else {
+          next.entry.rawBuf = null;
+          next.entry.detailBuilt = true;
+        }
         this._roadsDirty = true;
         this.onStatus({ loadedTiles: this._countLoadedTiles() });
       }
+    } else if (camAlt < 500) {
+      // Seamlessly upgrade the closest macro-only tile to full street detail (max 1 tile/frame) when zooming back in
+      let bestEntry = null;
+      let bestDist = 520;
+      for (const entry of this.tiles.values()) {
+        if (entry.detailBuilt || !entry.rawBuf || !entry.group) continue;
+        const d = this._tileEdgeDist(entry, camX, camZ);
+        if (d < bestDist) {
+          bestDist = d;
+          bestEntry = entry;
+        }
+      }
+      if (bestEntry) {
+        const buf = bestEntry.rawBuf;
+        this._disposeTileGroup(bestEntry);
+        bestEntry.treeInsts = [];
+        const tile = new VectorTile(new Pbf(buf));
+        this._buildTileGeometry(tile, bestEntry, { macroOnly: false });
+        bestEntry.rawBuf = null;
+        bestEntry.detailBuilt = true;
+        this._roadsDirty = true;
+      }
     }
 
-    // Per-tile distance LOD runs cheaply every frame (O(loadedTiles) ~9-21 tiles)
+    // Per-tile zoom-out & distance LOD runs cheaply every frame (O(loadedTiles) ~9-21 tiles)
     this._updateTileLods(camX, camZ, camAlt);
 
     const activeRadius = !this.offlineOnly && camAlt > 620 ? 2 : TILE_RADIUS;
@@ -1013,14 +1066,20 @@ export class TileWorld {
     this._roadsDirty = true;
   }
 
-  _disposeTile(entry) {
-    if (entry.abortController) entry.abortController.abort();
+  _disposeTileGroup(entry) {
     if (entry.group) {
       this.group.remove(entry.group);
       entry.group.traverse((obj) => {
         if (obj.geometry && !obj.userData.sharedGeo) obj.geometry.dispose();
       });
+      entry.group = null;
     }
+  }
+
+  _disposeTile(entry) {
+    if (entry.abortController) entry.abortController.abort();
+    entry.rawBuf = null;
+    this._disposeTileGroup(entry);
   }
 
   getMinimapRoads() {
@@ -1045,7 +1104,32 @@ export class TileWorld {
 
   async _loadTile(z, tx, ty, key) {
     const abortController = new AbortController();
-    const entry = { tx, ty, z, group: null, roads: [], labels: [], treeInsts: [], abortController };
+    const nwLL = tilePointToLatLon(tx, ty, z, 0, 0, 1);
+    const seLL = tilePointToLatLon(tx, ty, z, 1, 1, 1);
+    const nwXZ = this.projection.latLonToXZ(nwLL.lat, nwLL.lon);
+    const seXZ = this.projection.latLonToXZ(seLL.lat, seLL.lon);
+    const minX = Math.min(nwXZ.x, seXZ.x);
+    const maxX = Math.max(nwXZ.x, seXZ.x);
+    const minZ = Math.min(nwXZ.z, seXZ.z);
+    const maxZ = Math.max(nwXZ.z, seXZ.z);
+    const entry = {
+      tx,
+      ty,
+      z,
+      minX,
+      maxX,
+      minZ,
+      maxZ,
+      centerX: (minX + maxX) * 0.5,
+      centerZ: (minZ + maxZ) * 0.5,
+      group: null,
+      roads: [],
+      labels: [],
+      treeInsts: [],
+      detailBuilt: false,
+      rawBuf: null,
+      abortController,
+    };
     this.tiles.set(key, entry);
 
     const hasBundledOffline =
@@ -1096,7 +1180,7 @@ export class TileWorld {
     return n;
   }
 
-  _buildTileGeometry(tile, entry) {
+  _buildTileGeometry(tile, entry, { macroOnly = false } = {}) {
     const { tx, ty, z } = entry;
     const tileGroup = new THREE.Group();
 
@@ -1131,36 +1215,39 @@ export class TileWorld {
     // 1. SMOOTH ORGANIC WATER (Chaikin corner-cutting coastline smoothing + seawall + soft shallow apron)
     const waterCoastSamples = [];
     const waterLayer = tile.layers.water;
+    const waterSubdiv = macroOnly ? 1 : 2;
     if (waterLayer) {
       for (let i = 0; i < waterLayer.length; i++) {
         const f = waterLayer.feature(i);
         if (f.type !== 3) continue;
         for (const poly of classifyRings(f.loadGeometry())) {
-          const smoothedOuter = smoothWaterRingChaikin(poly.outer, f.extent, 2);
-          const smoothedHoles = poly.holes.map((h) => smoothWaterRingChaikin(h, f.extent, 2));
+          const smoothedOuter = smoothWaterRingChaikin(poly.outer, f.extent, waterSubdiv);
+          const smoothedHoles = poly.holes.map((h) => smoothWaterRingChaikin(h, f.extent, waterSubdiv));
           const ringsXZ = [smoothedOuter, ...smoothedHoles].map((r) => r.map((p) => toXZ(p, f.extent)));
           addFlatPolygon(waterBuilder, ringsXZ, -0.14);
 
-          // Soft shallow shoreline band + architectural stone seawall promenade edge along coastlines
-          const isTileEdge = (p) => p.x <= 4 || p.x >= f.extent - 4 || p.y <= 4 || p.y >= f.extent - 4;
-          const coastPts = [];
-          for (let k = 0; k < smoothedOuter.length; k++) {
-            const p = smoothedOuter[k];
-            if (isTileEdge(p)) {
-              if (coastPts.length >= 2) {
-                addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
-                addFlatCappedRibbon(seawallBuilder, coastPts, 1.9, -0.045);
+          if (!macroOnly) {
+            // Soft shallow shoreline band + architectural stone seawall promenade edge along coastlines
+            const isTileEdge = (p) => p.x <= 4 || p.x >= f.extent - 4 || p.y <= 4 || p.y >= f.extent - 4;
+            const coastPts = [];
+            for (let k = 0; k < smoothedOuter.length; k++) {
+              const p = smoothedOuter[k];
+              if (isTileEdge(p)) {
+                if (coastPts.length >= 2) {
+                  addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
+                  addFlatCappedRibbon(seawallBuilder, coastPts, 1.9, -0.045);
+                }
+                coastPts.length = 0;
+              } else {
+                const wp = toXZ(p, f.extent);
+                coastPts.push(wp);
+                if (k % 3 === 0 && waterCoastSamples.length < 180) waterCoastSamples.push(wp);
               }
-              coastPts.length = 0;
-            } else {
-              const wp = toXZ(p, f.extent);
-              coastPts.push(wp);
-              if (k % 3 === 0 && waterCoastSamples.length < 180) waterCoastSamples.push(wp);
             }
-          }
-          if (coastPts.length >= 2) {
-            addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
-            addFlatCappedRibbon(seawallBuilder, coastPts, 1.9, -0.045);
+            if (coastPts.length >= 2) {
+              addFlatCappedRibbon(waterShoreBuilder, coastPts, 5.5, -0.11);
+              addFlatCappedRibbon(seawallBuilder, coastPts, 1.9, -0.045);
+            }
           }
         }
       }
@@ -1187,16 +1274,6 @@ export class TileWorld {
     }
 
     // 2. LUSH APPLE MAPS PARKS & REGIONAL BIOME BOTANICAL TREE GROVES (strictly point-in-polygon verified)
-    const nwLL = tilePointToLatLon(tx, ty, z, 0, 0, 1);
-    const seLL = tilePointToLatLon(tx, ty, z, 1, 1, 1);
-    const nwXZ = this.projection.latLonToXZ(nwLL.lat, nwLL.lon);
-    const seXZ = this.projection.latLonToXZ(seLL.lat, seLL.lon);
-    entry.minX = Math.min(nwXZ.x, seXZ.x);
-    entry.maxX = Math.max(nwXZ.x, seXZ.x);
-    entry.minZ = Math.min(nwXZ.z, seXZ.z);
-    entry.maxZ = Math.max(nwXZ.z, seXZ.z);
-    entry.centerX = (entry.minX + entry.maxX) * 0.5;
-    entry.centerZ = (entry.minZ + entry.maxZ) * 0.5;
     const tileCenter = tilePointToLatLon(tx, ty, z, 0.5, 0.5, 1);
     const biome = getRegionalBiome(tileCenter.lat, tileCenter.lon);
     entry.biome = biome;
@@ -1225,7 +1302,7 @@ export class TileWorld {
           const ringsXZ = [poly.outer, ...poly.holes].map((r) => r.map((p) => toXZ(p, f.extent)));
           addFlatPolygon(parkBuilder, ringsXZ, 0.02);
 
-          if (treeSpots.length < MAX_PARK_TREES && ringsXZ[0].length >= 3) {
+          if (!macroOnly && treeSpots.length < MAX_PARK_TREES && ringsXZ[0].length >= 3) {
             const outer = ringsXZ[0];
             let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
             for (const p of outer) {
@@ -1309,6 +1386,7 @@ export class TileWorld {
         const cls = f.properties.class;
         const spec = ROAD_SPECS[cls];
         if (!spec || f.properties.brunnel === 'tunnel') continue;
+        if (macroOnly && spec.tier === 'local') continue;
 
         const layer = Number(f.properties.layer) || 0;
         const isBridge = f.properties.brunnel === 'bridge' || layer >= 1;
@@ -1325,7 +1403,7 @@ export class TileWorld {
 
           // Footpaths / park paths render softly in warm stone BELOW car roads so they never cut across streets
           if (cls === 'path' || cls === 'track') {
-            if (isBridge) continue; // Skip pedestrian footbridge clutter over freeways
+            if (isBridge || macroOnly) continue; // Skip pedestrian footbridge clutter over freeways
             let totalLen = 0;
             for (let k = 0; k < rawPts.length - 1; k++) {
               totalLen += Math.hypot(rawPts[k + 1].x - rawPts[k].x, rawPts[k + 1].z - rawPts[k].z);
@@ -1338,7 +1416,7 @@ export class TileWorld {
 
           // Detect curved one-way roundabout arcs so we never stamp stray crosswalks on the circular roadway
           let isCurvedRing = false;
-          if (isOneway && rawPts.length >= 3) {
+          if (!macroOnly && isOneway && rawPts.length >= 3) {
             let turnSum = 0;
             let ringLen = 0;
             for (let k = 0; k < rawPts.length - 1; k++) {
@@ -1360,7 +1438,8 @@ export class TileWorld {
           }
 
           // Smooth curved roundabouts, freeway ramps & bends via endpoint-preserving Chaikin subdivision
-          const pts = rawPts.length >= 3 ? smoothRoadCurve(rawPts, isRamp || isOneway ? 2 : 1) : rawPts;
+          const pts =
+            !macroOnly && rawPts.length >= 3 ? smoothRoadCurve(rawPts, isRamp || isOneway ? 2 : 1) : rawPts;
 
           // Compute realistic road width (freeway ramps & 1-way roundabout rings are much sleeker than 2-way arterials)
           let roadW = spec.width;
@@ -1374,10 +1453,11 @@ export class TileWorld {
             else if (cls === 'tertiary') roadW = 6.8;
           }
 
-          const hasSidewalk = !isBridge && !isRamp && !noFoot && !isCurvedRing && cls !== 'motorway' && spec.sidewalk > 0;
+          const hasSidewalk =
+            !macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && cls !== 'motorway' && spec.sidewalk > 0;
 
           minimapRoads.push({ pts, tier: spec.tier });
-          if (!isBridge && !isRamp && !noFoot && !isCurvedRing && roadW >= 8.2 && cls !== 'motorway') {
+          if (!macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && roadW >= 8.2 && cls !== 'motorway') {
             majorPolylines.push({ pts, width: roadW, polyId });
           }
 
@@ -1385,16 +1465,16 @@ export class TileWorld {
           if (spec.tier === 'highway' && !isRamp) {
             roadY = 0.21 + bridgeY;
             if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
-            addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.17 + bridgeY);
+            if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.17 + bridgeY);
             addTexturedRoadRibbon(isOneway ? roadOnewayBuilder : roadHighwayBuilder, pts, roadW, roadY);
           } else if (isRamp) {
             roadY = 0.165 + bridgeY;
-            addFlatCappedRibbon(curbBuilder, pts, roadW + 0.9, 0.13 + bridgeY);
+            if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + 0.9, 0.13 + bridgeY);
             addTexturedRoadRibbon(roadRampBuilder, pts, roadW, roadY);
           } else if (spec.tier === 'major') {
             roadY = 0.15 + bridgeY;
             if (hasSidewalk) addFlatCappedRibbon(sidewalkBuilder, pts, roadW + spec.sidewalk * 2, 0.04 + bridgeY);
-            addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.11 + bridgeY);
+            if (!macroOnly) addFlatCappedRibbon(curbBuilder, pts, roadW + spec.curb, 0.11 + bridgeY);
             // One-way roundabout arcs & divided arterials use clean white-marked roadRamp/roadOneway (NO double-yellow!)
             const targetBuilder = isOneway ? (roadW >= 9.6 ? roadOnewayBuilder : roadRampBuilder) : roadMajorBuilder;
             addTexturedRoadRibbon(targetBuilder, pts, roadW, roadY);
@@ -1406,14 +1486,14 @@ export class TileWorld {
           }
 
           // Sculpted architectural bridge parapets + soft drop shadow over underpasses
-          if (isBridge && cls !== 'service') {
+          if (!macroOnly && isBridge && cls !== 'service') {
             addFlatCappedRibbon(bridgeShadowBuilder, pts, roadW + 3.4, 0.228, false);
             addBridgeParapetRails(bridgeParapetBuilder, pts, roadW, roadY);
           }
 
           // Record shared vertices + segments for intersections & crosswalks (skip motorways, ramps, bridges & roundabout loops)
           const allowCrosswalk = spec.crosswalk && !isRamp && !noFoot && !isCurvedRing;
-          if (!isBridge && !isRamp && cls !== 'motorway' && cls !== 'service') {
+          if (!macroOnly && !isBridge && !isRamp && cls !== 'motorway' && cls !== 'service') {
             for (let k = 0; k < rawPts.length - 1; k++) {
               const a = rawPts[k];
               const b = rawPts[k + 1];
@@ -1579,6 +1659,12 @@ export class TileWorld {
           const rawH = Number(f.properties.render_height);
           const height = rawH > 1 ? Math.min(4.2 + Math.log1p(rawH) * 4.4, 24) : 5.2 + hSeed * 4.8;
           const topY = Math.max(minH + 3.0, height);
+
+          if (macroOnly) {
+            addFlatPolygon(roofBuilder, ringsXZ, topY);
+            continue;
+          }
+
           const shScale = Math.min(topY * 0.5, 11.5);
           const shX = -0.78 * shScale;
           const shZ = -0.52 * shScale;
@@ -1690,7 +1776,7 @@ export class TileWorld {
     }
 
     // 4b. APPLE MAPS BOULEVARD SIDEWALK TREES & WATERFRONT PALMS (walks full curved polylines cleanly)
-    const MAX_STREET_TREES = 180;
+    const MAX_STREET_TREES = macroOnly ? 0 : 180;
     let streetTreesAdded = 0;
     const junctionList = Array.from(junctions.values()).filter((j) => j.arms.length >= 3);
     const pointHitsBuilding = (px, pz) => {
@@ -1903,12 +1989,15 @@ export class TileWorld {
     }
     entry.labels = labels;
 
+    const shoreDetailGroup = new THREE.Group();
     const localRoadGroup = new THREE.Group();
+    const junctionGroup = new THREE.Group();
+    const arterialGroup = new THREE.Group();
     const microGroup = new THREE.Group();
     const treeLod0Group = new THREE.Group();
     const treeLod1Group = new THREE.Group();
     treeLod1Group.visible = false;
-    tileGroup.add(localRoadGroup, microGroup, treeLod0Group, treeLod1Group);
+    tileGroup.add(shoreDetailGroup, localRoadGroup, junctionGroup, arterialGroup, microGroup, treeLod0Group, treeLod1Group);
 
     const addMesh = (builder, mat, parent = tileGroup, renderOrder = 0) => {
       const geo = builder.build();
@@ -1921,8 +2010,8 @@ export class TileWorld {
 
     // Macro persistent terrain (depthWrite:false + strict monotonic renderOrder eliminates all water/park z-fighting)
     addMesh(waterBuilder, this.materials.water, tileGroup, -60);
-    addMesh(waterShoreBuilder, this.materials.waterShore, tileGroup, -55);
-    addMesh(seawallBuilder, this.materials.seawall, tileGroup, -50);
+    addMesh(waterShoreBuilder, this.materials.waterShore, shoreDetailGroup, -55);
+    addMesh(seawallBuilder, this.materials.seawall, shoreDetailGroup, -50);
     addMesh(parkBuilder, this.materials.park, tileGroup, -45);
     addMesh(parkPathBuilder, this.materials.parkPath, microGroup, -40);
 
@@ -1990,17 +2079,19 @@ export class TileWorld {
       buildTreeGroup(desertSpots, this.sharedTreeGeos.desertTrunk, this.sharedTreeGeos.desertCanopy, l1.desert, 6.2);
     }
 
-    // Local street details (culled at very high zoom-out / far distance)
+    // Local street details (culled at moderate zoom-out >560m)
     addMesh(sidewalkBuilder, this.materials.sidewalk, localRoadGroup, -35);
     addMesh(curbBuilder, this.materials.curb, localRoadGroup, -30);
     addMesh(roadLocalBuilder, this.materials.roadLocal, localRoadGroup, 0);
 
-    // Macro arterials & freeways (write depth so elevated bridges occlude roads underneath)
-    addMesh(roadMajorBuilder, this.materials.roadMajor, tileGroup, 0);
+    // Arterials & one-way avenues (visible through City zoom <1750m); round intersection caps drop earlier (<720m)
+    addMesh(roadMajorBuilder, this.materials.roadMajor, arterialGroup, 0);
+    addMesh(roadRampBuilder, this.materials.roadRamp, arterialGroup, 0);
+    addMesh(junctionBuilder, this.materials.roadJunction, junctionGroup, 0);
+
+    // Macro freeways & highways (always visible even at regional zoom-out!)
     addMesh(roadHighwayBuilder, this.materials.roadHighway, tileGroup, 0);
     addMesh(roadOnewayBuilder, this.materials.roadOneway, tileGroup, 0);
-    addMesh(roadRampBuilder, this.materials.roadRamp, tileGroup, 0);
-    addMesh(junctionBuilder, this.materials.roadJunction, tileGroup, 0);
 
     // Near-only micro street details (hidden on surrounding/distant tiles >380m)
     addMesh(crosswalkBuilder, this.materials.crosswalk, microGroup, 1);
@@ -2050,9 +2141,9 @@ export class TileWorld {
 
     addMesh(buildingShadowBuilder, this.materials.buildingShadow, microGroup, 3);
 
-    // Macro 3D architecture (walls -> roofs -> edges strictly ordered)
-    addMesh(wallBuilder, this.materials.buildingWall, tileGroup, 5);
-    addMesh(roofBuilder, this.materials.buildingRoof, tileGroup, 6);
+    // Macro 3D architecture: walls drop at City zoom (>750m), flat roofs drop at Regional zoom (>1350m)
+    const buildingWallMesh = addMesh(wallBuilder, this.materials.buildingWall, tileGroup, 5);
+    const buildingRoofMesh = addMesh(roofBuilder, this.materials.buildingRoof, tileGroup, 6);
 
     if (roofEdgePositions.length > 0) {
       const edgeGeo = new THREE.BufferGeometry();
@@ -2062,10 +2153,15 @@ export class TileWorld {
       microGroup.add(lines);
     }
 
+    entry.shoreDetailGroup = shoreDetailGroup;
     entry.localRoadGroup = localRoadGroup;
+    entry.junctionGroup = junctionGroup;
+    entry.arterialGroup = arterialGroup;
     entry.microGroup = microGroup;
     entry.treeLod0Group = treeLod0Group;
     entry.treeLod1Group = treeLod1Group;
+    entry.buildingWallMesh = buildingWallMesh;
+    entry.buildingRoofMesh = buildingRoofMesh;
     entry.group = tileGroup;
     this.group.add(tileGroup);
   }
