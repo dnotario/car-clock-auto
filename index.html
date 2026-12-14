@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="night">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Drive3D — Open-Source Video-Game GPS Navigator</title>
+    <meta
+      name="description"
+      content="Standalone Three.js 3D video-game-style OpenStreetMap GPS navigation app built on OpenFreeMap vector tiles and OSRM turn-by-turn routing."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1424'/%3E%3Cpolygon points='16,5 25,26 16,21 7,26' fill='%2300e5b0'/%3E%3C/svg%3E"
+    />
+    <script type="module" crossorigin src="./assets/index-D5eNESim.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-De6uD5MF.css">
+  </head>
+  <body>
+    <div id="viewport" aria-label="3D Navigation World"></div>
+
+    <!-- Top-Left: Maneuver Banner + Destination Search -->
+    <header class="hud-top-left">
+      <div id="maneuver-card" class="glass-panel maneuver-card hidden" role="status" aria-live="polite">
+        <div id="maneuver-icon" class="maneuver-icon" aria-hidden="true"></div>
+        <div class="maneuver-body">
+          <div class="maneuver-top-row">
+            <span id="maneuver-dist" class="maneuver-dist">0 ft</span>
+            <button id="btn-clear-route" class="icon-btn subtle" title="End navigation" aria-label="End navigation">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
+          </div>
+          <div id="maneuver-text" class="maneuver-text">Follow route</div>
+        </div>
+      </div>
+
+      <div class="search-wrap">
+        <div class="glass-panel search-bar">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <circle cx="11" cy="11" r="7" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
+          <input
+            id="search-input"
+            type="text"
+            placeholder="Navigate to a place near you..."
+            autocomplete="off"
+            aria-label="Search destination"
+          />
+          <button id="btn-locate" class="icon-btn" title="Use my current GPS location" aria-label="Use my current location">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+              <circle cx="12" cy="12" r="7" stroke-opacity="0.45" />
+            </svg>
+          </button>
+        </div>
+        <div id="search-results" class="glass-panel search-results hidden" role="listbox"></div>
+      </div>
+
+      <div class="quick-actions">
+        <button id="btn-use-gps" class="pill-btn accent" title="Lock onto your real browser GPS location">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2v3m0 14v3M2 12h3m14 0h3" />
+          </svg>
+          Use My GPS
+        </button>
+        <button id="btn-quick-route" class="pill-btn secondary" title="Start a real driving route nearby">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <polygon points="3 11 22 2 13 21 11 13 3 11" />
+          </svg>
+          Quick Drive
+        </button>
+        <span class="hint-chip">Click map or radar to route</span>
+      </div>
+    </header>
+
+    <!-- Top-Right: Location / City Selector + Status -->
+    <aside class="hud-top-right">
+      <div class="glass-panel status-bar">
+        <span id="gps-dot" class="status-dot"></span>
+        <span id="location-label" class="status-text">Locating...</span>
+        <span id="fps-badge" class="fps-badge">-- FPS</span>
+        <select id="city-select" class="city-select" aria-label="Jump to city">
+          <option value="">Jump to...</option>
+          <option value="gps">My Current GPS</option>
+          <option value="sf">San Francisco</option>
+          <option value="nyc">Manhattan, NYC</option>
+          <option value="tokyo">Shibuya, Tokyo</option>
+          <option value="paris">Arc de Triomphe, Paris</option>
+        </select>
+      </div>
+      <div id="toast" class="glass-panel toast hidden" role="alert"></div>
+    </aside>
+
+    <!-- Bottom-Left: Heading-up Tactical Radar Minimap -->
+    <aside class="hud-bottom-left">
+      <div class="glass-panel radar-frame" title="Click anywhere on radar to navigate there">
+        <canvas id="minimap-canvas" width="168" height="168"></canvas>
+        <div class="radar-caption">RADAR · CLICK TO ROUTE</div>
+      </div>
+    </aside>
+
+    <!-- Bottom-Right: Speedometer, ETA & Compact Controls -->
+    <footer class="hud-bottom-right">
+      <div id="trip-card" class="glass-panel trip-card hidden">
+        <div class="trip-stat">
+          <span id="eta-value" class="trip-num">—</span>
+          <span class="trip-label">ETA</span>
+        </div>
+        <div class="trip-divider"></div>
+        <div class="trip-stat">
+          <span id="rem-dist-value" class="trip-num">—</span>
+          <span class="trip-label">LEFT</span>
+        </div>
+      </div>
+
+      <div class="telemetry-row">
+        <div class="glass-panel speedo">
+          <div id="speed-value" class="speed-num">0</div>
+          <div class="speed-unit">MPH</div>
+        </div>
+
+        <div class="glass-panel controls-dock">
+          <div class="control-group" role="group" aria-label="Drive mode">
+            <button id="mode-auto" class="seg-btn active" data-mode="auto">Auto</button>
+            <button id="mode-gps" class="seg-btn" data-mode="gps">GPS</button>
+            <button id="mode-manual" class="seg-btn" data-mode="manual">WASD</button>
+          </div>
+          <div class="control-sep"></div>
+          <button id="btn-sim-speed" class="dock-btn" title="Auto-drive speed multiplier">1.5×</button>
+          <button id="btn-camera" class="dock-btn" title="Switch camera view (C)">Chase</button>
+          <button id="btn-theme" class="dock-btn" title="Switch visual theme (T)">Midnight</button>
+          <button id="btn-voice" class="dock-btn icon-only" title="Toggle voice turn guidance" aria-label="Toggle voice guidance">
+            <svg id="voice-icon-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+              <path d="m22 9-6 6m0-6 6 6" />
+            </svg>
+            <svg id="voice-icon-on" class="hidden" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+              <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="wasd-hint" class="wasd-hint hidden">
+        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or Arrows to drive</span>
+        <span><kbd>Space</kbd> Brake</span>
+        <span><kbd>C</kbd> Camera</span>
+      </div>
+    </footer>
+
+    <div class="attribution">© OpenStreetMap · OpenFreeMap · OSRM</div>
+
+  </body>
+</html>
