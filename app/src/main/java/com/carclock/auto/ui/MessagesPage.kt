@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,25 +48,36 @@ import com.carclock.auto.messaging.CarMessageSpeaker
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.messaging.CarMessageStore.ChannelType
 import com.carclock.auto.messaging.CarMessageStore.ConversationThread
-import com.carclock.auto.speech.GemmaSpeechRecognizer
-import com.carclock.auto.speech.GemmaSpeechRecognizer.EnginePhase
-import com.carclock.auto.speech.VoiceRecorder
+import com.carclock.auto.speech.GeminiNanoSpeechEngine
+import com.carclock.auto.speech.GeminiNanoSpeechEngine.EnginePhase
 import kotlinx.coroutines.delay
 
 private sealed interface VoiceReplyPhase {
     data object Idle : VoiceReplyPhase
-    data class Recording(val sourceLabel: String) : VoiceReplyPhase
-    data object Transcribing : VoiceReplyPhase
-    data class DraftReady(val text: String, val engineLabel: String) : VoiceReplyPhase
+    data class Streaming(
+        val sourceLabel: String,
+        val modeLabel: String,
+        val liveText: String,
+    ) : VoiceReplyPhase
+
+    data class Polishing(val rawText: String) : VoiceReplyPhase
+    data class DraftReady(
+        val text: String,
+        val rawText: String,
+        val engineLabel: String,
+        val cleanedByNano: Boolean,
+    ) : VoiceReplyPhase
+
     data class Error(val message: String) : VoiceReplyPhase
 }
 
 /**
  * In-car SMS & WhatsApp messaging screen (Page 3 of [ClockCarScreen]).
  *
- * Reads incoming messages aloud over the car audio stream, lets the driver dictate replies via
- * the car's AAP microphone (or phone mic) using local on-device Gemma speech recognition, and
- * sends direct replies back to WhatsApp or SMS via Android's `RemoteInput` API.
+ * Reads incoming messages aloud over car audio, streams live speech-to-text from the car's AAP
+ * microphone (or phone mic) via Google's **ML Kit GenAI Speech Recognition API** (`MODE_ADVANCED`
+ * Gemini Nano via Android AICore, falling back to `MODE_BASIC`), cleans up filler words and
+ * punctuation locally via **ML Kit GenAI Prompt API**, and sends direct replies via `RemoteInput`.
  */
 @Composable
 internal fun MessagesPage(
@@ -77,19 +87,18 @@ internal fun MessagesPage(
 ) {
     val context = LocalContext.current
     val threads by CarMessageStore.conversations.collectAsState()
-    val gemmaStatus by GemmaSpeechRecognizer.status.collectAsState()
+    val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
     val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
 
     var channelFilter by remember { mutableStateOf<ChannelType?>(null) }
     var openThreadKey by remember { mutableStateOf<String?>(null) }
     var feedbackBanner by remember { mutableStateOf<Pair<String, Color>?>(null) }
 
-    val recorder = remember { VoiceRecorder() }
     var voicePhase by remember { mutableStateOf<VoiceReplyPhase>(VoiceReplyPhase.Idle) }
     var micLevel by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(Unit) {
-        GemmaSpeechRecognizer.ensureLoadedAsync(context)
+        GeminiNanoSpeechEngine.prepareAsync(context)
     }
 
     LaunchedEffect(feedbackBanner) {
@@ -101,7 +110,7 @@ internal fun MessagesPage(
 
     DisposableEffect(Unit) {
         onDispose {
-            recorder.cancel()
+            GeminiNanoSpeechEngine.cancelDictation()
             CarMessageSpeaker.stop()
         }
     }
@@ -112,37 +121,42 @@ internal fun MessagesPage(
     }
 
     BackHandler(enabled = openThread != null) {
-        recorder.cancel()
+        GeminiNanoSpeechEngine.cancelDictation()
         voicePhase = VoiceReplyPhase.Idle
         openThreadKey = null
     }
 
     fun startVoiceDictation() {
         CarMessageSpeaker.stop()
-        if (gemmaStatus.phase == EnginePhase.NO_MODEL) {
-            voicePhase = VoiceReplyPhase.Error(
-                "No Gemma .litertlm model loaded yet — download or import one in CarClock Auto on your phone.",
-            )
-            return
-        }
         micLevel = 0f
-        voicePhase = VoiceReplyPhase.Recording("Opening microphone…")
-        recorder.start(
+        voicePhase = VoiceReplyPhase.Streaming(
+            sourceLabel = "Opening microphone…",
+            modeLabel = speechStatus.speechMode.shortLabel,
+            liveText = "",
+        )
+        GeminiNanoSpeechEngine.startDictation(
             context = context,
+            onStarted = { sourceLabel, modeLabel ->
+                voicePhase = VoiceReplyPhase.Streaming(sourceLabel, modeLabel, "")
+            },
             onLevel = { lvl -> micLevel = lvl },
-            onStarted = { label -> voicePhase = VoiceReplyPhase.Recording(label) },
-            onComplete = { capture ->
+            onPartial = { live ->
+                val cur = voicePhase
+                if (cur is VoiceReplyPhase.Streaming) {
+                    voicePhase = cur.copy(liveText = live)
+                }
+            },
+            onCleaningUp = { raw ->
                 micLevel = 0f
-                voicePhase = VoiceReplyPhase.Transcribing
-                GemmaSpeechRecognizer.transcribeWavAsync(
-                    context = context,
-                    wavBytes = capture.wavBytes,
-                    onResult = { outcome ->
-                        voicePhase = VoiceReplyPhase.DraftReady(outcome.text, outcome.engineLabel)
-                    },
-                    onFailure = { err ->
-                        voicePhase = VoiceReplyPhase.Error(err)
-                    },
+                voicePhase = VoiceReplyPhase.Polishing(raw)
+            },
+            onResult = { res ->
+                micLevel = 0f
+                voicePhase = VoiceReplyPhase.DraftReady(
+                    text = res.text,
+                    rawText = res.rawText,
+                    engineLabel = res.engineLabel,
+                    cleanedByNano = res.cleanedByGeminiNano,
                 )
             },
             onError = { err ->
@@ -161,12 +175,12 @@ internal fun MessagesPage(
                 thread = openThread,
                 palette = palette,
                 compact = compact,
-                gemmaStatus = gemmaStatus,
+                speechStatus = speechStatus,
                 voicePhase = voicePhase,
                 micLevel = micLevel,
                 feedbackBanner = feedbackBanner,
                 onBack = {
-                    recorder.cancel()
+                    GeminiNanoSpeechEngine.cancelDictation()
                     voicePhase = VoiceReplyPhase.Idle
                     openThreadKey = null
                 },
@@ -175,7 +189,7 @@ internal fun MessagesPage(
                     feedbackBanner = "Reading aloud…" to palette.accent
                 },
                 onMarkRead = {
-                    recorder.cancel()
+                    GeminiNanoSpeechEngine.cancelDictation()
                     CarMessageSpeaker.stop()
                     CarMessageStore.markAsRead(openThread.key)
                     voicePhase = VoiceReplyPhase.Idle
@@ -183,9 +197,9 @@ internal fun MessagesPage(
                     feedbackBanner = "Marked as read" to Color(0xFF22C55E)
                 },
                 onStartVoice = { startVoiceDictation() },
-                onFinishVoice = { recorder.finishEarly() },
+                onFinishVoice = { GeminiNanoSpeechEngine.finishDictation() },
                 onCancelVoice = {
-                    recorder.cancel()
+                    GeminiNanoSpeechEngine.cancelDictation()
                     voicePhase = VoiceReplyPhase.Idle
                 },
                 onSendText = { replyText ->
@@ -204,7 +218,7 @@ internal fun MessagesPage(
                 totalCount = threads.size,
                 channelFilter = channelFilter,
                 listenerEnabled = listenerConnected || CarMediaNotificationListener.isEnabled(context),
-                gemmaStatus = gemmaStatus,
+                speechStatus = speechStatus,
                 feedbackBanner = feedbackBanner,
                 palette = palette,
                 compact = compact,
@@ -228,7 +242,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
     totalCount: Int,
     channelFilter: ChannelType?,
     listenerEnabled: Boolean,
-    gemmaStatus: GemmaSpeechRecognizer.EngineStatus,
+    speechStatus: GeminiNanoSpeechEngine.EngineStatus,
     feedbackBanner: Pair<String, Color>?,
     palette: ClockPalette,
     compact: Boolean,
@@ -254,17 +268,18 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
             }
         }
 
-        val badgeColor = when (gemmaStatus.phase) {
+        val badgeColor = when (speechStatus.phase) {
             EnginePhase.READY -> Color(0xFF22C55E)
-            EnginePhase.LOADING -> Color(0xFF38BDF8)
-            EnginePhase.NO_MODEL -> Color(0xFFF59E0B)
+            EnginePhase.PREPARING, EnginePhase.UNCHECKED -> Color(0xFF38BDF8)
+            EnginePhase.UNAVAILABLE -> Color(0xFFF59E0B)
             EnginePhase.ERROR -> Color(0xFFF87171)
         }
-        val badgeText = when (gemmaStatus.phase) {
-            EnginePhase.READY -> if (compact) "Gemma Ready" else "Gemma ASR Ready"
-            EnginePhase.LOADING -> "Loading Gemma…"
-            EnginePhase.NO_MODEL -> "Load Gemma in App"
-            EnginePhase.ERROR -> "Gemma Error"
+        val badgeText = when (speechStatus.phase) {
+            EnginePhase.READY -> speechStatus.speechMode.shortLabel
+            EnginePhase.PREPARING -> "Preparing AICore…"
+            EnginePhase.UNCHECKED -> "Checking AICore…"
+            EnginePhase.UNAVAILABLE -> "AICore Unavailable"
+            EnginePhase.ERROR -> "ASR Error"
         }
         Text(
             text = feedbackBanner?.first ?: badgeText,
@@ -314,7 +329,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
-                    text = "Incoming texts and WhatsApp chats appear automatically for hands-free reading and local Gemma voice replies.",
+                    text = "Incoming texts and WhatsApp chats appear automatically for hands-free reading and Gemini Nano voice replies.",
                     color = palette.secondaryText,
                     fontSize = 12.sp,
                     textAlign = TextAlign.Center,
@@ -335,6 +350,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .defaultMinSize(minHeight = if (compact) 54.dp else 64.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(palette.chipBg)
                         .border(1.dp, palette.border, RoundedCornerShape(14.dp))
@@ -393,7 +409,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
 
                     Box(
                         modifier = Modifier
-                            .size(if (compact) 34.dp else 40.dp)
+                            .size(if (compact) 40.dp else 44.dp)
                             .clip(CircleShape)
                             .background(palette.accent.copy(alpha = 0.2f))
                             .clickable { onReadThread(thread) },
@@ -403,7 +419,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
                             imageVector = CarIcons.VolumeUp,
                             contentDescription = "Read aloud",
                             tint = palette.accent,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(20.dp),
                         )
                     }
                 }
@@ -417,7 +433,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
     thread: ConversationThread,
     palette: ClockPalette,
     compact: Boolean,
-    gemmaStatus: GemmaSpeechRecognizer.EngineStatus,
+    speechStatus: GeminiNanoSpeechEngine.EngineStatus,
     voicePhase: VoiceReplyPhase,
     micLevel: Float,
     feedbackBanner: Pair<String, Color>?,
@@ -448,7 +464,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = feedbackBanner?.first ?: "${thread.channel.label} • ${gemmaStatus.detail}",
+                text = feedbackBanner?.first ?: "${thread.channel.label} • ${speechStatus.detail}",
                 color = feedbackBanner?.second ?: accent,
                 fontSize = 11.sp,
                 maxLines = 1,
@@ -507,7 +523,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     ActionPill(
-                        label = if (compact) "Gemma Voice Reply" else "Speak Reply (Gemma Local)",
+                        label = if (compact) "Voice Reply" else "Speak Reply (Gemini Nano)",
                         icon = CarIcons.Mic,
                         highlighted = true,
                         palette = palette,
@@ -541,7 +557,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                 }
             }
 
-            is VoiceReplyPhase.Recording -> {
+            is VoiceReplyPhase.Streaming -> {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -556,14 +572,27 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Listening on ${voicePhase.sourceLabel}…",
-                            color = Color(0xFFFCA5A5),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "Listening on ${voicePhase.sourceLabel} (${voicePhase.modeLabel})…",
+                                color = Color(0xFFFCA5A5),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (voicePhase.liveText.isNotBlank()) {
+                                Text(
+                                    text = "\"${voicePhase.liveText}\"",
+                                    color = palette.primaryText,
+                                    fontSize = if (compact) 13.sp else 15.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionPill("Finish", CarIcons.Check, true, palette, compact, onFinishVoice)
+                            ActionPill("Done", CarIcons.Check, true, palette, compact, onFinishVoice)
                             ActionPill("Cancel", CarIcons.Close, false, palette, compact, onCancelVoice)
                         }
                     }
@@ -579,7 +608,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                 }
             }
 
-            VoiceReplyPhase.Transcribing -> {
+            is VoiceReplyPhase.Polishing -> {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -590,12 +619,21 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "Transcribing voice locally with Gemma…",
-                        color = palette.accent,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text(
+                            text = "Polishing reply locally with Gemini Nano…",
+                            color = palette.accent,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            text = "\"${voicePhase.rawText}\"",
+                            color = palette.secondaryText,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     ActionPill("Cancel", CarIcons.Close, false, palette, compact, onCancelVoice)
                 }
             }
@@ -625,6 +663,9 @@ private fun androidx.compose.foundation.layout.ColumnScope.ThreadDetailView(
                             text = voicePhase.engineLabel,
                             color = Color(0xFF4ADE80),
                             fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionPill("Send", CarIcons.Send, true, palette, compact) {

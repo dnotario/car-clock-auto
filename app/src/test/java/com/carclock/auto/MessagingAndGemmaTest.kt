@@ -7,8 +7,8 @@ import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.messaging.CarMessageStore.ChannelType
 import com.carclock.auto.messaging.CarMessageStore.ConversationThread
 import com.carclock.auto.messaging.CarMessageStore.MessageLine
-import com.carclock.auto.speech.GemmaModelManager
-import com.carclock.auto.speech.GemmaSpeechRecognizer
+import com.carclock.auto.speech.GeminiNanoSpeechEngine
+import com.carclock.auto.speech.GeminiNanoSpeechEngine.SpeechMode
 import com.carclock.auto.speech.WavEncoder
 import net.prototux.aare.aap.AapLog
 import net.prototux.aare.aap.AapSession
@@ -119,26 +119,45 @@ class MessagingAndGemmaTest {
     }
 
     @Test
-    fun cleansGemmaSpeechTranscripts() {
-        assertEquals("On my way home now.", GemmaSpeechRecognizer.cleanTranscript("Transcription: \"On my way home now.\""))
-        assertEquals("See you at seven", GemmaSpeechRecognizer.cleanTranscript("  'See   you at seven'  "))
-        assertEquals("Pick up milk", GemmaSpeechRecognizer.cleanTranscript("Transcript: Pick up milk"))
+    fun buildsAndSanitizesGeminiNanoCleanupTranscripts() {
+        val prompt = GeminiNanoSpeechEngine.buildCleanupPrompt("um hey I'll be there in like five minutes")
+        assertTrue(prompt.contains("filler words"))
+        assertTrue(prompt.contains("um hey I'll be there in like five minutes"))
+
+        assertEquals(
+            "On my way home now.",
+            GeminiNanoSpeechEngine.sanitizeCleanedTranscript("Cleaned text: \"On my way home now.\"", "um on my way home now"),
+        )
+        assertEquals(
+            "See you at seven",
+            GeminiNanoSpeechEngine.sanitizeCleanedTranscript("  Reply: 'See   you at seven'  ", "see you at seven"),
+        )
+        assertEquals(
+            "raw fallback text",
+            GeminiNanoSpeechEngine.sanitizeCleanedTranscript("   ", "raw fallback text"),
+        )
+        val hallucinatedEssay = "word ".repeat(200)
+        assertEquals(
+            "On my way",
+            GeminiNanoSpeechEngine.sanitizeCleanedTranscript(hallucinatedEssay, "On my way"),
+        )
     }
 
     @Test
-    fun normalizesHuggingFaceBlobUrlsAndSanitizesModelFilenames() {
+    fun combinesStreamingSegmentsNormalizesLevelsAndLabelsModes() {
         assertEquals(
-            "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
-            GemmaModelManager.normalizeDownloadUrl(
-                "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/blob/main/gemma-4-E2B-it.litertlm",
-            ),
+            "Hey I am almost home",
+            GeminiNanoSpeechEngine.combineTranscriptSegments(listOf("Hey", "  I am  "), "almost   home "),
         )
-        assertEquals("gemma-4-E2B-it.litertlm", GemmaModelManager.safeModelFilename("../path/gemma-4-E2B-it"))
-    }
+        assertEquals("Only partial", GeminiNanoSpeechEngine.combineTranscriptSegments(emptyList(), "Only partial"))
+        assertEquals(0.05f, GeminiNanoSpeechEngine.normalizeAudioLevel(0), 0.001f)
+        assertEquals(0.50f, GeminiNanoSpeechEngine.normalizeAudioLevel(50), 0.001f)
+        assertEquals(1.0f, GeminiNanoSpeechEngine.normalizeAudioLevel(150), 0.001f)
 
-    @Test(expected = IllegalArgumentException::class)
-    fun rejectsNonHttpsModelDownloadUrls() {
-        GemmaModelManager.normalizeDownloadUrl("http://example.com/model.litertlm")
+        assertEquals("Gemini Nano ASR + Cleanup", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.ADVANCED, true))
+        assertEquals("Gemini Nano ASR (MODE_ADVANCED)", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.ADVANCED, false))
+        assertEquals("On-Device ASR + Gemini Nano Cleanup", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.BASIC, true))
+        assertEquals("On-Device ASR (MODE_BASIC)", GeminiNanoSpeechEngine.buildEngineLabel(SpeechMode.BASIC, false))
     }
 
     @Test

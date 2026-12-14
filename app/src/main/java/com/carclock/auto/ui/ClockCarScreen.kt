@@ -398,7 +398,7 @@ private fun ParkedClockView(
                     0 -> "Swipe left for Web, Media & Messages"
                     1 -> "Swipe for Clock, Media or Messages"
                     2 -> "Swipe for Web Apps or Messages"
-                    else -> "SMS & WhatsApp with Local Gemma ASR"
+                    else -> "SMS & WhatsApp with Gemini Nano ASR"
                 },
                 color = palette.secondaryText,
                 fontSize = 12.sp,
