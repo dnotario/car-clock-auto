@@ -735,7 +735,7 @@ export class TileWorld {
   }
 
   _createGroundPlane(theme) {
-    const geo = new THREE.PlaneGeometry(5400, 5400);
+    const geo = new THREE.PlaneGeometry(24000, 24000);
     geo.rotateX(-Math.PI / 2);
     this.groundMesh = new THREE.Mesh(geo, this.materials.ground);
     this.groundMesh.position.y = -0.25;
@@ -774,6 +774,8 @@ export class TileWorld {
     this.buildingRoofMat.uniforms.uOpacity.value = op;
     this.buildingWallMat.needsUpdate = true;
     this.buildingRoofMat.needsUpdate = true;
+    this._lastHideMicro = null;
+    this._lastHideTrees = null;
   }
 
   applyTheme(theme) {
@@ -889,9 +891,27 @@ export class TileWorld {
     this.waterMat.uniforms.uTime.value = elapsedSec;
   }
 
-  updateAround(lat, lon, carX, carZ) {
-    this.groundMesh.position.x = carX;
-    this.groundMesh.position.z = carZ;
+  _applyAltitudeLod(camAlt) {
+    const hideMicro = camAlt > 560;
+    const hideTrees = camAlt > 1150;
+    if (this._lastHideMicro === hideMicro && this._lastHideTrees === hideTrees) return;
+    this._lastHideMicro = hideMicro;
+    this._lastHideTrees = hideTrees;
+
+    const showVector = !this.satelliteMode;
+    this.materials.crosswalk.visible = showVector && !hideMicro;
+    this.materials.buildingShadow.visible = showVector && !hideMicro;
+    this.materials.parkPath.visible = showVector && !hideMicro;
+    this.materials.streetLamp.visible = !hideMicro;
+    this.materials.nightLampPool.visible = showVector && Boolean(this.theme.isDark) && !hideMicro;
+    this.materials.treeTrunk.visible = !hideTrees;
+    this.treeCanopyMat.visible = !hideTrees;
+  }
+
+  updateAround(lat, lon, focusX, focusZ, camAlt = 100) {
+    this.groundMesh.position.x = focusX;
+    this.groundMesh.position.z = focusZ;
+    this._applyAltitudeLod(camAlt);
 
     if (this.pendingBuilds.length > 0) {
       const next = this.pendingBuilds.shift();
@@ -903,14 +923,15 @@ export class TileWorld {
       }
     }
 
+    const activeRadius = !this.offlineOnly && camAlt > 560 ? 2 : TILE_RADIUS;
     const center = latLonToTile(lat, lon, TILE_ZOOM);
-    const centerKey = `${center.z}/${center.x}/${center.y}`;
+    const centerKey = `${center.z}/${center.x}/${center.y}/r${activeRadius}`;
     if (centerKey === this.lastCenterKey) return;
     this.lastCenterKey = centerKey;
 
     const offsets = [];
-    for (let dx = -TILE_RADIUS; dx <= TILE_RADIUS; dx++) {
-      for (let dy = -TILE_RADIUS; dy <= TILE_RADIUS; dy++) {
+    for (let dx = -activeRadius; dx <= activeRadius; dx++) {
+      for (let dy = -activeRadius; dy <= activeRadius; dy++) {
         offsets.push([dx, dy, dx * dx + dy * dy]);
       }
     }
@@ -927,7 +948,7 @@ export class TileWorld {
 
     for (const [key, entry] of this.tiles.entries()) {
       const dist = Math.max(Math.abs(entry.tx - center.x), Math.abs(entry.ty - center.y));
-      if (dist > TILE_RADIUS + 1) {
+      if (dist > activeRadius + 1) {
         this._disposeTile(entry);
         this.tiles.delete(key);
         this._roadsDirty = true;

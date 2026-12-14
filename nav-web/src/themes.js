@@ -252,7 +252,7 @@ export function createRoadTextures(theme) {
  * Clean atmospheric sky dome (sRGB color-accurate).
  */
 export function createSkyDome(theme) {
-  const geo = new THREE.SphereGeometry(2400, 32, 18);
+  const geo = new THREE.SphereGeometry(9500, 40, 24);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,

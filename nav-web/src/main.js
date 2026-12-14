@@ -47,8 +47,9 @@ const CAMERA_MODES = [
   { id: 'low', label: 'Low' },
 ];
 const SIM_SPEEDS = [1.0, 1.5, 2.5, 4.0];
-const MIN_ZOOM_SCALE = 0.38;
-const MAX_ZOOM_SCALE = 4.2;
+const MIN_ZOOM_SCALE = 0.22;
+const MAX_ZOOM_SCALE = 22.0;
+const MAX_PAN_METERS = 18000;
 const RECENTS_KEY = 'drive3d_recent_places_v1';
 
 const CAT_ICONS = {
@@ -191,6 +192,12 @@ let avatarMode = 'puck';
 let satelliteEnabled = false;
 let userZoomScale = 1.0;
 let targetZoomScale = 1.0;
+let panOffsetX = 0;
+let panOffsetZ = 0;
+let panVelX = 0;
+let panVelZ = 0;
+let userYawOffset = 0;
+let userPitchOffset = 0;
 
 // ---------- Three.js Scene Setup ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -211,7 +218,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(activeTheme.fogColor);
 scene.fog = new THREE.Fog(activeTheme.fogColor, activeTheme.fogNear, activeTheme.fogFar);
 
-const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.8, 3600);
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.8, 14000);
 const skyDome = createSkyDome(activeTheme);
 scene.add(skyDome);
 
@@ -314,20 +321,28 @@ function setUxState(nextState) {
     document.querySelectorAll('.along-cat-pill').forEach((b) => b.classList.remove('active'));
   }
 
-  // Automatic overview camera framing during Route Preview
+  // Automatic overview camera framing during Route Preview; recenter cleanly when starting navigation
   if (isPreview) {
     routeOverviewActive = true;
     btnOverview.classList.add('active');
-    userYawOffset = 0;
-    userPitchOffset = 0;
+    resetPanAndOrbit(true);
   } else if (isNav) {
     routeOverviewActive = false;
     btnOverview.classList.remove('active');
-    userYawOffset = 0;
-    userPitchOffset = 0;
+    resetPanAndOrbit(false);
   }
 
   updateRecenterVisibility();
+}
+
+function resetPanAndOrbit(resetZoom = false) {
+  panOffsetX = 0;
+  panOffsetZ = 0;
+  panVelX = 0;
+  panVelZ = 0;
+  userYawOffset = 0;
+  userPitchOffset = 0;
+  if (resetZoom) targetZoomScale = 1.0;
 }
 
 function setLayersOpen(open) {
@@ -355,7 +370,9 @@ function setDrawerOpen(open) {
 }
 
 function updateRecenterVisibility() {
+  const isPanned = Math.hypot(panOffsetX, panOffsetZ) > 8;
   const offCenter =
+    isPanned ||
     Math.abs(userYawOffset) > 0.14 ||
     Math.abs(userPitchOffset) > 0.12 ||
     (routeOverviewActive && (uxState === 'navigating' || uxState === 'along-route'));
@@ -598,11 +615,12 @@ async function teleportTo(lat, lon, label, isLiveGps = false) {
   routeRenderer.clear();
   activeStops = [];
   activeDest = null;
+  resetPanAndOrbit(true);
   nav.setPosition(lat, lon, 0, true);
   world.reset();
   satellite.reset();
-  world.updateAround(lat, lon, nav.x, nav.z);
-  satellite.updateAround(lat, lon);
+  world.updateAround(lat, lon, nav.x, nav.z, 100);
+  satellite.updateAround(lat, lon, 100);
   locationLabel.textContent = label;
   previewOriginLabel.textContent = isLiveGps ? 'Your GPS Location' : label;
   gpsDot.classList.toggle('live', isLiveGps);
@@ -1008,13 +1026,11 @@ btnLocate.addEventListener('click', (e) => {
   useMyCurrentLocation(false);
 });
 btnGpsFab.addEventListener('click', () => useMyCurrentLocation(false));
-btnZoomIn.addEventListener('click', () => zoomByFactor(0.76));
-btnZoomOut.addEventListener('click', () => zoomByFactor(1.32));
+btnZoomIn.addEventListener('click', () => zoomByFactor(0.64));
+btnZoomOut.addEventListener('click', () => zoomByFactor(1.56));
 
 btnRecenter.addEventListener('click', () => {
-  userYawOffset = 0;
-  userPitchOffset = 0;
-  targetZoomScale = 1.0;
+  resetPanAndOrbit(true);
   if (routeOverviewActive && uxState !== 'preview') {
     routeOverviewActive = false;
     btnOverview.classList.remove('active');
@@ -1059,11 +1075,12 @@ window.addEventListener('keydown', (e) => {
   } else if (k === 'v') {
     setAvatar(avatarMode === 'puck' ? 'car' : 'puck');
   } else if (e.key === '+' || e.key === '=') {
-    zoomByFactor(0.78);
+    zoomByFactor(0.68);
   } else if (e.key === '-' || e.key === '_') {
-    zoomByFactor(1.28);
+    zoomByFactor(1.48);
   } else if (e.key === '0') {
-    setZoomScale(1.0);
+    resetPanAndOrbit(true);
+    updateRecenterVisibility();
   } else if (e.key === 'Escape') {
     if (layersOpen) setLayersOpen(false);
     else if (uxState === 'along-route') setUxState(returnStateFromAlong);
@@ -1080,49 +1097,140 @@ window.addEventListener('keyup', (e) => {
   else if (e.key === ' ') nav.keys.brake = false;
 });
 
-// ---------- Mouse Wheel Zoom, Pinch-to-Zoom, Drag Orbit & Tap-to-Drop-Pin ----------
+// ---------- Apple / Google Maps Touch & Mouse Gestures (Pan, Pinch-Zoom, Rotate, Tilt, Double-Tap) ----------
 let isDragging = false;
+let dragMode = 'pan'; // 'pan' (1-finger / left-drag) | 'orbit' (right-drag / shift-drag)
 let dragMoved = 0;
 let lastPtrX = 0;
 let lastPtrY = 0;
-let userYawOffset = 0;
-let userPitchOffset = 0;
+let lastMoveTs = 0;
 const activePointers = new Map();
 let lastPinchDist = null;
+let lastPinchAngle = null;
+let lastPinchMid = null;
 let wasPinching = false;
 
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
+function screenToGroundXZ(clientX, clientY) {
+  const ndc = new THREE.Vector2(
+    (clientX / window.innerWidth) * 2 - 1,
+    -(clientY / window.innerHeight) * 2 + 1
+  );
+  raycaster.setFromCamera(ndc, camera);
+  const hit = new THREE.Vector3();
+  if (!raycaster.ray.intersectPlane(groundPlane, hit)) return null;
+  // Guard against shallow horizon rays projecting kilometers off-screen
+  if (Math.hypot(hit.x - camLook.x, hit.z - camLook.z) > Math.max(2500, camPos.y * 14)) return null;
+  return hit;
+}
+
+function clampPanOffsets() {
+  const r = Math.hypot(panOffsetX, panOffsetZ);
+  if (r > MAX_PAN_METERS) {
+    const s = MAX_PAN_METERS / r;
+    panOffsetX *= s;
+    panOffsetZ *= s;
+    panVelX = 0;
+    panVelZ = 0;
+  }
+}
+
+function panByScreenDelta(prevX, prevY, currX, currY, dtSec) {
+  const g0 = screenToGroundXZ(prevX, prevY);
+  const g1 = screenToGroundXZ(currX, currY);
+  let dX = 0;
+  let dZ = 0;
+
+  if (g0 && g1) {
+    dX = g0.x - g1.x;
+    dZ = g0.z - g1.z;
+    // Cap per-event jump for oblique sky-edge drags
+    const maxStep = Math.max(28, camPos.y * 0.45);
+    const stepLen = Math.hypot(dX, dZ);
+    if (stepLen > maxStep) {
+      dX *= maxStep / stepLen;
+      dZ *= maxStep / stepLen;
+    }
+  } else {
+    // Fallback screen-aligned pan when dragging near the horizon
+    const heading = nav.heading + userYawOffset;
+    const rightX = Math.cos(heading);
+    const rightZ = Math.sin(heading);
+    const fwdX = Math.sin(heading);
+    const fwdZ = -Math.cos(heading);
+    const metersPerPx = Math.max(0.25, camPos.y * 0.0024);
+    const sx = -(currX - prevX) * metersPerPx;
+    const sy = (currY - prevY) * metersPerPx;
+    dX = rightX * sx + fwdX * sy;
+    dZ = rightZ * sx + fwdZ * sy;
+  }
+
+  panOffsetX += dX;
+  panOffsetZ += dZ;
+  clampPanOffsets();
+
+  if (dtSec > 0.002) {
+    const instVx = dX / dtSec;
+    const instVz = dZ / dtSec;
+    panVelX = panVelX * 0.45 + instVx * 0.55;
+    panVelZ = panVelZ * 0.45 + instVz * 0.55;
+  }
+  updateRecenterVisibility();
+}
+
+renderer.domElement.addEventListener('contextmenu', (e) => e.preventDefault());
+
 renderer.domElement.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
-    const clamped = Math.max(-180, Math.min(180, e.deltaY));
-    zoomByFactor(Math.exp(clamped * 0.0014));
+    const clamped = Math.max(-220, Math.min(220, e.deltaY));
+    zoomByFactor(Math.exp(clamped * 0.0018));
   },
   { passive: false }
 );
 
-function getPinchDistance() {
+renderer.domElement.addEventListener('dblclick', (e) => {
+  e.preventDefault();
+  zoomByFactor(0.56);
+});
+
+function getPinchState() {
   const pts = Array.from(activePointers.values());
   if (pts.length < 2) return null;
-  return Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+  const dx = pts[1].x - pts[0].x;
+  const dy = pts[1].y - pts[0].y;
+  return {
+    dist: Math.hypot(dx, dy),
+    angle: Math.atan2(dy, dx),
+    midX: (pts[0].x + pts[1].x) * 0.5,
+    midY: (pts[0].y + pts[1].y) * 0.5,
+  };
 }
 
 renderer.domElement.addEventListener('pointerdown', (e) => {
   activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  panVelX = 0;
+  panVelZ = 0;
+
   if (activePointers.size === 2) {
-    lastPinchDist = getPinchDistance();
+    const ps = getPinchState();
+    lastPinchDist = ps.dist;
+    lastPinchAngle = ps.angle;
+    lastPinchMid = { x: ps.midX, y: ps.midY };
     wasPinching = true;
     isDragging = false;
     return;
   }
   isDragging = true;
+  dragMode = e.button === 2 || e.shiftKey ? 'orbit' : 'pan';
   dragMoved = 0;
   wasPinching = false;
   lastPtrX = e.clientX;
   lastPtrY = e.clientY;
+  lastMoveTs = performance.now();
 });
 
 window.addEventListener('pointermove', (e) => {
@@ -1130,38 +1238,71 @@ window.addEventListener('pointermove', (e) => {
     activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   }
   if (activePointers.size >= 2) {
-    const dist = getPinchDistance();
-    if (dist && lastPinchDist && dist > 10) zoomByFactor(lastPinchDist / dist);
-    lastPinchDist = dist;
+    const ps = getPinchState();
+    if (ps && lastPinchDist && ps.dist > 10) {
+      zoomByFactor(lastPinchDist / ps.dist);
+    }
+    if (ps && lastPinchAngle !== null) {
+      let dAng = ps.angle - lastPinchAngle;
+      if (dAng > Math.PI) dAng -= Math.PI * 2;
+      if (dAng < -Math.PI) dAng += Math.PI * 2;
+      if (Math.abs(dAng) < 0.45) {
+        userYawOffset -= dAng;
+      }
+    }
+    if (ps && lastPinchMid) {
+      panByScreenDelta(lastPinchMid.x, lastPinchMid.y, ps.midX, ps.midY, 0);
+    }
+    if (ps) {
+      lastPinchDist = ps.dist;
+      lastPinchAngle = ps.angle;
+      lastPinchMid = { x: ps.midX, y: ps.midY };
+    }
+    updateRecenterVisibility();
     return;
   }
   if (!isDragging) return;
+  const now = performance.now();
+  const dtSec = Math.max(0.008, (now - lastMoveTs) / 1000);
+  lastMoveTs = now;
+
   const dx = e.clientX - lastPtrX;
   const dy = e.clientY - lastPtrY;
+  dragMoved += Math.hypot(dx, dy);
+
+  if (dragMode === 'orbit') {
+    userYawOffset -= dx * 0.0055;
+    userPitchOffset = Math.max(-0.25, Math.min(0.85, userPitchOffset + dy * 0.0045));
+    updateRecenterVisibility();
+  } else {
+    panByScreenDelta(lastPtrX, lastPtrY, e.clientX, e.clientY, dtSec);
+  }
+
   lastPtrX = e.clientX;
   lastPtrY = e.clientY;
-  dragMoved += Math.hypot(dx, dy);
-  userYawOffset -= dx * 0.0055;
-  userPitchOffset = Math.max(-0.2, Math.min(0.65, userPitchOffset + dy * 0.004));
-  updateRecenterVisibility();
 });
 
 function handlePointerEnd(e) {
   activePointers.delete(e.pointerId);
-  if (activePointers.size < 2) lastPinchDist = null;
+  if (activePointers.size < 2) {
+    lastPinchDist = null;
+    lastPinchAngle = null;
+    lastPinchMid = null;
+  }
   if (!isDragging) return;
   isDragging = false;
 
+  // Discard flick velocity if pointer paused before release
+  if (performance.now() - lastMoveTs > 90) {
+    panVelX = 0;
+    panVelZ = 0;
+  }
+
   if (!wasPinching && dragMoved < 6 && e.target === renderer.domElement && uxState === 'explore') {
-    const ndc = new THREE.Vector2(
-      (e.clientX / window.innerWidth) * 2 - 1,
-      -(e.clientY / window.innerHeight) * 2 + 1
-    );
-    raycaster.setFromCamera(ndc, camera);
-    const hit = new THREE.Vector3();
-    if (raycaster.ray.intersectPlane(groundPlane, hit)) {
+    const hit = screenToGroundXZ(e.clientX, e.clientY);
+    if (hit) {
       const dist = Math.hypot(hit.x - nav.x, hit.z - nav.z);
-      if (dist > 25 && dist < 3500) {
+      if (dist > 25 && dist < MAX_PAN_METERS) {
         const { lat, lon } = projection.xzToLatLon(hit.x, hit.z);
         previewRouteTo(lat, lon, 'Dropped Pin', `${lat.toFixed(4)}, ${lon.toFixed(4)}`);
       }
@@ -1172,12 +1313,31 @@ function handlePointerEnd(e) {
 window.addEventListener('pointerup', handlePointerEnd);
 window.addEventListener('pointercancel', handlePointerEnd);
 
-// ---------- Apple / Google Maps 3D Camera (Chase + Route Overview) ----------
+// ---------- Apple / Google Maps 3D Camera (Pan + Extended Zoom + Chase + Route Overview) ----------
 const camPos = new THREE.Vector3(0, 38, 44);
 const camLook = new THREE.Vector3(0, 0, -45);
 
 function updateCamera(dt, snap = false) {
-  if (!isDragging && Math.abs(nav.speedMps) > 1.0 && !routeOverviewActive) {
+  // Apply smooth coasting inertia after a pan flick
+  if (!isDragging && activePointers.size === 0) {
+    if (Math.hypot(panVelX, panVelZ) > 0.5) {
+      panOffsetX += panVelX * dt;
+      panOffsetZ += panVelZ * dt;
+      clampPanOffsets();
+      const decay = Math.pow(0.04, dt);
+      panVelX *= decay;
+      panVelZ *= decay;
+      updateRecenterVisibility();
+    } else {
+      panVelX = 0;
+      panVelZ = 0;
+    }
+  }
+
+  const isPanned = Math.hypot(panOffsetX, panOffsetZ) > 4;
+
+  // Only gently auto-align yaw/pitch while driving if the user has NOT panned away to inspect the map
+  if (!isDragging && !isPanned && Math.abs(nav.speedMps) > 1.0 && !routeOverviewActive) {
     userYawOffset *= Math.pow(0.22, dt);
     userPitchOffset *= Math.pow(0.22, dt);
     if (Math.abs(userYawOffset) < 0.02 && Math.abs(userPitchOffset) < 0.02) {
@@ -1187,7 +1347,7 @@ function updateCamera(dt, snap = false) {
 
   userZoomScale = snap
     ? targetZoomScale
-    : userZoomScale + (targetZoomScale - userZoomScale) * Math.min(1, dt * 8.5);
+    : userZoomScale + (targetZoomScale - userZoomScale) * Math.min(1, dt * 9.5);
   const zScale = userZoomScale;
 
   const desiredPos = new THREE.Vector3();
@@ -1195,7 +1355,7 @@ function updateCamera(dt, snap = false) {
   let targetFov = 48;
 
   if (routeOverviewActive && nav.route && nav.route.points.length >= 2) {
-    // Exact trigonometric FOV framing so origin, entire blue route & destination pin fit cleanly above bottom sheet
+    // Exact trigonometric FOV framing (plus user pan & zoom overrides!)
     let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
     for (const p of nav.route.points) {
       if (p.x < minX) minX = p.x;
@@ -1203,22 +1363,18 @@ function updateCamera(dt, snap = false) {
       if (p.z < minZ) minZ = p.z;
       if (p.z > maxZ) maxZ = p.z;
     }
-    const cx = (minX + maxX) * 0.5;
-    const cz = (minZ + maxZ) * 0.5;
+    const cx = (minX + maxX) * 0.5 + panOffsetX;
+    const cz = (minZ + maxZ) * 0.5 + panOffsetZ;
     const spanX = Math.max(180, maxX - minX);
     const spanZ = Math.max(220, maxZ - minZ);
     const halfTanV = Math.tan((46 * Math.PI) / 360);
     const altZ = (spanZ * 1.72) / (2 * halfTanV);
     const altX = (spanX * 1.48) / (2 * halfTanV * Math.max(0.45, camera.aspect));
-    const alt = Math.min(2500, Math.max(260, altZ, altX) * zScale);
-    const back = alt * 0.24;
+    const alt = Math.min(4800, Math.max(120, Math.max(260, altZ, altX) * zScale));
+    const back = alt * (0.24 + userPitchOffset * 0.25);
     desiredPos.set(cx + Math.sin(userYawOffset) * back, alt, cz + Math.cos(userYawOffset) * back + spanZ * 0.14);
     desiredLook.set(cx, 0, cz + spanZ * 0.12);
     targetFov = 46;
-    const fogMult = Math.max(3.2, alt / 95);
-    scene.fog.near = activeTheme.fogNear * fogMult;
-    scene.fog.far = activeTheme.fogFar * fogMult;
-    world.setFogRange(scene.fog.near, scene.fog.far);
   } else {
     const mode = CAMERA_MODES[cameraModeIdx].id;
     const heading = nav.heading + userYawOffset;
@@ -1227,45 +1383,54 @@ function updateCamera(dt, snap = false) {
     const speedRatio = Math.min(1, Math.abs(nav.speedMps) / 28);
     const isIdleExplore = !nav.route && (uxState === 'explore' || uxState === 'search');
 
-    const fogBoost = Math.max(1.0, zScale * (isIdleExplore ? 1.35 : 0.92));
-    scene.fog.near = activeTheme.fogNear * fogBoost;
-    scene.fog.far = activeTheme.fogFar * fogBoost;
-    world.setFogRange(scene.fog.near, scene.fog.far);
+    const anchorX = nav.x + panOffsetX;
+    const anchorZ = nav.z + panOffsetZ;
 
     if (isIdleExplore && mode === 'chase') {
-      // Apple/Google Maps Explore mode: elevated 3D neighborhood vista so surrounding streets & blocks breathe cleanly
-      const backDist = 66 * zScale;
-      const height = (96 + userPitchOffset * 40) * zScale;
-      const lookAhead = 14 * zScale;
-      desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-      desiredLook.set(nav.x + fwdX * lookAhead, 0, nav.z + fwdZ * lookAhead);
+      // Apple/Google Maps Explore mode: seamlessly scales from close street view (22m) to metro overview (2.4km)
+      const height = Math.min(3600, (96 + userPitchOffset * 55) * zScale);
+      // Gradually tilt more top-down as user zooms way out so wide regional views read like a crisp map
+      const pitchRatio = Math.max(0.22, 0.68 - Math.min(0.46, Math.log2(Math.max(1, zScale)) * 0.14));
+      const backDist = height * pitchRatio;
+      const lookAhead = zScale > 2.5 ? 0 : 14 * Math.min(1.4, zScale);
+      desiredPos.set(anchorX - fwdX * backDist, height, anchorZ - fwdZ * backDist);
+      desiredLook.set(anchorX + fwdX * lookAhead, 0, anchorZ + fwdZ * lookAhead);
       targetFov = 46;
     } else if (mode === 'chase') {
-      // Active driving 3D follow: keeps GPS puck cleanly positioned above the bottom arrival pill
-      const backDist = (36 + speedRatio * 10) * zScale;
-      const height = (30 + speedRatio * 6 + userPitchOffset * 28) * zScale;
-      const lookAhead = (29 + speedRatio * 14) * Math.min(2.0, 0.58 + 0.42 * zScale);
-      desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-      desiredLook.set(nav.x + fwdX * lookAhead, 2.0, nav.z + fwdZ * lookAhead);
+      // Active driving 3D follow with wide zoom-out support (lifts cleanly from 12m close-up to 2.2km regional view)
+      const height = Math.min(3400, (30 + speedRatio * 6 + userPitchOffset * 34) * Math.pow(zScale, 1.15));
+      const pitchRatio = Math.max(0.28, 1.18 - Math.min(0.88, Math.log2(Math.max(1, zScale)) * 0.28));
+      const backDist = height * pitchRatio;
+      const lookAhead = isPanned ? 0 : (29 + speedRatio * 14) * Math.min(2.0, 0.58 + 0.42 * Math.min(zScale, 2.5));
+      desiredPos.set(anchorX - fwdX * backDist, height, anchorZ - fwdZ * backDist);
+      desiredLook.set(anchorX + fwdX * lookAhead, zScale > 3 ? 0 : 2.0, anchorZ + fwdZ * lookAhead);
       targetFov = 47 + speedRatio * 4;
     } else if (mode === 'drone') {
-      const height = 175 * zScale;
-      desiredPos.set(nav.x - fwdX * 14 * zScale, height, nav.z - fwdZ * 14 * zScale);
-      desiredLook.set(nav.x + fwdX * 12 * zScale, 0, nav.z + fwdZ * 12 * zScale);
+      const height = Math.min(4400, 175 * zScale);
+      const tiltBack = Math.min(height * 0.12, 60);
+      desiredPos.set(anchorX - fwdX * tiltBack, height, anchorZ - fwdZ * tiltBack);
+      desiredLook.set(anchorX, 0, anchorZ);
       targetFov = 48;
     } else {
-      const backDist = 18.5 * zScale;
-      const height = (10.2 + userPitchOffset * 12) * zScale;
-      const lookAhead = 30 * Math.min(2.0, 0.6 + 0.4 * zScale);
-      desiredPos.set(nav.x - fwdX * backDist, height, nav.z - fwdZ * backDist);
-      desiredLook.set(nav.x + fwdX * lookAhead, 2, nav.z + fwdZ * lookAhead);
+      const height = Math.min(2800, (10.2 + userPitchOffset * 16) * Math.pow(zScale, 1.25));
+      const backDist = Math.min(height * 1.75, 18.5 * Math.pow(zScale, 1.15));
+      const lookAhead = isPanned ? 0 : 30 * Math.min(2.0, 0.6 + 0.4 * Math.min(zScale, 2.2));
+      desiredPos.set(anchorX - fwdX * backDist, height, anchorZ - fwdZ * backDist);
+      desiredLook.set(anchorX + fwdX * lookAhead, zScale > 3 ? 0 : 2, anchorZ + fwdZ * lookAhead);
       targetFov = 55;
     }
   }
 
-  const lerpFactor = snap ? 1 : Math.min(1, dt * 6.0);
+  // Dynamically expand fog with camera altitude so zoomed-out city/metro vistas stay sharp & readable
+  const fogScale = Math.max(1.0, desiredPos.y / 88);
+  scene.fog.near = activeTheme.fogNear * fogScale;
+  scene.fog.far = activeTheme.fogFar * Math.max(fogScale, desiredPos.y / 65);
+  world.setFogRange(scene.fog.near, scene.fog.far);
+
+  // Use tighter lerp while actively dragging/panning so the map feels 1:1 glued to the finger
+  const lerpFactor = snap ? 1 : isDragging || activePointers.size >= 2 ? 0.58 : Math.min(1, dt * 7.5);
   camPos.lerp(desiredPos, lerpFactor);
-  camLook.lerp(desiredLook, snap ? 1 : Math.min(1, dt * 8.0));
+  camLook.lerp(desiredLook, snap ? 1 : isDragging || activePointers.size >= 2 ? 0.65 : Math.min(1, dt * 9.0));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 
@@ -1372,22 +1537,27 @@ function animate(now) {
 
   const hud = nav.update(dt);
 
-  skyDome.position.set(nav.x, 0, nav.z);
-  world.update(elapsedSec);
-
-  sunLight.position.set(nav.x + activeTheme.sunPos[0], activeTheme.sunPos[1], nav.z + activeTheme.sunPos[2]);
-  sunLight.target.position.set(nav.x, 0, nav.z);
-
-  world.updateAround(nav.lat, nav.lon, nav.x, nav.z);
-  satellite.updateAround(nav.lat, nav.lon);
-
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
   routeRenderer.update(elapsedSec, nav.routeProgressDist);
   updateCamera(dt, firstCameraSnap);
   firstCameraSnap = false;
 
+  const focusX = nav.x + panOffsetX;
+  const focusZ = nav.z + panOffsetZ;
+  const focusLL = projection.xzToLatLon(focusX, focusZ);
+  const camAlt = camPos.y;
+
+  skyDome.position.set(camPos.x, 0, camPos.z);
+  world.update(elapsedSec);
+
+  sunLight.position.set(focusX + activeTheme.sunPos[0], activeTheme.sunPos[1], focusZ + activeTheme.sunPos[2]);
+  sunLight.target.position.set(focusX, 0, focusZ);
+
+  world.updateAround(focusLL.lat, focusLL.lon, focusX, focusZ, camAlt);
+  satellite.updateAround(focusLL.lat, focusLL.lon, camAlt);
+
   renderer.render(scene, camera);
-  labelOverlay.render(camera, world.getStreetLabels(), nav.x, nav.z, activeTheme, nav.route);
+  labelOverlay.render(camera, world.getStreetLabels(), focusX, focusZ, activeTheme, nav.route);
 
   // Speedometer: cleanly shown during active driving or whenever moving
   const mph = Math.round(hud.speedMps * 2.23694);
@@ -1451,6 +1621,16 @@ async function boot() {
   if (snapshotMode) {
     if (snapshotMode === 'ux-explore') {
       setUxState('explore');
+      firstCameraSnap = true;
+      return;
+    }
+    if (snapshotMode === 'ux-panzoom') {
+      setUxState('explore');
+      targetZoomScale = 9.0;
+      userZoomScale = 9.0;
+      panOffsetX = 340;
+      panOffsetZ = -260;
+      updateRecenterVisibility();
       firstCameraSnap = true;
       return;
     }

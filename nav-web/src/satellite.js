@@ -12,9 +12,10 @@ import { latLonToTile, tilePointToLatLon } from './geo.js';
  * valid lower-zoom imagery underneath shines through seamlessly.
  */
 const LOD_TIERS = [
-  { z: 16, radius: 3, y: 0.014, order: 0, minBytes: 1200 },
-  { z: 18, radius: 3, y: 0.032, order: 1, minBytes: 2800 },
-  { z: 19, radius: 3, y: 0.048, order: 2, minBytes: 3000 },
+  { z: 14, radius: 3, y: 0.005, order: 0, minBytes: 1000, maxAlt: Infinity },
+  { z: 16, radius: 3, y: 0.016, order: 1, minBytes: 1200, maxAlt: 3200 },
+  { z: 18, radius: 3, y: 0.032, order: 2, minBytes: 2800, maxAlt: 950 },
+  { z: 19, radius: 3, y: 0.048, order: 3, minBytes: 3000, maxAlt: 420 },
 ];
 
 export class SatelliteLayer {
@@ -58,10 +59,11 @@ export class SatelliteLayer {
     }
   }
 
-  updateAround(lat, lon) {
+  updateAround(lat, lon, camAlt = 100) {
     if (!this.enabled) return;
 
     for (const tier of LOD_TIERS) {
+      if (camAlt > tier.maxAlt) continue;
       const center = latLonToTile(lat, lon, tier.z);
       const centerKey = `${tier.z}/${center.x}/${center.y}`;
       if (centerKey === this.lastCenterKeys.get(tier.z)) continue;
