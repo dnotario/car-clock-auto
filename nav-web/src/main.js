@@ -1523,11 +1523,16 @@ window.NavBridge = {
   },
 };
 
-window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
+function syncViewportSize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (w <= 0 || h <= 0) return;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-});
+  renderer.setSize(w, h);
+}
+
+window.addEventListener('resize', syncViewportSize);
 
 // ---------- Render Loop ----------
 let lastTime = performance.now();
@@ -1540,6 +1545,7 @@ let renderPaused = false;
 window.__setPaused = (paused) => {
   renderPaused = Boolean(paused);
   if (!renderPaused) {
+    syncViewportSize();
     lastTime = performance.now();
     requestAnimationFrame(animate);
   }

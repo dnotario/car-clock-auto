@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -211,7 +213,7 @@ private fun ClockCarScreenContent(
                     compact = compact,
                     wideHeader = wideHeader,
                     onSelectPage = { target ->
-                        scope.launch { pagerState.animateScrollToPage(target) }
+                        scope.launch { pagerState.scrollToPage(target) }
                     },
                     onVoiceSearch = { navVoiceTriggerToken++ },
                     onExitToCar = onExitToCar,
@@ -267,7 +269,7 @@ private fun ClockCarScreenContent(
                         onToggle24Hour = { use24Hour = !use24Hour },
                         onToggleSeconds = { showSeconds = !showSeconds },
                         onSelectPage = { target ->
-                            scope.launch { pagerState.animateScrollToPage(target) }
+                            scope.launch { pagerState.scrollToPage(target) }
                         },
                     )
                 }
@@ -282,7 +284,7 @@ private fun ClockCarScreenContent(
                         palette = palette,
                         compact = compact,
                         onVoiceListeningChanged = { listening -> navVoiceListening = listening },
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = if (navActive) Modifier.fillMaxSize() else Modifier.size(0.dp),
                     )
                 }
             }
@@ -316,7 +318,7 @@ private fun ParkedTopBar(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -343,13 +345,18 @@ private fun ParkedTopBar(
             }
         }
 
-        CarPageSwitcher(
-            currentPage = pagerState.currentPage,
-            unreadCount = unreadCount,
-            palette = palette,
-            compact = compact,
-            onSelectPage = onSelectPage,
-        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center,
+        ) {
+            CarPageSwitcher(
+                currentPage = pagerState.currentPage,
+                unreadCount = unreadCount,
+                palette = palette,
+                compact = compact,
+                onSelectPage = onSelectPage,
+            )
+        }
 
         Row(
             horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp),
@@ -622,6 +629,7 @@ private fun CarPageSwitcher(
             .clip(CircleShape)
             .background(palette.chipBg)
             .border(1.25.dp, palette.border, CircleShape)
+            .horizontalScroll(rememberScrollState())
             .padding(if (compact) 3.dp else 4.dp),
         horizontalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 4.dp),
         verticalAlignment = Alignment.CenterVertically,

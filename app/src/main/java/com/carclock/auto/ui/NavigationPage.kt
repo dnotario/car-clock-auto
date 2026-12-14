@@ -227,13 +227,16 @@ internal fun NavigationPage(
     // Pause WebGL rendering when off-tab so Clock/Media/Msgs stay effortless with 0% background GPU burn
     LaunchedEffect(active, pageReady, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
-        if (pageReady) {
-            wv.evaluateJavascript("window.NavBridge&&window.NavBridge.setPaused(${!active});", null)
-        }
         if (active) {
             wv.onResume()
             wv.resumeTimers()
+            if (pageReady) {
+                wv.evaluateJavascript("window.NavBridge&&window.NavBridge.setPaused(false);", null)
+            }
         } else {
+            if (pageReady) {
+                wv.evaluateJavascript("window.NavBridge&&window.NavBridge.setPaused(true);", null)
+            }
             wv.onPause()
         }
     }
@@ -299,7 +302,12 @@ internal fun NavigationPage(
         }
     }
 
-    val containerMod = if (roundedCorners) {
+    // When off-tab (Clock, Web, Media, Messages, or Driving Park Gate), collapse to 0dp with NO
+    // opaque background so the WebView stays mounted (preserving active routes) without covering
+    // or intercepting touches on sibling tabs.
+    val containerMod = if (!active) {
+        Modifier.size(0.dp)
+    } else if (roundedCorners) {
         modifier
             .clip(RoundedCornerShape(16.dp))
             .background(if (nightMode) Color(0xFF0A101E) else Color(0xFFE5EDF5))
@@ -309,11 +317,21 @@ internal fun NavigationPage(
 
     Box(modifier = containerMod) {
         AndroidView(
-            modifier = Modifier.fillMaxSize(),
+            modifier = if (active) Modifier.fillMaxSize() else Modifier.size(0.dp),
             update = { wv ->
                 val targetVis = if (active) View.VISIBLE else View.GONE
                 if (wv.visibility != targetVis) {
                     wv.visibility = targetVis
+                }
+                wv.isEnabled = active
+                wv.isClickable = active
+                wv.isFocusable = active
+                wv.isFocusableInTouchMode = active
+                if (!active && wv.hasFocus()) {
+                    wv.clearFocus()
+                }
+                if (active) {
+                    wv.requestLayout()
                 }
             },
             factory = { ctx ->
