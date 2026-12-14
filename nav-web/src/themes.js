@@ -252,9 +252,10 @@ export function createRoadTextures(theme) {
  * Clean atmospheric sky dome (sRGB color-accurate).
  */
 export function createSkyDome(theme) {
-  const geo = new THREE.SphereGeometry(9500, 40, 24);
+  const geo = new THREE.SphereGeometry(2000, 40, 24);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
+    depthTest: false,
     depthWrite: false,
     uniforms: {
       uTopColor: { value: new THREE.Color(theme.skyTop) },
@@ -295,7 +296,8 @@ export function createSkyDome(theme) {
     `,
   });
   const mesh = new THREE.Mesh(geo, mat);
-  mesh.renderOrder = -10;
+  mesh.renderOrder = -200;
+  mesh.frustumCulled = false;
   return mesh;
 }
 
@@ -579,6 +581,7 @@ export function createTreeCanopyMaterial(theme) {
  */
 export function createWaterMaterial(theme) {
   return new THREE.ShaderMaterial({
+    depthWrite: false,
     uniforms: {
       uTime: { value: 0 },
       uDeep: { value: new THREE.Color(theme.waterDeep) },
@@ -648,6 +651,7 @@ export function createWaterMaterial(theme) {
  */
 export function createParkMaterial(theme) {
   return new THREE.ShaderMaterial({
+    depthWrite: false,
     uniforms: {
       uParkColor: { value: new THREE.Color(theme.parkColor) },
       uFogColor: { value: new THREE.Color(theme.fogColor) },

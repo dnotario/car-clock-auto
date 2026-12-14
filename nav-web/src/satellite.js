@@ -12,10 +12,10 @@ import { latLonToTile, tilePointToLatLon } from './geo.js';
  * valid lower-zoom imagery underneath shines through seamlessly.
  */
 const LOD_TIERS = [
-  { z: 14, radius: 3, y: 0.005, order: 0, minBytes: 1000, maxAlt: Infinity },
-  { z: 16, radius: 3, y: 0.016, order: 1, minBytes: 1200, maxAlt: 3200 },
-  { z: 18, radius: 3, y: 0.032, order: 2, minBytes: 2800, maxAlt: 950 },
-  { z: 19, radius: 3, y: 0.048, order: 3, minBytes: 3000, maxAlt: 420 },
+  { z: 14, radius: 3, renderOrder: -90, minBytes: 1000, maxAlt: Infinity },
+  { z: 16, radius: 3, renderOrder: -88, minBytes: 1200, maxAlt: 3200 },
+  { z: 18, radius: 3, renderOrder: -86, minBytes: 2800, maxAlt: 950 },
+  { z: 19, radius: 2, renderOrder: -84, minBytes: 3000, maxAlt: 420 },
 ];
 
 export class SatelliteLayer {
@@ -26,6 +26,14 @@ export class SatelliteLayer {
     this.group = new THREE.Group();
     this.group.visible = false;
     this.scene.add(this.group);
+
+    // One dedicated group per zoom tier so stale high-zoom tiles hide cleanly when zooming out
+    this.tierGroups = new Map();
+    for (const tier of LOD_TIERS) {
+      const g = new THREE.Group();
+      this.group.add(g);
+      this.tierGroups.set(tier.z, g);
+    }
 
     this.enabled = false;
     this.tiles = new Map();
@@ -51,7 +59,8 @@ export class SatelliteLayer {
   _disposeEntry(entry) {
     if (entry.abortController) entry.abortController.abort();
     if (entry.mesh) {
-      this.group.remove(entry.mesh);
+      const parent = this.tierGroups.get(entry.z) || this.group;
+      parent.remove(entry.mesh);
       entry.mesh.geometry.dispose();
       entry.mesh.material.map?.dispose();
       entry.mesh.material.dispose();
@@ -63,7 +72,11 @@ export class SatelliteLayer {
     if (!this.enabled) return;
 
     for (const tier of LOD_TIERS) {
-      if (camAlt > tier.maxAlt) continue;
+      const active = camAlt <= tier.maxAlt;
+      const tierGroup = this.tierGroups.get(tier.z);
+      if (tierGroup) tierGroup.visible = active;
+      if (!active) continue;
+
       const center = latLonToTile(lat, lon, tier.z);
       const centerKey = `${tier.z}/${center.x}/${center.y}`;
       if (centerKey === this.lastCenterKeys.get(tier.z)) continue;
@@ -141,8 +154,8 @@ export class SatelliteLayer {
       tex.anisotropy = this.maxAnisotropy;
       tex.needsUpdate = true;
 
-      // Tiny seam overlap prevents hairline subpixel gaps between adjacent satellite tiles
-      const overlap = tier.z >= 18 ? 0.12 : 0.35;
+      // Tiny seam overlap prevents hairline subpixel cracks between adjacent satellite tiles
+      const overlap = tier.z >= 18 ? 0.06 : 0.16;
       const geo = new THREE.PlaneGeometry(width + overlap, height + overlap);
       geo.rotateX(-Math.PI / 2);
       // With tex.flipY = false, image row 0 (North) is v=0 and row H-1 (South) is v=1.
@@ -153,17 +166,18 @@ export class SatelliteLayer {
       }
       uvAttr.needsUpdate = true;
 
+      // depthWrite:false + strict monotonic per-tier renderOrder (-90 -> -88 -> -86 -> -84) guarantees
+      // zero z-fighting between LOD tiers, adjacent tile overlaps, or 3D routes/buildings above.
       const mat = new THREE.MeshBasicMaterial({
         map: tex,
         toneMapped: false,
-        polygonOffset: true,
-        polygonOffsetFactor: -tier.order * 2,
-        polygonOffsetUnits: -tier.order * 2,
+        depthWrite: false,
       });
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.position.set(cx, tier.y, cz);
-      mesh.renderOrder = tier.order;
-      this.group.add(mesh);
+      mesh.position.set(cx, 0.0, cz);
+      mesh.renderOrder = tier.renderOrder;
+      const parent = this.tierGroups.get(tier.z) || this.group;
+      parent.add(mesh);
       entry.mesh = mesh;
     } catch {
       // Silently ignore aborted or offline aerial tiles

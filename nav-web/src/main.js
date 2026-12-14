@@ -223,7 +223,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(activeTheme.fogColor);
 scene.fog = new THREE.Fog(activeTheme.fogColor, activeTheme.fogNear, activeTheme.fogFar);
 
-const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.8, 14000);
+const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 3.5, 14000);
 const skyDome = createSkyDome(activeTheme);
 scene.add(skyDome);
 
@@ -1557,6 +1557,18 @@ function animate(now) {
 
   sunLight.position.set(focusX + activeTheme.sunPos[0], activeTheme.sunPos[1], focusZ + activeTheme.sunPos[2]);
   sunLight.target.position.set(focusX, 0, focusZ);
+
+  // Dynamically tighten frustum near/far with camera altitude for 14x–60x higher depth-buffer precision
+  const desiredNear = Math.max(3.0, Math.min(80, camAlt * 0.08));
+  const desiredFar = Math.max(4500, camAlt * 18 + 3000);
+  if (
+    Math.abs(camera.near - desiredNear) / camera.near > 0.06 ||
+    Math.abs(camera.far - desiredFar) / camera.far > 0.06
+  ) {
+    camera.near = desiredNear;
+    camera.far = desiredFar;
+    camera.updateProjectionMatrix();
+  }
 
   world.updateAround(focusLL.lat, focusLL.lon, focusX, focusZ, camAlt, camPos.x, camPos.z);
   satellite.updateAround(focusLL.lat, focusLL.lon, camAlt);

@@ -688,18 +688,18 @@ export class TileWorld {
     lpctx.fillRect(0, 0, 128, 128);
 
     this.materials = {
-      ground: new THREE.MeshBasicMaterial({ color: theme.groundColor }),
+      ground: new THREE.MeshBasicMaterial({ color: theme.groundColor, depthWrite: false }),
       water: this.waterMat,
       waterShore: new THREE.MeshBasicMaterial({
-        color: theme.waterShallow,
-        transparent: true,
-        opacity: 0.34,
+        color: new THREE.Color(theme.waterDeep).lerp(new THREE.Color(theme.waterShallow), 0.42),
+        depthWrite: false,
       }),
       seawall: new THREE.MeshBasicMaterial({
         color: theme.isDark ? 0x354154 : 0xd8d5cc,
+        depthWrite: false,
       }),
       park: this.parkMat,
-      parkPath: new THREE.MeshBasicMaterial({ color: theme.parkPathColor }),
+      parkPath: new THREE.MeshBasicMaterial({ color: theme.parkPathColor, depthWrite: false }),
       treeTrunk: new THREE.MeshLambertMaterial({ color: theme.treeTrunk }),
       treeCanopy: this.treeCanopyMat,
       treeShadow: new THREE.MeshBasicMaterial({
@@ -717,15 +717,21 @@ export class TileWorld {
         blending: THREE.AdditiveBlending,
         visible: Boolean(theme.isDark),
       }),
-      sidewalk: new THREE.MeshBasicMaterial({ color: theme.sidewalkColor }),
-      curb: new THREE.MeshBasicMaterial({ color: theme.curbColor }),
+      sidewalk: new THREE.MeshBasicMaterial({ color: theme.sidewalkColor, depthWrite: false }),
+      curb: new THREE.MeshBasicMaterial({ color: theme.curbColor, depthWrite: false }),
       roadLocal: new THREE.MeshBasicMaterial({ map: this.roadTextures.local }),
       roadMajor: new THREE.MeshBasicMaterial({ map: this.roadTextures.major }),
       roadHighway: new THREE.MeshBasicMaterial({ map: this.roadTextures.highway }),
       roadOneway: new THREE.MeshBasicMaterial({ map: this.roadTextures.oneway }),
       roadRamp: new THREE.MeshBasicMaterial({ map: this.roadTextures.ramp }),
       roadJunction: new THREE.MeshBasicMaterial({ color: theme.roadJunctionAsphalt }),
-      crosswalk: new THREE.MeshBasicMaterial({ color: theme.crosswalkColor }),
+      crosswalk: new THREE.MeshBasicMaterial({
+        color: theme.crosswalkColor,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -2,
+      }),
       bridgeParapet: new THREE.MeshLambertMaterial({
         color: theme.isDark ? 0x5c6a80 : 0xd9dce0,
       }),
@@ -756,6 +762,7 @@ export class TileWorld {
     geo.rotateX(-Math.PI / 2);
     this.groundMesh = new THREE.Mesh(geo, this.materials.ground);
     this.groundMesh.position.y = -0.25;
+    this.groundMesh.renderOrder = -100;
     this.groundMesh.name = 'ground';
     this.scene.add(this.groundMesh);
   }
@@ -769,6 +776,7 @@ export class TileWorld {
     this.materials.seawall.visible = !this.satelliteMode;
     this.materials.park.visible = !this.satelliteMode;
     this.materials.parkPath.visible = !this.satelliteMode;
+    this.materials.treeShadow.visible = !this.satelliteMode;
     this.materials.sidewalk.visible = !this.satelliteMode;
     this.materials.curb.visible = !this.satelliteMode;
     this.materials.roadLocal.visible = !this.satelliteMode;
@@ -781,13 +789,16 @@ export class TileWorld {
     this.materials.bridgeParapet.visible = !this.satelliteMode;
     this.materials.bridgeShadow.visible = !this.satelliteMode;
     this.materials.buildingShadow.visible = !this.satelliteMode;
+    this.materials.buildingEdge.visible = !this.satelliteMode;
     this.materials.nightLampPool.visible = !this.satelliteMode && Boolean(this.theme.isDark);
 
-    // Crisp translucent architectural silhouettes so Ultra-HD z19 aerial streets & roofs stay crystal-clear
+    // Crisp translucent architectural silhouettes (depthWrite:false prevents translucent wall/roof seam z-fighting)
     const op = this.satelliteMode ? 0.30 : 1.0;
     this.buildingWallMat.transparent = this.satelliteMode;
+    this.buildingWallMat.depthWrite = !this.satelliteMode;
     this.buildingWallMat.uniforms.uOpacity.value = op;
     this.buildingRoofMat.transparent = this.satelliteMode;
+    this.buildingRoofMat.depthWrite = !this.satelliteMode;
     this.buildingRoofMat.uniforms.uOpacity.value = op;
     this.buildingWallMat.needsUpdate = true;
     this.buildingRoofMat.needsUpdate = true;
@@ -796,7 +807,9 @@ export class TileWorld {
   applyTheme(theme) {
     this.theme = theme;
     this.materials.ground.color.setHex(theme.groundColor);
-    this.materials.waterShore.color.setHex(theme.waterShallow);
+    this.materials.waterShore.color
+      .setHex(theme.waterDeep)
+      .lerp(new THREE.Color(theme.waterShallow), 0.42);
     this.materials.seawall.color.setHex(theme.isDark ? 0x354154 : 0xd8d5cc);
     this.parkMat.uniforms.uParkColor.value.setHex(theme.parkColor);
     this.parkMat.uniforms.uFogColor.value.setHex(theme.fogColor);
@@ -1897,20 +1910,21 @@ export class TileWorld {
     treeLod1Group.visible = false;
     tileGroup.add(localRoadGroup, microGroup, treeLod0Group, treeLod1Group);
 
-    const addMesh = (builder, mat, parent = tileGroup) => {
+    const addMesh = (builder, mat, parent = tileGroup, renderOrder = 0) => {
       const geo = builder.build();
       if (!geo) return null;
       const mesh = new THREE.Mesh(geo, mat);
+      if (renderOrder !== 0) mesh.renderOrder = renderOrder;
       parent.add(mesh);
       return mesh;
     };
 
-    // Macro persistent terrain (visible at all LOD distances)
-    addMesh(waterBuilder, this.materials.water);
-    addMesh(waterShoreBuilder, this.materials.waterShore);
-    addMesh(seawallBuilder, this.materials.seawall);
-    addMesh(parkBuilder, this.materials.park);
-    addMesh(parkPathBuilder, this.materials.parkPath, microGroup);
+    // Macro persistent terrain (depthWrite:false + strict monotonic renderOrder eliminates all water/park z-fighting)
+    addMesh(waterBuilder, this.materials.water, tileGroup, -60);
+    addMesh(waterShoreBuilder, this.materials.waterShore, tileGroup, -55);
+    addMesh(seawallBuilder, this.materials.seawall, tileGroup, -50);
+    addMesh(parkBuilder, this.materials.park, tileGroup, -45);
+    addMesh(parkPathBuilder, this.materials.parkPath, microGroup, -40);
 
     // Instantiate All 5 Sculpted Regional Botanical Tree Species (LOD0 Near + Ultra-Light LOD1 Mid-Distance)
     if (treeSpots.length > 0) {
@@ -1933,6 +1947,7 @@ export class TileWorld {
         canopyInst.userData.sharedGeo = true;
         shadowInst.userData.sharedGeo = true;
         lod1Inst.userData.sharedGeo = true;
+        shadowInst.renderOrder = -20;
 
         for (let i = 0; i < spots.length; i++) {
           const { x, z, scale, seed } = spots[i];
@@ -1976,22 +1991,21 @@ export class TileWorld {
     }
 
     // Local street details (culled at very high zoom-out / far distance)
-    addMesh(sidewalkBuilder, this.materials.sidewalk, localRoadGroup);
-    addMesh(curbBuilder, this.materials.curb, localRoadGroup);
-    addMesh(roadLocalBuilder, this.materials.roadLocal, localRoadGroup);
+    addMesh(sidewalkBuilder, this.materials.sidewalk, localRoadGroup, -35);
+    addMesh(curbBuilder, this.materials.curb, localRoadGroup, -30);
+    addMesh(roadLocalBuilder, this.materials.roadLocal, localRoadGroup, 0);
 
-    // Macro arterials & freeways (always visible)
-    addMesh(roadMajorBuilder, this.materials.roadMajor);
-    addMesh(roadHighwayBuilder, this.materials.roadHighway);
-    addMesh(roadOnewayBuilder, this.materials.roadOneway);
-    addMesh(roadRampBuilder, this.materials.roadRamp);
-    addMesh(junctionBuilder, this.materials.roadJunction);
+    // Macro arterials & freeways (write depth so elevated bridges occlude roads underneath)
+    addMesh(roadMajorBuilder, this.materials.roadMajor, tileGroup, 0);
+    addMesh(roadHighwayBuilder, this.materials.roadHighway, tileGroup, 0);
+    addMesh(roadOnewayBuilder, this.materials.roadOneway, tileGroup, 0);
+    addMesh(roadRampBuilder, this.materials.roadRamp, tileGroup, 0);
+    addMesh(junctionBuilder, this.materials.roadJunction, tileGroup, 0);
 
-    // Near-only micro street details (hidden on surrounding/distant tiles >720m)
-    addMesh(crosswalkBuilder, this.materials.crosswalk, microGroup);
-    const bridgeShadowMesh = addMesh(bridgeShadowBuilder, this.materials.bridgeShadow, microGroup);
-    if (bridgeShadowMesh) bridgeShadowMesh.renderOrder = 2;
-    addMesh(bridgeParapetBuilder, this.materials.bridgeParapet, microGroup);
+    // Near-only micro street details (hidden on surrounding/distant tiles >380m)
+    addMesh(crosswalkBuilder, this.materials.crosswalk, microGroup, 1);
+    addMesh(bridgeShadowBuilder, this.materials.bridgeShadow, microGroup, 2);
+    addMesh(bridgeParapetBuilder, this.materials.bridgeParapet, microGroup, 0);
 
     // Sleek minimal L-arm traffic signal / streetlamp poles & warm amber Night Mode intersection glow pools
     if (lampSpots.length > 0) {
@@ -2034,17 +2048,17 @@ export class TileWorld {
       microGroup.add(poolInst);
     }
 
-    const bShadowMesh = addMesh(buildingShadowBuilder, this.materials.buildingShadow, microGroup);
-    if (bShadowMesh) bShadowMesh.renderOrder = 3;
+    addMesh(buildingShadowBuilder, this.materials.buildingShadow, microGroup, 3);
 
-    // Macro 3D architecture (always visible)
-    addMesh(wallBuilder, this.materials.buildingWall);
-    addMesh(roofBuilder, this.materials.buildingRoof);
+    // Macro 3D architecture (walls -> roofs -> edges strictly ordered)
+    addMesh(wallBuilder, this.materials.buildingWall, tileGroup, 5);
+    addMesh(roofBuilder, this.materials.buildingRoof, tileGroup, 6);
 
     if (roofEdgePositions.length > 0) {
       const edgeGeo = new THREE.BufferGeometry();
       edgeGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofEdgePositions, 3));
       const lines = new THREE.LineSegments(edgeGeo, this.materials.buildingEdge);
+      lines.renderOrder = 7;
       microGroup.add(lines);
     }
 
