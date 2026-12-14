@@ -490,8 +490,8 @@ export class TileWorld {
     lpc.height = 128;
     const lpctx = lpc.getContext('2d');
     const lpg = lpctx.createRadialGradient(64, 64, 4, 64, 64, 60);
-    lpg.addColorStop(0, 'rgba(255, 205, 118, 0.42)');
-    lpg.addColorStop(0.45, 'rgba(255, 182, 82, 0.16)');
+    lpg.addColorStop(0, 'rgba(255, 208, 122, 0.58)');
+    lpg.addColorStop(0.45, 'rgba(255, 184, 86, 0.24)');
     lpg.addColorStop(1, 'rgba(255, 160, 60, 0)');
     lpctx.fillStyle = lpg;
     lpctx.fillRect(0, 0, 128, 128);

@@ -9,6 +9,7 @@ import { NavEngine } from './navEngine.js';
 import { TacticalMinimap } from './minimap.js';
 import { MapLabelOverlay } from './labels.js';
 import { SatelliteLayer } from './satellite.js';
+import { TrafficSystem } from './traffic.js';
 
 const PRESET_CITIES = {
   sf: { lat: 37.7897, lon: -122.4014, label: 'San Francisco', destLat: 37.8024, destLon: -122.4058, destName: 'Coit Tower' },
@@ -155,6 +156,7 @@ const projection = new LocalProjection(PRESET_CITIES.sf.lat, PRESET_CITIES.sf.lo
 const nav = new NavEngine(projection);
 const world = new TileWorld(scene, projection, activeTheme);
 const satellite = new SatelliteLayer(scene, projection, renderer.capabilities.getMaxAnisotropy());
+const traffic = new TrafficSystem(scene, activeTheme);
 const vehicle = new HeroVehicle(scene);
 const routeRenderer = new RouteRenderer(scene, activeTheme);
 
@@ -190,6 +192,7 @@ function setTheme(themeKey) {
   sunLight.intensity = activeTheme.sunIntensity;
 
   world.applyTheme(activeTheme);
+  traffic.applyTheme(activeTheme);
   routeRenderer.applyTheme(activeTheme);
 }
 
@@ -234,6 +237,7 @@ async function teleportTo(lat, lon, label, isLiveGps = false) {
   nav.setPosition(lat, lon, 0, true);
   world.reset();
   satellite.reset();
+  traffic.reset();
   world.updateAround(lat, lon, nav.x, nav.z);
   satellite.updateAround(lat, lon);
   locationLabel.textContent = label;
@@ -761,6 +765,7 @@ function animate(now) {
   world.updateAround(nav.lat, nav.lon, nav.x, nav.z);
   satellite.updateAround(nav.lat, nav.lon);
   const roads = world.getMinimapRoads();
+  traffic.update(dt, roads, nav.x, nav.z);
 
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
   routeRenderer.update(elapsedSec, nav.routeProgressDist);

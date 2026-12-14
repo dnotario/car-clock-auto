@@ -1,175 +1,296 @@
 import * as THREE from 'three';
 
-const TRAFFIC_COLORS = [
-  0xf8fafc, // Pearl White
-  0x22d3ee, // Miami Cyan
-  0xfb7185, // Vice Coral
-  0xfbbf24, // Sunset Gold
-  0x94a3b8, // Metallic Silver
-  0x1e293b, // Midnight Slate
-  0x34d399, // Mint Pastel
-];
-
 /**
- * Ambient AI traffic cruising smoothly along real loaded OSM major roads.
- * Gives the city genuine GTA VI living-world atmosphere with blooming headlights & taillights.
+ * Minimalist Living-City Ambient 3D Traffic System (`TrafficSystem`).
+ * Spawns sleek Apple/CarPlay-style neutral sedans gliding smoothly in right-hand lanes
+ * along loaded OSM major avenues & highways, with soft ground shadows and crisp
+ * headlights/taillights illuminated in Moonlit Dark Mode.
  */
-export class TrafficManager {
-  constructor(scene, maxCars = 20) {
+const MAX_CARS = 52;
+const CAR_PALETTE_DAY = [0xf5f6f8, 0xd4d9e0, 0x8d99a8, 0x566476, 0xe8e2d8, 0x73859c];
+const CAR_PALETTE_NIGHT = [0xc2ccd9, 0x8f9eb3, 0x627187, 0x455369, 0xa8b4c4, 0x7b8ea8];
+
+function mergeSimpleGeos(geos) {
+  let total = 0;
+  for (const g of geos) total += g.getAttribute('position').count;
+  const pos = new Float32Array(total * 3);
+  const norm = new Float32Array(total * 3);
+  let off = 0;
+  for (const g of geos) {
+    pos.set(g.getAttribute('position').array, off * 3);
+    norm.set(g.getAttribute('normal').array, off * 3);
+    off += g.getAttribute('position').count;
+    g.dispose();
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+  out.computeBoundingSphere();
+  return out;
+}
+
+function makePart(geo, tx, ty, tz, sx = 1, sy = 1, sz = 1) {
+  const g = geo.index ? geo.toNonIndexed() : geo;
+  const m = new THREE.Matrix4().compose(
+    new THREE.Vector3(tx, ty, tz),
+    new THREE.Quaternion(),
+    new THREE.Vector3(sx, sy, sz)
+  );
+  g.applyMatrix4(m);
+  g.computeVertexNormals();
+  return g;
+}
+
+function buildTrafficGeos() {
+  // Lower sleek sedan body (oriented facing -Z forward)
+  const body = mergeSimpleGeos([
+    makePart(new THREE.BoxGeometry(1.78, 0.54, 4.15), 0, 0.48, 0),
+    makePart(new THREE.BoxGeometry(1.66, 0.22, 3.65), 0, 0.78, 0.1),
+  ]);
+  // Dark tinted greenhouse cabin
+  const cabin = makePart(new THREE.BoxGeometry(1.48, 0.44, 2.05), 0, 1.02, 0.16);
+  // Crisp white headlight pair (front = -Z)
+  const headlights = mergeSimpleGeos([
+    makePart(new THREE.BoxGeometry(0.36, 0.15, 0.08), -0.58, 0.56, -2.08),
+    makePart(new THREE.BoxGeometry(0.36, 0.15, 0.08), 0.58, 0.56, -2.08),
+  ]);
+  // Ruby-red taillight bar (rear = +Z)
+  const taillights = mergeSimpleGeos([
+    makePart(new THREE.BoxGeometry(0.42, 0.14, 0.08), -0.56, 0.58, 2.08),
+    makePart(new THREE.BoxGeometry(0.42, 0.14, 0.08), 0.56, 0.58, 2.08),
+  ]);
+  const shadow = new THREE.PlaneGeometry(2.6, 5.1);
+  shadow.rotateX(-Math.PI / 2);
+  return { body, cabin, headlights, taillights, shadow };
+}
+
+export class TrafficSystem {
+  constructor(scene, theme) {
     this.scene = scene;
-    this.maxCars = maxCars;
+    this.theme = theme;
+    this.geos = buildTrafficGeos();
+
+    // Soft contact shadow decal texture
+    const sc = document.createElement('canvas');
+    sc.width = 64;
+    sc.height = 64;
+    const sctx = sc.getContext('2d');
+    const sg = sctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+    sg.addColorStop(0, 'rgba(10, 18, 30, 0.32)');
+    sg.addColorStop(0.65, 'rgba(10, 18, 30, 0.12)');
+    sg.addColorStop(1, 'rgba(10, 18, 30, 0)');
+    sctx.fillStyle = sg;
+    sctx.fillRect(0, 0, 64, 64);
+
+    this.bodyMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    this.cabinMat = new THREE.MeshLambertMaterial({ color: theme.isDark ? 0x162030 : 0x3b4859 });
+    this.headlightMat = new THREE.MeshBasicMaterial({ color: 0xfff8e1 });
+    this.taillightMat = new THREE.MeshBasicMaterial({ color: 0xff3b30 });
+    this.shadowMat = new THREE.MeshBasicMaterial({
+      map: new THREE.CanvasTexture(sc),
+      transparent: true,
+      depthWrite: false,
+    });
+
     this.group = new THREE.Group();
+    this.bodyInst = new THREE.InstancedMesh(this.geos.body, this.bodyMat, MAX_CARS);
+    this.cabinInst = new THREE.InstancedMesh(this.geos.cabin, this.cabinMat, MAX_CARS);
+    this.headInst = new THREE.InstancedMesh(this.geos.headlights, this.headlightMat, MAX_CARS);
+    this.tailInst = new THREE.InstancedMesh(this.geos.taillights, this.taillightMat, MAX_CARS);
+    this.shadowInst = new THREE.InstancedMesh(this.geos.shadow, this.shadowMat, MAX_CARS);
+
+    this.bodyInst.frustumCulled = false;
+    this.cabinInst.frustumCulled = false;
+    this.headInst.frustumCulled = false;
+    this.tailInst.frustumCulled = false;
+    this.shadowInst.frustumCulled = false;
+    this.shadowInst.renderOrder = 2;
+
+    this.group.add(this.shadowInst, this.bodyInst, this.cabinInst, this.headInst, this.tailInst);
     this.scene.add(this.group);
 
     this.cars = [];
-    this._sharedGeos = {
-      body: new THREE.BoxGeometry(1.9, 0.58, 4.15),
-      cabin: new THREE.BoxGeometry(1.56, 0.48, 2.0),
-      headlight: new THREE.BoxGeometry(1.5, 0.1, 0.08),
-      taillight: new THREE.BoxGeometry(1.6, 0.1, 0.08),
-    };
-    this._sharedMats = {
-      glass: new THREE.MeshStandardMaterial({ color: 0x101c2e, roughness: 0.15, metalness: 0.8 }),
-      headlight: new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xeef9ff).multiplyScalar(2.1),
-        toneMapped: false,
-      }),
-      taillight: new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xff2545).multiplyScalar(2.2),
-        toneMapped: false,
-      }),
-      bodies: TRAFFIC_COLORS.map(
-        (hex) => new THREE.MeshStandardMaterial({ color: hex, roughness: 0.28, metalness: 0.55 })
-      ),
-    };
-
-    for (let i = 0; i < maxCars; i++) {
-      const mesh = this._createCarMesh(i);
-      mesh.visible = false;
-      this.group.add(mesh);
-      this.cars.push({
-        mesh,
-        pts: null,
-        segIdx: 0,
-        segT: 0,
-        dir: 1,
-        speed: 9 + (i % 6) * 1.6,
-      });
-    }
+    this.dummy = new THREE.Object3D();
+    this.applyTheme(theme);
+    this._hideAll();
   }
 
-  _createCarMesh(idx) {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(this._sharedGeos.body, this._sharedMats.bodies[idx % this._sharedMats.bodies.length]);
-    body.position.y = 0.62;
-    g.add(body);
-
-    const cabin = new THREE.Mesh(this._sharedGeos.cabin, this._sharedMats.glass);
-    cabin.position.set(0, 1.08, 0.18);
-    g.add(cabin);
-
-    const hl = new THREE.Mesh(this._sharedGeos.headlight, this._sharedMats.headlight);
-    hl.position.set(0, 0.68, -2.08);
-    g.add(hl);
-
-    const tl = new THREE.Mesh(this._sharedGeos.taillight, this._sharedMats.taillight);
-    tl.position.set(0, 0.72, 2.08);
-    g.add(tl);
-
-    return g;
+  _hideAll() {
+    this.dummy.position.set(0, -50, 0);
+    this.dummy.scale.set(0.001, 0.001, 0.001);
+    this.dummy.updateMatrix();
+    for (let i = 0; i < MAX_CARS; i++) {
+      this.bodyInst.setMatrixAt(i, this.dummy.matrix);
+      this.cabinInst.setMatrixAt(i, this.dummy.matrix);
+      this.headInst.setMatrixAt(i, this.dummy.matrix);
+      this.tailInst.setMatrixAt(i, this.dummy.matrix);
+      this.shadowInst.setMatrixAt(i, this.dummy.matrix);
+    }
+    this._markDirty();
   }
 
-  _spawnOnNearbyRoad(car, playerX, playerZ, roads) {
-    if (!roads || roads.length === 0) return false;
-    // Try up to 16 random candidate major/highway roads within 320m of player
-    for (let attempt = 0; attempt < 16; attempt++) {
-      const r = roads[Math.floor(Math.random() * roads.length)];
-      if (!r || r.tier === 'minor' || r.pts.length < 2) continue;
-      const p0 = r.pts[0];
-      const dist = Math.hypot(p0.x - playerX, p0.z - playerZ);
-      if (dist < 40 || dist > 360) continue;
+  _markDirty() {
+    this.bodyInst.instanceMatrix.needsUpdate = true;
+    this.cabinInst.instanceMatrix.needsUpdate = true;
+    this.headInst.instanceMatrix.needsUpdate = true;
+    this.tailInst.instanceMatrix.needsUpdate = true;
+    this.shadowInst.instanceMatrix.needsUpdate = true;
+  }
 
-      car.pts = r.pts;
-      car.dir = Math.random() < 0.5 ? 1 : -1;
-      car.segIdx = car.dir === 1 ? 0 : r.pts.length - 2;
-      car.segT = Math.random();
-      car.mesh.visible = true;
-      return true;
+  applyTheme(theme) {
+    this.theme = theme;
+    this.cabinMat.color.setHex(theme.isDark ? 0x141d2c : 0x3b4859);
+    const pal = (theme.isDark ? CAR_PALETTE_NIGHT : CAR_PALETTE_DAY).map((h) => new THREE.Color(h));
+    for (let i = 0; i < MAX_CARS; i++) {
+      this.bodyInst.setColorAt(i, pal[i % pal.length]);
     }
-    return false;
+    if (this.bodyInst.instanceColor) this.bodyInst.instanceColor.needsUpdate = true;
+    this.headInst.visible = true;
+    this.tailInst.visible = true;
+    this.headlightMat.color.setHex(theme.isDark ? 0xfff4cf : 0xeef3f8);
+    this.taillightMat.color.setHex(theme.isDark ? 0xff453a : 0xc8372d);
   }
 
   reset() {
-    for (const c of this.cars) {
-      c.pts = null;
-      c.mesh.visible = false;
-    }
+    this.cars = [];
+    this._hideAll();
   }
 
-  update(dt, playerX, playerZ, roads) {
+  _spawnCar(roads, playerX, playerZ, seedIdx) {
+    const candidates = [];
+    for (let i = 0; i < roads.length; i++) {
+      const r = roads[i];
+      if (r.tier !== 'major' && r.tier !== 'highway') continue;
+      if (!r.pts || r.pts.length < 2) continue;
+      const mid = r.pts[Math.floor(r.pts.length / 2)];
+      const d = Math.hypot(mid.x - playerX, mid.z - playerZ);
+      if (d > 28 && d < 320) candidates.push(r);
+    }
+    if (!candidates.length) return null;
+
+    const chosen = candidates[(seedIdx * 7 + Math.floor(Math.random() * candidates.length)) % candidates.length];
+    const dir = Math.random() > 0.5 ? 1 : -1;
+    const pts = dir === 1 ? chosen.pts : chosen.pts.slice().reverse();
+    const laneOffset = chosen.tier === 'highway' ? 3.2 : 2.35;
+    const segIdx = Math.floor(Math.random() * Math.max(1, pts.length - 1));
+    return {
+      pts,
+      segIdx,
+      segT: Math.random(),
+      speed: (chosen.tier === 'highway' ? 12.5 : 8.5) + Math.random() * 3.5,
+      laneOffset,
+      y: chosen.tier === 'highway' ? 0.22 : 0.16,
+      x: pts[segIdx].x,
+      z: pts[segIdx].z,
+      heading: 0,
+    };
+  }
+
+  update(dt, roads, playerX, playerZ) {
     if (!roads || roads.length === 0) return;
 
-    for (const car of this.cars) {
-      if (!car.pts) {
-        this._spawnOnNearbyRoad(car, playerX, playerZ, roads);
+    // Populate ambient vehicles on loaded major roads
+    while (this.cars.length < MAX_CARS) {
+      const c = this._spawnCar(roads, playerX, playerZ, this.cars.length);
+      if (!c) break;
+      this.cars.push(c);
+    }
+
+    for (let i = 0; i < MAX_CARS; i++) {
+      let c = this.cars[i];
+      if (!c) {
+        this.dummy.position.set(0, -50, 0);
+        this.dummy.scale.set(0.001, 0.001, 0.001);
+        this.dummy.updateMatrix();
+        this.bodyInst.setMatrixAt(i, this.dummy.matrix);
+        this.cabinInst.setMatrixAt(i, this.dummy.matrix);
+        this.headInst.setMatrixAt(i, this.dummy.matrix);
+        this.tailInst.setMatrixAt(i, this.dummy.matrix);
+        this.shadowInst.setMatrixAt(i, this.dummy.matrix);
         continue;
       }
 
-      const a = car.pts[car.segIdx];
-      const b = car.pts[car.segIdx + 1];
-      if (!a || !b) {
-        car.pts = null;
-        car.mesh.visible = false;
-        continue;
-      }
-
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const segLen = Math.hypot(dx, dz);
-      if (segLen < 0.5) {
-        car.segIdx += car.dir;
-        if (car.segIdx < 0 || car.segIdx >= car.pts.length - 1) {
-          car.pts = null;
-          car.mesh.visible = false;
+      // Advance smoothly along polyline
+      let rem = c.speed * dt;
+      let resp = false;
+      while (rem > 0) {
+        if (c.segIdx >= c.pts.length - 1) {
+          resp = true;
+          break;
         }
-        continue;
-      }
-
-      car.segT += ((car.speed * dt) / segLen) * car.dir;
-      if (car.segT > 1 || car.segT < 0) {
-        car.segIdx += car.dir;
-        if (car.segIdx < 0 || car.segIdx >= car.pts.length - 1) {
-          car.pts = null;
-          car.mesh.visible = false;
+        const a = c.pts[c.segIdx];
+        const b = c.pts[c.segIdx + 1];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.2) {
+          c.segIdx++;
+          c.segT = 0;
           continue;
         }
-        car.segT = car.dir === 1 ? 0 : 1;
+        const left = (1 - c.segT) * len;
+        if (rem < left) {
+          c.segT += rem / len;
+          rem = 0;
+        } else {
+          rem -= left;
+          c.segIdx++;
+          c.segT = 0;
+        }
       }
 
-      const curA = car.pts[car.segIdx];
-      const curB = car.pts[car.segIdx + 1];
-      const cdx = (curB.x - curA.x) * car.dir;
-      const cdz = (curB.z - curA.z) * car.dir;
-      const clen = Math.hypot(cdx, cdz) || 1;
-      // Right-hand lane offset (~2.2m to the right of centerline)
-      const rightX = -cdz / clen;
-      const rightZ = cdx / clen;
-
-      const x = curA.x + (curB.x - curA.x) * car.segT + rightX * 2.2;
-      const z = curA.z + (curB.z - curA.z) * car.segT + rightZ * 2.2;
-
-      // Recycle if too far from player or colliding right on top of player
-      const dPlayer = Math.hypot(x - playerX, z - playerZ);
-      if (dPlayer > 420) {
-        car.pts = null;
-        car.mesh.visible = false;
-        continue;
+      if (resp || c.segIdx >= c.pts.length - 1) {
+        const fresh = this._spawnCar(roads, playerX, playerZ, i + Math.floor(Math.random() * 50));
+        if (fresh) {
+          this.cars[i] = fresh;
+          c = fresh;
+        }
       }
 
-      car.mesh.position.set(x, 0.26, z);
-      const heading = Math.atan2(cdx, -cdz);
-      car.mesh.rotation.y = -heading;
-      car.mesh.visible = dPlayer > 9; // Keep clear of player's exact position
+      const a = c.pts[Math.min(c.segIdx, c.pts.length - 2)];
+      const b = c.pts[Math.min(c.segIdx + 1, c.pts.length - 1)];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz) || 1;
+      const ux = dx / len;
+      const uz = dz / len;
+      // Right-hand lane offset when traveling along (ux, uz): right normal = (-uz, ux)
+      const rx = -uz;
+      const rz = ux;
+
+      c.x = a.x + dx * c.segT + rx * c.laneOffset;
+      c.z = a.z + dz * c.segT + rz * c.laneOffset;
+      // Mesh faces -Z, so rotation.y aligns -Z with (ux, uz)
+      c.heading = Math.atan2(-ux, -uz);
+
+      // Hide politely if too close to player's navigation puck or too far away
+      const distPlayer = Math.hypot(c.x - playerX, c.z - playerZ);
+      if (distPlayer < 16 || distPlayer > 380) {
+        this.dummy.position.set(0, -50, 0);
+        this.dummy.scale.set(0.001, 0.001, 0.001);
+        this.dummy.updateMatrix();
+      } else {
+        this.dummy.position.set(c.x, c.y, c.z);
+        this.dummy.rotation.set(0, c.heading, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+      }
+
+      this.bodyInst.setMatrixAt(i, this.dummy.matrix);
+      this.cabinInst.setMatrixAt(i, this.dummy.matrix);
+      this.headInst.setMatrixAt(i, this.dummy.matrix);
+      this.tailInst.setMatrixAt(i, this.dummy.matrix);
+
+      // Ground contact shadow right beneath car
+      if (distPlayer >= 16 && distPlayer <= 380) {
+        this.dummy.position.set(c.x, c.y + 0.015, c.z);
+        this.dummy.rotation.set(0, c.heading, 0);
+        this.dummy.scale.set(1, 1, 1);
+        this.dummy.updateMatrix();
+      }
+      this.shadowInst.setMatrixAt(i, this.dummy.matrix);
     }
+
+    this._markDirty();
   }
 }
