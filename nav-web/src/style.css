@@ -1864,6 +1864,10 @@ body[data-cielo-mode='true'] .hud-top-left {
   max-height: calc(100vh - 28px - var(--hud-inset-top) - var(--hud-inset-bottom));
 }
 
+body[data-cielo-mode='true'][data-ux-state='explore'] .hud-top-left {
+  width: min(530px, calc(100vw - 28px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
 body[data-cielo-mode='true'] .hud-top-right {
   top: calc(14px + var(--hud-inset-top));
   right: calc(14px + var(--hud-inset-right));
@@ -1891,12 +1895,21 @@ body[data-cielo-mode='true'][data-ux-state='along-route'][data-cielo-corridor='w
 }
 
 /* Single-row unified pill on wide corridors (>= 660px): ETA | 6 map actions | End */
-body[data-cielo-mode='true'][data-cielo-pill='single'] .nav-dock-pill {
+body[data-cielo-mode='true'][data-cielo-pill='single'][data-ux-state='navigating'] .nav-dock-pill,
+body[data-cielo-mode='true'][data-cielo-pill='single'][data-ux-state='along-route'] .nav-dock-pill {
   width: 100%;
   border-radius: 999px;
   padding: 9px 10px 9px 18px;
   gap: 8px;
   flex-wrap: nowrap;
+}
+
+body[data-cielo-mode='true'][data-ux-state='explore'] .nav-dock-pill,
+body[data-cielo-mode='true'][data-ux-state='preview'] .nav-dock-pill {
+  width: auto;
+  border-radius: 999px;
+  padding: 7px 14px;
+  gap: 4px;
 }
 
 body[data-cielo-mode='true'][data-cielo-pill='single'] .trip-eta-trigger {
@@ -2569,21 +2582,21 @@ body[data-cielo-mode='true'] .search-locate-btn svg {
 }
 
 body[data-cielo-mode='true'] .category-strip {
-  gap: 8px;
+  gap: 6px;
 }
 
 body[data-cielo-mode='true'] .cat-chip {
-  min-height: 48px;
-  padding: 0 18px;
-  gap: 8px;
-  font-size: var(--cielo-label-compact);
+  min-height: 46px;
+  padding: 0 13px;
+  gap: 6px;
+  font-size: 16px;
   font-weight: 700;
   border-width: 1.25px;
 }
 
 body[data-cielo-mode='true'] .cat-chip svg {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
 }
 
 /* 2. Destination Search Sheet & Car Keyboard Callout */

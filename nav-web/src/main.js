@@ -1988,10 +1988,10 @@ function animate(now) {
   const hud = nav.update(dt);
 
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
-  routeRenderer.update(elapsedSec, nav.routeProgressDist);
   updateCamera(dt, firstCameraSnap);
   applyCameraViewOffset(dt, firstCameraSnap);
   firstCameraSnap = false;
+  routeRenderer.update(elapsedSec, nav.routeProgressDist, camPos.y);
 
   const focusX = nav.x + panOffsetX;
   const focusZ = nav.z + panOffsetZ;

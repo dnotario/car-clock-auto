@@ -21,15 +21,19 @@ export class RouteRenderer {
       uniforms: {
         uTime: { value: 0 },
         uProgressDist: { value: 0 },
+        uExtraWidth: { value: 0 },
         uFill: { value: new THREE.Color(theme.routeFill) },
         uCasing: { value: new THREE.Color(theme.routeCasing) },
         uChevron: { value: new THREE.Color(theme.routeChevron) },
       },
       vertexShader: `
+        attribute vec3 aOffset;
+        uniform float uExtraWidth;
         varying vec2 vUv;
         void main() {
           vUv = uv;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          vec3 pos = position + aOffset * uExtraWidth;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
         }
       `,
       fragmentShader: `
@@ -292,6 +296,7 @@ export class RouteRenderer {
     const halfWidth = 1.92; // Sleek Apple/Google navigation proportions (keeps road markings & crosswalks crisp!)
     const y = 0.46;
     const positions = [];
+    const offsets = [];
     const uvs = [];
     const indices = [];
 
@@ -350,6 +355,8 @@ export class RouteRenderer {
       const p = pts[i];
       positions.push(p.x - nx * halfWidth, y, p.z - nz * halfWidth);
       positions.push(p.x + nx * halfWidth, y, p.z + nz * halfWidth);
+      offsets.push(-nx * halfWidth, 0, -nz * halfWidth);
+      offsets.push(nx * halfWidth, 0, nz * halfWidth);
       uvs.push(0, dist, 1, dist);
 
       if (i < pts.length - 1) {
@@ -360,6 +367,7 @@ export class RouteRenderer {
 
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('aOffset', new THREE.Float32BufferAttribute(offsets, 3));
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
     geo.setIndex(indices);
 
@@ -553,9 +561,13 @@ export class RouteRenderer {
     this.pinGroup = g;
   }
 
-  update(elapsedSec, progressDist = 0) {
+  update(elapsedSec, progressDist = 0, camAlt = 60) {
     this.ribbonMat.uniforms.uTime.value = elapsedSec;
     this.ribbonMat.uniforms.uProgressDist.value = progressDist;
+    // Keep exact lane-width ribbon in low 3D chase view; expand cleanly in high-altitude Route Preview/Overview
+    const altT = Math.max(0, Math.min(1, (camAlt - 150) / 1100));
+    this.ribbonMat.uniforms.uExtraWidth.value = altT * 6.5;
+
     for (let i = 0; i < this.turnMarkers.length; i++) {
       const bg = this.turnMarkers[i].userData?.beaconGroup;
       if (bg) {
@@ -563,6 +575,8 @@ export class RouteRenderer {
       }
     }
     if (this.pinGroup) {
+      const pinScale = 1.0 + altT * 3.4;
+      this.pinGroup.scale.setScalar(pinScale);
       const { pinBody, pulseRing, pulseMat } = this.pinGroup.userData;
       pinBody.position.y = Math.sin(elapsedSec * 2.4) * 0.65;
       pinBody.rotation.y = elapsedSec * 0.9;
