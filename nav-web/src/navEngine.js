@@ -42,6 +42,104 @@ function formatStepInstruction(step) {
   }
 }
 
+/** Infer realistic US MUTCD speed limit (mph) from road class and OSRM segment telemetry */
+function inferSpeedLimitMph(roadName, distance = 0, duration = 0) {
+  const name = (roadName || '').toLowerCase();
+  if (/\b(i-\d+|interstate|freeway|fwy|us-\d+|expressway|expwy|hwy|highway|turnpike)\b/.test(name)) {
+    return 65;
+  }
+  if (/\b(parkway|pkwy|embarcadero|boulevard|blvd)\b/.test(name)) {
+    return 35;
+  }
+  if (/\b(avenue|ave|columbus|market|van ness|geary)\b/.test(name)) {
+    return 30;
+  }
+  if (/\b(alley|aly|lane|ln|court|ct|place|pl|way)\b/.test(name)) {
+    return 15;
+  }
+  if (distance > 120 && duration > 2) {
+    const avgMph = (distance / duration) * 2.23694;
+    if (avgMph >= 48) return 55;
+    if (avgMph >= 36) return 45;
+    if (avgMph >= 28) return 35;
+    if (avgMph >= 22) return 30;
+  }
+  return 25;
+}
+
+/** Normalize an OSRM lane indication string to a canonical lane arrow token */
+function mapLaneIndication(indications = [], fallbackDir = 'straight') {
+  const list = Array.isArray(indications) ? indications.map((x) => String(x).toLowerCase()) : [];
+  const hasStraight = list.includes('straight') || list.includes('none');
+  const hasLeft = list.includes('left') || list.includes('sharp left');
+  const hasRight = list.includes('right') || list.includes('sharp right');
+  const hasSlightLeft = list.includes('slight left');
+  const hasSlightRight = list.includes('slight right');
+  const hasUturn = list.includes('uturn');
+  if (hasUturn) return 'uturn';
+  if (hasStraight && hasLeft) return 'straight-left';
+  if (hasStraight && hasRight) return 'straight-right';
+  if (hasLeft) return 'left';
+  if (hasRight) return 'right';
+  if (hasSlightLeft) return 'slight-left';
+  if (hasSlightRight) return 'slight-right';
+  if (hasStraight) return 'straight';
+  return fallbackDir;
+}
+
+/** Extract real OSRM lane data from a maneuver step, or infer clean automotive lane guidance */
+function resolveStepLanes(step, type, modifier) {
+  const rawLanes = step?.intersections?.[0]?.lanes;
+  if (Array.isArray(rawLanes) && rawLanes.length >= 2 && rawLanes.length <= 6) {
+    const parsed = rawLanes.map((l) => ({
+      dir: mapLaneIndication(l.indications, 'straight'),
+      active: Boolean(l.valid),
+    }));
+    if (parsed.some((l) => l.active) && parsed.some((l) => !l.active)) {
+      return parsed;
+    }
+  }
+
+  const m = (modifier || '').toLowerCase();
+  if (type === 'arrive' || type === 'depart' || type === 'stop') return null;
+  if (m.includes('uturn')) {
+    return [
+      { dir: 'uturn', active: true },
+      { dir: 'straight', active: false },
+      { dir: 'straight', active: false },
+    ];
+  }
+  if (m.includes('slight right')) {
+    return [
+      { dir: 'straight', active: false },
+      { dir: 'straight', active: false },
+      { dir: 'slight-right', active: true },
+    ];
+  }
+  if (m.includes('slight left')) {
+    return [
+      { dir: 'slight-left', active: true },
+      { dir: 'straight', active: false },
+      { dir: 'straight', active: false },
+    ];
+  }
+  if (m.includes('right')) {
+    return [
+      { dir: 'straight', active: false },
+      { dir: 'straight', active: false },
+      { dir: 'right', active: true },
+    ];
+  }
+  if (m.includes('left')) {
+    return [
+      { dir: 'left', active: true },
+      { dir: 'straight', active: false },
+      { dir: 'straight', active: false },
+    ];
+  }
+  return null;
+}
+
 export class NavEngine {
   constructor(projection) {
     this.projection = projection;
@@ -545,6 +643,8 @@ export class NavEngine {
           type: stopName ? 'stop' : type,
           modifier: s.maneuver?.modifier || '',
           bearingAfter: s.maneuver?.bearing_after,
+          lanes: resolveStepLanes(s, stopName ? 'stop' : type, s.maneuver?.modifier || ''),
+          speedLimitMph: inferSpeedLimitMph(s.name || '', s.distance || 0, s.duration || 0),
           x,
           z,
           lat: mlat,
@@ -912,6 +1012,16 @@ export class NavEngine {
     const remainingSec = this.route.totalDuration * frac;
     const nextNext = steps[nextIdx + 1] || null;
 
+    const prevStep = steps[Math.max(0, nextIdx - 1)] || step;
+    const prevRouteDist = nextIdx > 0 ? prevStep?.routeDist ?? 0 : 0;
+    const stepSpan = Math.max(40, (step?.routeDist ?? this.route.totalDist) - prevRouteDist);
+    const stepProgress = this.arrived ? 1 : Math.max(0.08, Math.min(1, 1 - distToTurn / stepSpan));
+    const currentSpeedLimitMph = prevStep?.speedLimitMph || step?.speedLimitMph || 25;
+    const activeLanes =
+      !this.arrived && distToTurn <= 420 && Array.isArray(step?.lanes) && step.lanes.length >= 2
+        ? step.lanes
+        : null;
+
     return {
       hasRoute: true,
       isNavigating: this.isNavigating,
@@ -925,6 +1035,9 @@ export class NavEngine {
       thenType: nextNext && !this.arrived ? nextNext.type : null,
       thenModifier: nextNext && !this.arrived ? nextNext.modifier : null,
       distToTurn,
+      stepProgress,
+      lanes: activeLanes,
+      speedLimitMph: currentSpeedLimitMph,
       remainingDist,
       remainingSec,
       speedMps: Math.abs(this.speedMps),

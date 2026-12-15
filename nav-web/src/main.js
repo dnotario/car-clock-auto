@@ -98,8 +98,10 @@ const maneuverIcon = document.getElementById('maneuver-icon');
 const maneuverDist = document.getElementById('maneuver-dist');
 const maneuverRoad = document.getElementById('maneuver-road');
 const maneuverSub = document.getElementById('maneuver-sub');
+const turnProgressFill = document.getElementById('turn-progress-fill');
 const thenPill = document.getElementById('then-pill');
 const thenIcon = document.getElementById('then-icon');
+const lanePill = document.getElementById('lane-pill');
 const stepsSheet = document.getElementById('steps-sheet');
 const btnStepsClose = document.getElementById('btn-steps-close');
 const stepsList = document.getElementById('steps-list');
@@ -135,6 +137,8 @@ const toastEl = document.getElementById('toast');
 
 // Bottom-left
 const btnRecenter = document.getElementById('btn-recenter');
+const speedLimitSign = document.getElementById('speed-limit-sign');
+const speedLimitValue = document.getElementById('speed-limit-value');
 const speedCircle = document.getElementById('speed-circle');
 const speedValue = document.getElementById('speed-value');
 
@@ -752,6 +756,27 @@ function maneuverSvg(type, modifier, size = 30) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5"/><path d="m7 10 5-5 5 5"/></svg>`;
 }
 
+function laneArrowSvg(dir, size = 20) {
+  switch (dir) {
+    case 'right':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20v-7a4 4 0 0 1 4-4h6"/><path d="m14 5 4 4-4 4"/></svg>`;
+    case 'left':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20v-7a4 4 0 0 0-4-4H6"/><path d="m10 5-4 4 4 4"/></svg>`;
+    case 'slight-right':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20v-5l7-8"/><path d="M11 7h5v5"/></svg>`;
+    case 'slight-left':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 20v-5L8 7"/><path d="M13 7H8v5"/></svg>`;
+    case 'straight-right':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 20V6"/><path d="m6 9 3-3 3 3"/><path d="M9 15a4 4 0 0 1 4-4h5"/><path d="m15 8 3 3-3 3"/></svg>`;
+    case 'straight-left':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 20V6"/><path d="m12 9 3-3 3 3"/><path d="M15 15a4 4 0 0 0-4-4H6"/><path d="m9 8-3 3 3 3"/></svg>`;
+    case 'uturn':
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M16 20V9a4 4 0 0 0-8 0v6"/><path d="m5 12 3 3 3-3"/></svg>`;
+    default:
+      return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V5"/><path d="m7.5 9.5 4.5-4.5 4.5 4.5"/></svg>`;
+  }
+}
+
 function renderStepsList() {
   const steps = nav.getRemainingSteps();
   stepsList.innerHTML = '';
@@ -1168,15 +1193,21 @@ function toggleOverview() {
 }
 btnOverview.addEventListener('click', toggleOverview);
 
+function syncVoiceButtonState() {
+  voiceIconOff.classList.toggle('hidden', nav.voiceEnabled);
+  voiceIconOn.classList.toggle('hidden', !nav.voiceEnabled);
+  btnVoice.classList.toggle('active', nav.voiceEnabled);
+  btnVoice.classList.toggle('muted', !nav.voiceEnabled);
+}
+syncVoiceButtonState();
+
 btnVoice.addEventListener('click', () => {
   nav.voiceEnabled = !nav.voiceEnabled;
   if (!nav.voiceEnabled) {
     try { window.AndroidNavSpeech?.stop?.(); } catch {}
     try { window.speechSynthesis?.cancel?.(); } catch {}
   }
-  voiceIconOff.classList.toggle('hidden', nav.voiceEnabled);
-  voiceIconOn.classList.toggle('hidden', !nav.voiceEnabled);
-  btnVoice.classList.toggle('active', nav.voiceEnabled);
+  syncVoiceButtonState();
   showToast(nav.voiceEnabled ? 'Voice guidance on' : 'Voice muted', 1500);
 });
 
@@ -1991,13 +2022,22 @@ function animate(now) {
   renderer.render(scene, camera);
   labelOverlay.render(camera, world.getStreetLabels(), focusX, focusZ, activeTheme, nav.route, camAlt);
 
-  // Speedometer: cleanly shown during active driving or whenever moving
+  // Speedometer & MUTCD Speed Limit Sign: cleanly shown during active driving or whenever moving
   const mph = Math.round(hud.speedMps * 2.23694);
   speedValue.textContent = String(mph);
   const showSpeed = uxState === 'navigating' || uxState === 'along-route' || mph > 0;
   speedCircle.classList.toggle('hidden', !showSpeed);
+  const speedLimitMph = hud.speedLimitMph || (showSpeed ? 25 : 0);
+  const showLimit = showSpeed && speedLimitMph > 0;
+  if (speedLimitSign) {
+    speedLimitSign.classList.toggle('hidden', !showLimit);
+    if (showLimit && speedLimitValue) {
+      speedLimitValue.textContent = String(speedLimitMph);
+    }
+  }
+  speedCircle.classList.toggle('overspeed', showLimit && mph > speedLimitMph + 5);
 
-  // Update Active Navigation Turn Card & Arrival Bar readouts
+  // Update Active Navigation Turn Card, Progress Bar, Lane Guidance & Arrival Bar readouts
   if (hud.hasRoute && hud.isNavigating) {
     const shortRoad = (hud.roadName || hud.destLabel || '')
       .replace(/\bStreet\b/g, 'St')
@@ -2012,11 +2052,34 @@ function animate(now) {
     maneuverSub.textContent = shortSub;
     maneuverIcon.innerHTML = maneuverSvg(hud.maneuverType, hud.maneuverModifier, 34);
 
+    if (turnProgressFill) {
+      const pct = Math.round(Math.max(8, Math.min(100, (hud.stepProgress ?? 0.12) * 100)));
+      turnProgressFill.style.width = `${pct}%`;
+    }
+
     if (hud.thenType && !hud.arrived) {
       thenPill.classList.remove('hidden');
       thenIcon.innerHTML = maneuverSvg(hud.thenType, hud.thenModifier, 16);
     } else {
       thenPill.classList.add('hidden');
+    }
+
+    if (lanePill) {
+      if (hud.lanes && hud.lanes.length >= 2 && !hud.arrived) {
+        const laneKey = hud.lanes.map((l) => `${l.dir}:${l.active ? 1 : 0}`).join('|');
+        if (lanePill.dataset.laneKey !== laneKey) {
+          lanePill.dataset.laneKey = laneKey;
+          lanePill.innerHTML = hud.lanes
+            .map(
+              (l) =>
+                `<span class="lane-item${l.active ? ' active' : ''}" aria-hidden="true">${laneArrowSvg(l.dir, 20)}</span>`
+            )
+            .join('');
+        }
+        lanePill.classList.remove('hidden');
+      } else {
+        lanePill.classList.add('hidden');
+      }
     }
 
     etaValue.textContent = hud.arrived ? 'Arrived' : formatDuration(hud.remainingSec);
