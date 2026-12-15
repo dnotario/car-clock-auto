@@ -681,6 +681,7 @@ internal fun CieloDashboardOverlay(
                     },
                     onToggleReadThread = { thread -> toggleReadThread(thread) },
                     onVoiceReplyThread = { thread -> startVoiceReplyFor(thread) },
+                    onQuickReply = { thread, text -> sendReplyTo(thread, text) },
                     onMarkRead = { thread ->
                         CarMessageSpeaker.stop()
                         CarMessageStore.markAsRead(thread.key)
@@ -710,6 +711,7 @@ internal fun CieloDashboardOverlay(
                     },
                     onToggleReadThread = { thread -> toggleReadThread(thread) },
                     onVoiceReplyThread = { thread -> startVoiceReplyFor(thread) },
+                    onQuickReply = { thread, text -> sendReplyTo(thread, text) },
                     onMarkRead = { thread ->
                         CarMessageSpeaker.stop()
                         CarMessageStore.markAsRead(thread.key)
@@ -1401,6 +1403,7 @@ internal fun CieloWideDashboardColumn(
     onOpenMessagingWindow: (ConversationThread?) -> Unit,
     onToggleReadThread: (ConversationThread) -> Unit,
     onVoiceReplyThread: (ConversationThread) -> Unit,
+    onQuickReply: (ConversationThread, String) -> Unit = { _, _ -> },
     onMarkRead: (ConversationThread) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1458,7 +1461,7 @@ internal fun CieloWideDashboardColumn(
             onOpenMediaWindow = onOpenMediaWindow,
             onCollapseColumn = onHideColumn,
             modifier = Modifier
-                .weight(0.54f)
+                .weight(0.51f)
                 .fillMaxWidth(),
         )
 
@@ -1472,10 +1475,11 @@ internal fun CieloWideDashboardColumn(
             fillHeight = true,
             onToggleReadThread = onToggleReadThread,
             onVoiceReplyThread = onVoiceReplyThread,
+            onQuickReply = onQuickReply,
             onMarkRead = onMarkRead,
             onOpenMessagingWindow = onOpenMessagingWindow,
             modifier = Modifier
-                .weight(0.46f)
+                .weight(0.49f)
                 .fillMaxWidth(),
         )
     }
@@ -1507,6 +1511,7 @@ internal fun CieloSwipeableCardDeck(
     onOpenMessagingWindow: (ConversationThread?) -> Unit,
     onToggleReadThread: (ConversationThread) -> Unit,
     onVoiceReplyThread: (ConversationThread) -> Unit,
+    onQuickReply: (ConversationThread, String) -> Unit = { _, _ -> },
     onMarkRead: (ConversationThread) -> Unit,
 ) {
     var dragX by remember { mutableFloatStateOf(0f) }
@@ -1657,6 +1662,7 @@ internal fun CieloSwipeableCardDeck(
                     compact = compact,
                     onToggleReadThread = onToggleReadThread,
                     onVoiceReplyThread = onVoiceReplyThread,
+                    onQuickReply = onQuickReply,
                     onMarkRead = onMarkRead,
                     onOpenMessagingWindow = onOpenMessagingWindow,
                     modifier = Modifier.fillMaxWidth(),
