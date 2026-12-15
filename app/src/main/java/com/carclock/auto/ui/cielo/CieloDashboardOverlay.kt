@@ -500,6 +500,8 @@ internal fun CieloDashboardOverlay(
                 voiceModeIsReply = voiceModeIsReply,
                 tokens = tokens,
                 compact = compact,
+                gpsLocked = gpsFix != null,
+                onClockClick = onEnterParkMode,
                 onMapsClick = {
                     if (openWindow != CieloOverlayWindow.NONE) {
                         openWindow = CieloOverlayWindow.NONE
@@ -558,6 +560,8 @@ internal fun CieloDashboardOverlay(
                 voiceModeIsReply = voiceModeIsReply,
                 tokens = tokens,
                 compact = compact,
+                gpsLocked = gpsFix != null,
+                onClockClick = onEnterParkMode,
                 onMapsClick = {
                     if (openWindow != CieloOverlayWindow.NONE) {
                         openWindow = CieloOverlayWindow.NONE
@@ -935,6 +939,9 @@ internal fun CieloFloatingRail(
     voiceModeIsReply: Boolean,
     tokens: CieloTokens,
     compact: Boolean,
+    gpsLocked: Boolean = true,
+    clockOverride: String? = null,
+    onClockClick: () -> Unit = {},
     onMapsClick: () -> Unit,
     onMediaClick: () -> Unit,
     onMessagesClick: () -> Unit,
@@ -947,6 +954,20 @@ internal fun CieloFloatingRail(
         animationSpec = CieloMotion.snappySpring(),
         label = "cieloRailBg",
     )
+    var liveClockText by remember(clockOverride) {
+        mutableStateOf(clockOverride ?: formatRailClockNow())
+    }
+    LaunchedEffect(clockOverride) {
+        if (clockOverride != null) {
+            liveClockText = clockOverride
+        } else {
+            while (true) {
+                liveClockText = formatRailClockNow()
+                delay(15_000L)
+            }
+        }
+    }
+
     val railShape = RoundedCornerShape(CieloShape.RailRadius)
     val itemMod = Modifier
         .cieloStainedGlass(
@@ -963,13 +984,28 @@ internal fun CieloFloatingRail(
     if (vertical) {
         Column(
             modifier = modifier.then(itemMod),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            // CarPlay-inspired persistent Live Clock + GPS status anchor at the top of the driver's dock
+            CieloRailClockCluster(
+                timeText = liveClockText,
+                gpsLocked = gpsLocked,
+                tokens = tokens,
+                compact = compact,
+                onClick = onClockClick,
+            )
+            Box(
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(1.dp)
+                    .background(tokens.outlineSubtle),
+            )
             CieloRailButton(
                 icon = CarIcons.Navigation,
                 contentDescription = if (openWindow != CieloOverlayWindow.NONE) "Maps" else if (deckVisible) "Full-screen Map" else "Show Cards",
                 selected = openWindow == CieloOverlayWindow.NONE,
+                verticalRail = true,
                 tokens = tokens,
                 compact = compact,
                 onClick = onMapsClick,
@@ -978,6 +1014,7 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.MusicNote,
                 contentDescription = "Media",
                 selected = openWindow == CieloOverlayWindow.MEDIA,
+                verticalRail = true,
                 showPlayingDot = isPlaying,
                 tokens = tokens,
                 compact = compact,
@@ -987,6 +1024,7 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.Chat,
                 contentDescription = "Messages",
                 selected = openWindow == CieloOverlayWindow.MESSAGING,
+                verticalRail = true,
                 badgeCount = unreadCount,
                 tokens = tokens,
                 compact = compact,
@@ -996,6 +1034,7 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.Settings,
                 contentDescription = "Settings",
                 selected = openWindow == CieloOverlayWindow.SETTINGS,
+                verticalRail = true,
                 tokens = tokens,
                 compact = compact,
                 onClick = onSettingsClick,
@@ -1010,6 +1049,7 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.Mic,
                 contentDescription = if (voiceModeIsReply) "Voice reply to message" else "Voice destination search",
                 selected = voiceListening,
+                verticalRail = true,
                 isVoiceAction = true,
                 voiceReplyHint = voiceModeIsReply,
                 tokens = tokens,
@@ -1023,10 +1063,24 @@ internal fun CieloFloatingRail(
             horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            CieloRailClockCluster(
+                timeText = liveClockText,
+                gpsLocked = gpsLocked,
+                tokens = tokens,
+                compact = true,
+                onClick = onClockClick,
+            )
+            Box(
+                modifier = Modifier
+                    .height(26.dp)
+                    .width(1.dp)
+                    .background(tokens.outlineSubtle),
+            )
             CieloRailButton(
                 icon = CarIcons.Navigation,
                 contentDescription = "Maps",
                 selected = openWindow == CieloOverlayWindow.NONE,
+                verticalRail = false,
                 tokens = tokens,
                 compact = compact,
                 onClick = onMapsClick,
@@ -1035,6 +1089,7 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.MusicNote,
                 contentDescription = "Media",
                 selected = openWindow == CieloOverlayWindow.MEDIA,
+                verticalRail = false,
                 showPlayingDot = isPlaying,
                 tokens = tokens,
                 compact = compact,
@@ -1044,6 +1099,7 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.Chat,
                 contentDescription = "Messages",
                 selected = openWindow == CieloOverlayWindow.MESSAGING,
+                verticalRail = false,
                 badgeCount = unreadCount,
                 tokens = tokens,
                 compact = compact,
@@ -1053,6 +1109,7 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.Settings,
                 contentDescription = "Settings",
                 selected = openWindow == CieloOverlayWindow.SETTINGS,
+                verticalRail = false,
                 tokens = tokens,
                 compact = compact,
                 onClick = onSettingsClick,
@@ -1067,11 +1124,68 @@ internal fun CieloFloatingRail(
                 icon = CarIcons.Mic,
                 contentDescription = if (voiceModeIsReply) "Voice reply" else "Voice destination",
                 selected = voiceListening,
+                verticalRail = false,
                 isVoiceAction = true,
                 voiceReplyHint = voiceModeIsReply,
                 tokens = tokens,
                 compact = compact,
                 onClick = onVoiceClick,
+            )
+        }
+    }
+}
+
+private fun formatRailClockNow(): String {
+    val now = java.time.LocalTime.now()
+    val hour12 = ((now.hour + 11) % 12) + 1
+    return "%d:%02d".format(java.util.Locale.US, hour12, now.minute)
+}
+
+@Composable
+private fun CieloRailClockCluster(
+    timeText: String,
+    gpsLocked: Boolean,
+    tokens: CieloTokens,
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .clip(RoundedCornerShape(16.dp))
+            .cieloTactileClickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = if (compact) 4.dp else 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = timeText,
+            color = tokens.textPrimary,
+            maxLines = 1,
+            style = TextStyle(
+                fontSize = if (compact) 18.sp else 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.4).sp,
+                fontFeatureSettings = "tnum",
+            ),
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (gpsLocked) tokens.playingGreen else tokens.textMuted),
+            )
+            Text(
+                text = if (gpsLocked) "GPS" else "SIM",
+                color = tokens.textMuted,
+                style = TextStyle(
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.5.sp,
+                ),
             )
         }
     }
@@ -1084,6 +1198,7 @@ private fun CieloRailButton(
     selected: Boolean,
     tokens: CieloTokens,
     compact: Boolean,
+    verticalRail: Boolean = true,
     showPlayingDot: Boolean = false,
     badgeCount: Int = 0,
     isVoiceAction: Boolean = false,
@@ -1111,20 +1226,54 @@ private fun CieloRailButton(
         label = "cieloRailBtnTint",
     )
     val corner by animateDpAsState(
-        targetValue = if (selected) 16.dp else 26.dp,
+        targetValue = if (selected) 18.dp else 26.dp,
         animationSpec = CieloMotion.expressiveSpring(),
         label = "cieloRailBtnCorner",
     )
-    val btnSize = if (compact) CieloTouch.StandardTarget else CieloTouch.PrimaryTarget
+    val btnSize = if (compact) 58.dp else CieloTouch.PrimaryTarget
 
     Box(
         modifier = Modifier
             .size(btnSize)
             .clip(RoundedCornerShape(corner))
             .background(bg)
+            .then(
+                if (selected && !isVoiceAction) {
+                    Modifier.border(
+                        width = 1.25.dp,
+                        color = tokens.primary.copy(alpha = if (tokens.isDark) 0.55f else 0.36f),
+                        shape = RoundedCornerShape(corner),
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .cieloTactileClickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
+        // CarPlay-inspired luminous edge indicator bar for the active app
+        if (selected && !isVoiceAction) {
+            Box(
+                modifier = if (verticalRail) {
+                    Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 3.dp)
+                        .width(3.5.dp)
+                        .height(26.dp)
+                        .clip(CircleShape)
+                        .background(tokens.primary)
+                } else {
+                    Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 3.dp)
+                        .width(24.dp)
+                        .height(3.5.dp)
+                        .clip(CircleShape)
+                        .background(tokens.primary)
+                },
+            )
+        }
+
         if (isVoiceAction && !selected) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1134,14 +1283,14 @@ private fun CieloRailButton(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = iconTint,
-                    modifier = Modifier.size(if (compact) 24.dp else 28.dp),
+                    modifier = Modifier.size(if (compact) 22.dp else 28.dp),
                 )
                 Text(
                     text = if (voiceReplyHint) "MSG" else "NAV",
                     color = tokens.primary,
-                    fontSize = CieloType.RailBadge,
+                    fontSize = if (compact) 12.sp else CieloType.RailBadge,
                     fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 16.sp,
+                    lineHeight = 14.sp,
                 )
             }
         } else {
@@ -1149,19 +1298,17 @@ private fun CieloRailButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(if (compact) 28.dp else 34.dp),
+                modifier = Modifier.size(if (compact) 26.dp else 34.dp),
             )
         }
 
         if (showPlayingDot) {
-            Box(
+            CieloMiniEqualizerBadge(
+                color = tokens.playingGreen,
+                backdrop = tokens.railSurface,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(7.dp)
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(tokens.playingGreen)
-                    .border(1.75.dp, tokens.railSurface, CircleShape),
+                    .padding(5.dp),
             )
         }
 
@@ -1185,6 +1332,48 @@ private fun CieloRailButton(
                     ),
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun CieloMiniEqualizerBadge(
+    color: Color,
+    backdrop: Color,
+    modifier: Modifier = Modifier,
+) {
+    val transition = rememberInfiniteTransition(label = "railEq")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1050, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "railEqPhase",
+    )
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(backdrop.copy(alpha = 0.92f))
+            .border(1.dp, color.copy(alpha = 0.55f), CircleShape)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.Bottom,
+    ) {
+        val heights = listOf(
+            (4f + 6f * ((sin(phase.toDouble()) + 1.0) * 0.5).toFloat()),
+            (5f + 7f * ((sin(phase.toDouble() + 1.9) + 1.0) * 0.5).toFloat()),
+            (4f + 6f * ((sin(phase.toDouble() + 3.8) + 1.0) * 0.5).toFloat()),
+        )
+        heights.forEach { h ->
+            Box(
+                modifier = Modifier
+                    .width(2.5.dp)
+                    .height(h.dp)
+                    .clip(CircleShape)
+                    .background(color),
+            )
         }
     }
 }
