@@ -479,8 +479,9 @@ function normalizeAndroidGpsFix(raw) {
     lat: raw.lat,
     lon: raw.lon,
     heading: headingRad,
-    speedMps: Number.isFinite(raw.speedMps) ? Math.max(0, raw.speedMps) : 0,
+    speedMps: Number.isFinite(raw.speedMps) ? Math.max(0, raw.speedMps) : null,
     accuracy: Number.isFinite(raw.accuracy) ? raw.accuracy : 10,
+    timestampMs: Number.isFinite(raw.ts) && raw.ts > 0 ? raw.ts : null,
   };
 }
 

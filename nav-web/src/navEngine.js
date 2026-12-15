@@ -5,6 +5,7 @@ import {
   shortestAngleDiff,
   xzBearingRad,
 } from './geo.js';
+import { GpsDeadReckoner } from './gpsFuser.js';
 import {
   SearchNetworkError,
   searchAlongRouteCorridor,
@@ -164,9 +165,9 @@ export class NavEngine {
     this.simSpeedMult = 1.5;
     this.voiceEnabled = false;
 
-    // GPS tracking state
+    // GPS tracking & kinematic dead-reckoning state
     this.gpsWatchId = null;
-    this.gpsTarget = null; // { x, z, heading, speedMps, accuracy }
+    this.gpsFuser = new GpsDeadReckoner();
     this.hasRealGps = false;
 
     // Route state
@@ -201,7 +202,7 @@ export class NavEngine {
     this.speedMps = 0;
     this.steer = 0;
     this.braking = false;
-    this.gpsTarget = null;
+    this.gpsFuser.reset(this.x, this.z, this.heading, 0);
   }
 
   /** Request browser geolocation once */
@@ -218,8 +219,9 @@ export class NavEngine {
             lat: pos.coords.latitude,
             lon: pos.coords.longitude,
             heading: Number.isFinite(pos.coords.heading) ? (pos.coords.heading * Math.PI) / 180 : null,
-            speedMps: Number.isFinite(pos.coords.speed) ? pos.coords.speed : 0,
+            speedMps: Number.isFinite(pos.coords.speed) ? Math.max(0, pos.coords.speed) : null,
             accuracy: pos.coords.accuracy,
+            timestampMs: Number.isFinite(pos.timestamp) && pos.timestamp > 0 ? pos.timestamp : null,
           });
         },
         (err) => reject(err),
@@ -243,8 +245,9 @@ export class NavEngine {
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
           heading: Number.isFinite(pos.coords.heading) ? (pos.coords.heading * Math.PI) / 180 : null,
-          speedMps: Number.isFinite(pos.coords.speed) ? Math.max(0, pos.coords.speed) : 0,
+          speedMps: Number.isFinite(pos.coords.speed) ? Math.max(0, pos.coords.speed) : null,
           accuracy: pos.coords.accuracy,
+          timestampMs: Number.isFinite(pos.timestamp) && pos.timestamp > 0 ? pos.timestamp : null,
         };
         const res = this.ingestGpsFix(fix);
         onFix?.(fix, res);
@@ -259,37 +262,49 @@ export class NavEngine {
       navigator.geolocation.clearWatch(this.gpsWatchId);
       this.gpsWatchId = null;
     }
-    this.gpsTarget = null;
+    this.gpsFuser.reset(this.x, this.z, this.heading, 0);
   }
 
   /** Feed an external GPS update (from browser Geolocation or Android NavBridge) */
-  ingestGpsFix({ lat, lon, heading = null, speedMps = 0, accuracy = 10 }) {
+  ingestGpsFix({ lat, lon, heading = null, speedMps = null, accuracy = 10, timestampMs = null }, nowMonoMs = performance.now(), wallNowMs = Date.now()) {
     if (this.driveMode !== 'gps') return { jumped: false, ignored: true };
-    const prevLat = this.lat;
-    const prevLon = this.lon;
-    const jumpDist = haversineMeters(prevLat, prevLon, lat, lon);
+    const jumpDist = haversineMeters(this.lat, this.lon, lat, lon);
 
-    // If first fix or large jump (> 2.5km), snap immediately
+    // If first fix or large jump (> 2.5km), re-anchor local projection and seed filter immediately
     if (jumpDist > 2500) {
       this.setPosition(lat, lon, heading ?? this.heading, true);
+      this.gpsFuser.seedAt(
+        { x: this.x, z: this.z, heading, speedMps, accuracy, timestampMs },
+        nowMonoMs,
+        wallNowMs
+      );
+      this.x = this.gpsFuser.visX;
+      this.z = this.gpsFuser.visZ;
+      this.heading = this.gpsFuser.visHeading;
+      this.speedMps = this.gpsFuser.estSpeedMps;
+      const ll = this.projection.xzToLatLon(this.x, this.z);
+      this.lat = ll.lat;
+      this.lon = ll.lon;
       return { jumped: true };
     }
 
     const xz = this.projection.latLonToXZ(lat, lon);
-    let computedHeading = heading;
-    if (computedHeading === null && jumpDist > 2.5) {
-      computedHeading = bearingRad(prevLat, prevLon, lat, lon);
+    const res = this.gpsFuser.ingestFix(
+      { x: xz.x, z: xz.z, heading, speedMps, accuracy, timestampMs },
+      nowMonoMs,
+      wallNowMs
+    );
+
+    if (res.snapped) {
+      this.x = this.gpsFuser.visX;
+      this.z = this.gpsFuser.visZ;
+      this.heading = this.gpsFuser.visHeading;
+      this.speedMps = this.gpsFuser.estSpeedMps;
+      const ll = this.projection.xzToLatLon(this.x, this.z);
+      this.lat = ll.lat;
+      this.lon = ll.lon;
     }
-    this.gpsTarget = {
-      lat,
-      lon,
-      x: xz.x,
-      z: xz.z,
-      heading: computedHeading ?? this.heading,
-      speedMps: Number.isFinite(speedMps) ? speedMps : 0,
-      accuracy,
-    };
-    return { jumped: false };
+    return { jumped: Boolean(res.jumped), outlier: Boolean(res.outlier) };
   }
 
   /** Return the freshest WGS84 anchor for nearby search (prefers live GPS target if pending smoothing) */
@@ -819,8 +834,8 @@ export class NavEngine {
     }
   }
 
-  /** Step simulation / GPS smoothing and return HUD telemetry */
-  update(dt) {
+  /** Step simulation / GPS dead reckoning and return HUD telemetry */
+  update(dt, nowMonoMs = performance.now()) {
     const safeDt = Math.min(dt, 0.1);
 
     if (this.driveMode === 'auto') {
@@ -828,7 +843,7 @@ export class NavEngine {
     } else if (this.driveMode === 'manual') {
       this._updateManualDrive(safeDt);
     } else if (this.driveMode === 'gps') {
-      this._updateGpsDrive(safeDt);
+      this._updateGpsDrive(safeDt, nowMonoMs);
     }
 
     // Update WGS84 coordinates from XZ
@@ -930,23 +945,14 @@ export class NavEngine {
     }
   }
 
-  _updateGpsDrive(dt) {
-    if (!this.gpsTarget) {
-      this.speedMps *= 0.9;
-      this.steer *= 0.9;
-      return;
-    }
-    const dx = this.gpsTarget.x - this.x;
-    const dz = this.gpsTarget.z - this.z;
-    const smooth = Math.min(1, dt * 5.5);
-    this.x += dx * smooth;
-    this.z += dz * smooth;
-
-    const angleDelta = shortestAngleDiff(this.heading, this.gpsTarget.heading);
-    this.steer = Math.max(-1, Math.min(1, angleDelta * 2.0));
-    this.heading = lerpAngle(this.heading, this.gpsTarget.heading, Math.min(1, dt * 6));
-    this.speedMps += (this.gpsTarget.speedMps - this.speedMps) * Math.min(1, dt * 5);
-    this.braking = false;
+  _updateGpsDrive(dt, nowMonoMs = performance.now()) {
+    const state = this.gpsFuser.step(dt, nowMonoMs);
+    this.x = state.x;
+    this.z = state.z;
+    this.heading = state.heading;
+    this.speedMps = state.speedMps;
+    this.steer = state.steer;
+    this.braking = state.braking;
 
     if (this.route) {
       const proj = this._projectOntoRoute();
