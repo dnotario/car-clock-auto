@@ -1,6 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
-import { LocalProjection, formatDistance, formatDuration } from './geo.js';
+import { LocalProjection, formatDistance, formatDuration, haversineMeters } from './geo.js';
 import { THEMES, createSkyDome } from './themes.js';
 import { TileWorld } from './tileWorld.js';
 import { HeroVehicle } from './vehicle.js';
@@ -8,6 +8,7 @@ import { RouteRenderer } from './routeRenderer.js';
 import { NavEngine } from './navEngine.js';
 import { MapLabelOverlay } from './labels.js';
 import { SatelliteLayer } from './satellite.js';
+import { parseSearchQuery } from './placeSearch.js';
 
 const PRESET_CITIES = {
   sf: { lat: 37.7897, lon: -122.4014, label: 'San Francisco', destLat: 37.8024, destLon: -122.4058, destName: 'Coit Tower' },
@@ -822,11 +823,16 @@ function renderPlaceRow(place, onSelect) {
 }
 
 function populateSearchIdle() {
+  const anchor = nav.getSearchAnchor();
   const recents = loadRecents();
   recentList.innerHTML = '';
   recentSection.classList.toggle('hidden', recents.length === 0);
   for (const p of recents) {
-    recentList.appendChild(renderPlaceRow(p, selectSearchDestination));
+    const withFreshDist =
+      Number.isFinite(p.lat) && Number.isFinite(p.lon)
+        ? { ...p, distMeters: haversineMeters(anchor.lat, anchor.lon, p.lat, p.lon) }
+        : p;
+    recentList.appendChild(renderPlaceRow(withFreshDist, selectSearchDestination));
   }
 
   suggestedList.innerHTML = '';
@@ -917,13 +923,31 @@ function triggerCarVoiceSearch() {
   return false;
 }
 
-function openSearchSheet(initialQuery = '', category = null) {
+function renderDestinationResults(q, items) {
+  searchIdleBody.classList.add('hidden');
+  searchResultsBody.classList.remove('hidden');
+  searchResultsList.innerHTML = '';
+  searchStatus.classList.toggle('hidden', items.length > 0);
+  if (!items.length) {
+    searchStatus.textContent = `No places found nearby for "${q}"`;
+    return;
+  }
+  for (const item of items) {
+    searchResultsList.appendChild(renderPlaceRow(item, selectSearchDestination));
+  }
+}
+
+function openSearchSheet(initialQuery = '', category = null, prefetchedItems = null) {
   setLayersOpen(false);
   setUxState('search');
   populateSearchIdle();
   searchInput.value = initialQuery;
   btnSearchClear.classList.toggle('hidden', !initialQuery);
-  if (initialQuery) {
+  if (Array.isArray(prefetchedItems) && initialQuery) {
+    phoneKeyboardLaunchedMode = null;
+    syncCarKeyboardCallouts();
+    renderDestinationResults(initialQuery.trim(), prefetchedItems);
+  } else if (initialQuery) {
     phoneKeyboardLaunchedMode = null;
     syncCarKeyboardCallouts();
     runDestinationSearch(initialQuery, category);
@@ -944,8 +968,15 @@ function openSearchSheet(initialQuery = '', category = null) {
 }
 
 let searchDebounce = null;
+let destSearchSeq = 0;
+let destSearchAbort = null;
 async function runDestinationSearch(query, category = null) {
   const q = query.trim();
+  if (destSearchAbort) {
+    destSearchAbort.abort();
+    destSearchAbort = null;
+  }
+  const reqId = ++destSearchSeq;
   if (!q) {
     searchIdleBody.classList.remove('hidden');
     searchResultsBody.classList.add('hidden');
@@ -957,15 +988,12 @@ async function runDestinationSearch(query, category = null) {
   searchStatus.classList.remove('hidden');
   searchResultsList.innerHTML = '';
 
-  const items = await nav.searchPlaces(q, category);
-  searchStatus.classList.toggle('hidden', items.length > 0);
-  if (!items.length) {
-    searchStatus.textContent = `No places found for "${q}"`;
-    return;
-  }
-  for (const item of items) {
-    searchResultsList.appendChild(renderPlaceRow(item, selectSearchDestination));
-  }
+  const controller = new AbortController();
+  destSearchAbort = controller;
+  const items = await nav.searchPlaces(q, category, { signal: controller.signal });
+  if (reqId !== destSearchSeq || controller.signal.aborted) return;
+  destSearchAbort = null;
+  renderDestinationResults(q, items);
 }
 
 function selectSearchDestination(place) {
@@ -995,8 +1023,15 @@ function openSearchAlongRoute(initialQuery = '', category = null) {
 }
 
 let alongDebounce = null;
+let alongSearchSeq = 0;
+let alongSearchAbort = null;
 async function runAlongRouteSearch(query, category = null) {
   const q = (query || '').trim();
+  if (alongSearchAbort) {
+    alongSearchAbort.abort();
+    alongSearchAbort = null;
+  }
+  const reqId = ++alongSearchSeq;
   activeAlongCat = category;
   document.querySelectorAll('.along-cat-pill').forEach((b) => {
     b.classList.toggle('active', Boolean(category) && b.dataset.cat === category);
@@ -1012,7 +1047,12 @@ async function runAlongRouteSearch(query, category = null) {
   alongStatus.classList.remove('hidden');
   alongResultsList.innerHTML = '';
 
-  const candidates = await nav.searchAlongRoute(q, category);
+  const controller = new AbortController();
+  alongSearchAbort = controller;
+  const candidates = await nav.searchAlongRoute(q, category, { signal: controller.signal });
+  if (reqId !== alongSearchSeq || controller.signal.aborted) return;
+  alongSearchAbort = null;
+
   alongStatus.classList.toggle('hidden', candidates.length > 0);
   if (!candidates.length) {
     alongStatus.textContent = `No "${q}" found along your route`;
@@ -1085,11 +1125,15 @@ searchInput.addEventListener('input', () => {
   btnSearchClear.classList.toggle('hidden', !q);
   clearTimeout(searchDebounce);
   if (!q.trim()) {
+    if (destSearchAbort) {
+      destSearchAbort.abort();
+      destSearchAbort = null;
+    }
     searchIdleBody.classList.remove('hidden');
     searchResultsBody.classList.add('hidden');
     return;
   }
-  searchDebounce = setTimeout(() => runDestinationSearch(q), 280);
+  searchDebounce = setTimeout(() => runDestinationSearch(q), 340);
 });
 
 searchInput.addEventListener('keydown', (e) => {
@@ -1749,7 +1793,7 @@ window.NavBridge = {
         if (submit) {
           runAlongRouteSearch(q);
         } else {
-          alongDebounce = setTimeout(() => runAlongRouteSearch(q), 220);
+          alongDebounce = setTimeout(() => runAlongRouteSearch(q), 320);
         }
       }
       return true;
@@ -1768,24 +1812,37 @@ window.NavBridge = {
     btnSearchClear.classList.toggle('hidden', !q);
     clearTimeout(searchDebounce);
     if (!q.trim()) {
+      if (destSearchAbort) {
+        destSearchAbort.abort();
+        destSearchAbort = null;
+      }
       searchIdleBody.classList.remove('hidden');
       searchResultsBody.classList.add('hidden');
       return true;
     }
-    searchDebounce = setTimeout(() => runDestinationSearch(q), 220);
+    searchDebounce = setTimeout(() => runDestinationSearch(q), 320);
     return true;
   },
   async search(query, autoPreview = false) {
     const q = String(query || '').trim();
     if (!q) return false;
+    const intent = parseSearchQuery(q, null);
     if (autoPreview) {
-      const items = await nav.searchPlaces(q, null);
-      if (items.length > 0) {
-        selectSearchDestination(items[0]);
+      const items = await nav.searchPlaces(q, intent.categorySpec?.id || null);
+      if (items.length === 0) {
+        openSearchSheet(q, intent.categorySpec?.id || null, []);
         return true;
       }
+      // For broad category queries ("coffee shops", "gas stations"), show nearby sorted options
+      // unless the driver explicitly asked for the "nearest" / "closest" one.
+      if (intent.isCategoryQuery && !intent.explicitNearest && items.length > 1) {
+        openSearchSheet(q, intent.categorySpec?.id || null, items);
+        return true;
+      }
+      selectSearchDestination(items[0]);
+      return true;
     }
-    openSearchSheet(q);
+    openSearchSheet(q, intent.categorySpec?.id || null);
     return true;
   },
   handleBack() {
