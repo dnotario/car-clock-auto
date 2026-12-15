@@ -416,7 +416,7 @@ internal fun CieloMediaCard(
                         val metaMod = if (canTapContext) {
                             Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .cieloTactileClickable(pressedScale = 0.96f, onClick = { onOpenContextTarget?.invoke() })
+                                .cieloTactileClickable(pressedScale = 0.96f, onClick = { onOpenContextTarget.invoke() })
                                 .padding(vertical = 1.dp)
                         } else {
                             Modifier

@@ -454,36 +454,55 @@ internal fun CieloSettingsWindow(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
-                        ) {
-                            CieloSettingsToggleChip(
-                                label = if (mutePhoneSpeaker) "Mute Phone: On" else "Mute Phone: Off",
-                                shortLabel = if (mutePhoneSpeaker) "Mute: On" else "Mute: Off",
-                                checked = mutePhoneSpeaker,
-                                tokens = tokens,
-                                onClick = {
-                                    val next = !mutePhoneSpeaker
-                                    mutePhoneSpeaker = next
-                                    PhoneAudioMuter.setMuteSpeakerEnabled(context, next)
-                                    ProjectionService.refreshPhoneMutePolicy(context)
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            CieloSettingsToggleChip(
-                                label = if (stopCarBtMedia) "USB Audio Priority" else "Keep Car BT",
-                                shortLabel = if (stopCarBtMedia) "USB Priority" else "Car BT",
-                                checked = stopCarBtMedia,
-                                tokens = tokens,
-                                onClick = {
-                                    val next = !stopCarBtMedia
-                                    stopCarBtMedia = next
-                                    CarBluetoothMediaManager.setStopBtMediaEnabled(context, next)
-                                    ProjectionService.refreshPhoneMutePolicy(context)
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val chipWidth = ((maxWidth - CieloTouch.MinSpacing) / 2f).coerceAtLeast(0.dp)
+                            val chipTextBudget = (chipWidth - 24.dp - 10.dp - 7.dp).coerceAtLeast(0.dp)
+                            val muteLabel = if (mutePhoneSpeaker) "Mute Phone: On" else "Mute Phone: Off"
+                            val muteShort = if (mutePhoneSpeaker) "Mute: On" else "Mute: Off"
+                            val btLabel = if (stopCarBtMedia) "USB Audio Priority" else "Keep Car BT"
+                            val btShort = if (stopCarBtMedia) "USB Priority" else "Car BT"
+                            val bothFullFit = rememberCieloTextFits(muteLabel, CieloType.Label, availableWidthDp = chipTextBudget) &&
+                                rememberCieloTextFits(btLabel, CieloType.Label, availableWidthDp = chipTextBudget)
+                            val bothShortNormalFit = !bothFullFit &&
+                                rememberCieloTextFits(muteShort, CieloType.Label, availableWidthDp = chipTextBudget) &&
+                                rememberCieloTextFits(btShort, CieloType.Label, availableWidthDp = chipTextBudget)
+                            val sharedChipSize = if (bothFullFit || bothShortNormalFit) CieloType.Label else 15.sp
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                            ) {
+                                CieloSettingsToggleChip(
+                                    label = muteLabel,
+                                    shortLabel = muteShort,
+                                    checked = mutePhoneSpeaker,
+                                    tokens = tokens,
+                                    fontSizeOverride = sharedChipSize,
+                                    forceShortLabel = !bothFullFit,
+                                    onClick = {
+                                        val next = !mutePhoneSpeaker
+                                        mutePhoneSpeaker = next
+                                        PhoneAudioMuter.setMuteSpeakerEnabled(context, next)
+                                        ProjectionService.refreshPhoneMutePolicy(context)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                                CieloSettingsToggleChip(
+                                    label = btLabel,
+                                    shortLabel = btShort,
+                                    checked = stopCarBtMedia,
+                                    tokens = tokens,
+                                    fontSizeOverride = sharedChipSize,
+                                    forceShortLabel = !bothFullFit,
+                                    onClick = {
+                                        val next = !stopCarBtMedia
+                                        stopCarBtMedia = next
+                                        CarBluetoothMediaManager.setStopBtMediaEnabled(context, next)
+                                        ProjectionService.refreshPhoneMutePolicy(context)
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
                     }
 
@@ -777,6 +796,8 @@ private fun CieloSettingsToggleChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     shortLabel: String? = null,
+    fontSizeOverride: androidx.compose.ui.unit.TextUnit? = null,
+    forceShortLabel: Boolean = false,
 ) {
     val shape = RoundedCornerShape(CieloShape.PillRadius)
     val activeDotColor = if (tokens.isDark) tokens.playingGreen else Color(0xFF047857)
@@ -795,11 +816,11 @@ private fun CieloSettingsToggleChip(
         contentAlignment = Alignment.Center,
     ) {
         val textBudget = (maxWidth - 24.dp - 10.dp - 7.dp).coerceAtLeast(0.dp)
-        val fullFits = rememberCieloTextFits(label, CieloType.Label, availableWidthDp = textBudget)
+        val fullFits = !forceShortLabel && rememberCieloTextFits(label, CieloType.Label, availableWidthDp = textBudget)
         val shortNormalFits = !fullFits && !shortLabel.isNullOrBlank() &&
             rememberCieloTextFits(shortLabel, CieloType.Label, availableWidthDp = textBudget)
         val resolvedLabel = if (fullFits || shortLabel.isNullOrBlank()) label else shortLabel
-        val resolvedSize = if (fullFits || shortNormalFits) CieloType.Label else 15.sp
+        val resolvedSize = fontSizeOverride ?: if (fullFits || shortNormalFits) CieloType.Label else 15.sp
 
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),

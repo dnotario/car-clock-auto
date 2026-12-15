@@ -422,4 +422,73 @@ class CieloSwipeGestureTest {
         assertTrue("Swiping down on Assistant bar must cancel/dismiss", cancelled)
         assertFalse("Swiping down must NOT accidentally send the message", sent)
     }
+
+    @Test
+    fun largeFontScaleAdaptsButtonsAndPreservesZeroVerticalJank() {
+        val tokens = cieloTokens(nightMode = true)
+        val shortSnap = sampleSnapshot().copy(
+            title = "One",
+            album = "",
+            contextTitle = "",
+            durationMs = 200_000L,
+        )
+        val longSnap = sampleSnapshot().copy(
+            title = "A Very Long Track Title That Must Never Wrap Or Push Buttons Around At 1.3x Font Scale",
+            album = "Deluxe Remastered Edition",
+            contextTitle = "Night Drive Synthwave Highway Classics",
+            durationMs = 0L,
+        )
+        val currentSnap = mutableStateOf(shortSnap)
+        var albumClicked = false
+        var queueClicked = false
+
+        composeRule.setContent {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density,
+                    fontScale = 1.3f,
+                ),
+            ) {
+                MaterialTheme {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CieloMediaCard(
+                            nowPlaying = currentSnap.value,
+                            activeSessions = listOf(currentSnap.value),
+                            actionStatus = null,
+                            tokens = tokens,
+                            compact = false,
+                            fillHeight = false,
+                            onTogglePlayPause = {},
+                            onSkipPrevious = {},
+                            onSkipNext = {},
+                            onCycleSession = {},
+                            onOpenMediaWindow = {},
+                            onOpenJumpTarget = { albumClicked = true },
+                            onOpenQueue = { queueClicked = true },
+                            modifier = Modifier.width(420.dp),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val initialPauseTop = composeRule.onNodeWithContentDescription("Pause").getUnclippedBoundsInRoot().top
+        val initialScrubberTop = composeRule.onNodeWithContentDescription("Playback progress").getUnclippedBoundsInRoot().top
+
+        // Both Album & Queue must remain accessible & clickable via contentDescription even when adapted at 1.3x
+        composeRule.onNodeWithContentDescription("Album").performClick()
+        composeRule.onNodeWithContentDescription("Queue").performClick()
+        assertTrue("Album dock button must stay clickable at 1.3x font scale", albumClicked)
+        assertTrue("Queue dock button must stay clickable at 1.3x font scale", queueClicked)
+
+        // Switching to a very long title + context + transient 0 duration at 1.3x must keep 0.0px vertical shift
+        currentSnap.value = longSnap
+        composeRule.waitForIdle()
+        val updatedPauseTop = composeRule.onNodeWithContentDescription("Pause").getUnclippedBoundsInRoot().top
+        val updatedScrubberTop = composeRule.onNodeWithContentDescription("Playback progress").getUnclippedBoundsInRoot().top
+        assertEquals("Play/Pause must NOT shift vertically at 1.3x font scale", initialPauseTop.value, updatedPauseTop.value, 0.5f)
+        assertEquals("Scrubber must NOT shift vertically at 1.3x font scale", initialScrubberTop.value, updatedScrubberTop.value, 0.5f)
+    }
 }

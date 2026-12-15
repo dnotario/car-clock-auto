@@ -1697,6 +1697,240 @@ class CieloScreenshotTest {
         }
     }
 
+    @Test
+    fun renderCielo21LargeFontScaleDashboard() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_night_deck.png")
+
+        captureScene("cielo_21_large_font_scale_dashboard.png") {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density,
+                    fontScale = 1.3f,
+                ),
+            ) {
+                SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                    CieloFloatingRail(
+                        vertical = true,
+                        openWindow = CieloOverlayWindow.NONE,
+                        deckVisible = true,
+                        isPlaying = true,
+                        unreadCount = threads.size,
+                        voiceListening = false,
+                        voiceModeIsReply = false,
+                        tokens = tokens,
+                        compact = false,
+                        onMapsClick = {},
+                        onMediaClick = {},
+                        onMessagesClick = {},
+                        onVoiceClick = {},
+                        onSettingsClick = {},
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 14.dp)
+                            .width(88.dp),
+                    )
+
+                    CieloWideDashboardColumn(
+                        nowPlaying = nowPlaying,
+                        activeSessions = sessions,
+                        mediaActionStatus = null,
+                        threads = threads,
+                        speakingThreadKey = null,
+                        listenerEnabled = true,
+                        speechStatus = speech,
+                        tokens = tokens,
+                        compact = false,
+                        onHideColumn = {},
+                        onOpenMediaWindow = {},
+                        onOpenMessagingWindow = {},
+                        onToggleReadThread = {},
+                        onVoiceReplyThread = {},
+                        onMarkRead = {},
+                        onOpenJumpTarget = {},
+                        onOpenContextTarget = {},
+                        onOpenQueue = {},
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                            .width(436.dp)
+                            .fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp-mdpi")
+    fun renderCielo22NarrowPortraitSettings() {
+        val tokens = cieloTokens(nightMode = false)
+        val carState = com.carclock.auto.car.CarUiState(
+            headUnitName = "Honda Accord",
+            videoInfo = "1280x720 60fps",
+            drivingRestricted = false,
+            parkingBrakeOn = true,
+            nightMode = false,
+            speedKmh = 0,
+        )
+        val gps = com.carclock.auto.nav.CarGpsFix(
+            lat = 37.78970,
+            lon = -122.40140,
+            speedMps = 0.0,
+            headingDeg = 0.0,
+            accuracyM = 5.0f,
+            timestampMs = System.currentTimeMillis(),
+            source = com.carclock.auto.nav.CarGpsFix.Source.CAR_HEAD_UNIT,
+        )
+
+        captureScene("cielo_22_narrow_portrait_settings.png") {
+            SceneFrame(mapBg = null, fallbackBg = Color(0xFFE6ECF5)) {
+                com.carclock.auto.ui.CieloSettingsWindow(
+                    carState = carState,
+                    themeOverride = com.carclock.auto.ui.CieloThemeOverride.DAY,
+                    audioStatus = "Streaming 48000 Hz stereo",
+                    audioCaptureAuthorized = true,
+                    gpsFix = gps,
+                    webApps = listOf(
+                        com.carclock.auto.launcher.WebAppStore.WebApp("yt", "YouTube", "https://m.youtube.com", 0xFFEF4444L),
+                        com.carclock.auto.launcher.WebAppStore.WebApp("chg", "Supercharger", "https://tesla.com", 0xFF38BDF8L),
+                    ),
+                    tokens = tokens,
+                    compact = true,
+                    isWideLayout = false,
+                    spotifyStatusText = "Web API signed in • App Remote connected",
+                    spotifyConnected = true,
+                    onOpenMediaWindow = {},
+                    onRefreshMedia = {},
+                    onSelectTheme = {},
+                    onExitToCar = {},
+                    onTestCarAudio = {},
+                    onRequestAudioCapture = {},
+                    onRecenterGps = {},
+                    onOpenWebApp = {},
+                    onCloseWindow = {},
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo23FullScreenMapEdgePeek() {
+        val tokens = cieloTokens(nightMode = true)
+        val mapBg = loadMapBg("map_night_full.png")
+
+        captureScene("cielo_23_fullscreen_map_edge_peek.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = false,
+                    isPlaying = true,
+                    unreadCount = 2,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp),
+                ) {
+                    com.carclock.auto.ui.CieloEdgePeekPill(
+                        isPlaying = true,
+                        unreadCount = 2,
+                        tokens = tokens,
+                        onExpand = {},
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo24HugeFontScaleIconOnly() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = false, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_day_deck.png")
+
+        captureScene("cielo_24_huge_font_scale_icon_only.png") {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density,
+                    fontScale = 1.5f,
+                ),
+            ) {
+                SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFFE6ECF5)) {
+                    CieloFloatingRail(
+                        vertical = true,
+                        openWindow = CieloOverlayWindow.NONE,
+                        deckVisible = true,
+                        isPlaying = true,
+                        unreadCount = threads.size,
+                        voiceListening = false,
+                        voiceModeIsReply = false,
+                        tokens = tokens,
+                        compact = false,
+                        onMapsClick = {},
+                        onMediaClick = {},
+                        onMessagesClick = {},
+                        onVoiceClick = {},
+                        onSettingsClick = {},
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 14.dp)
+                            .width(88.dp),
+                    )
+
+                    CieloWideDashboardColumn(
+                        nowPlaying = nowPlaying,
+                        activeSessions = sessions,
+                        mediaActionStatus = null,
+                        threads = threads,
+                        speakingThreadKey = null,
+                        listenerEnabled = true,
+                        speechStatus = speech,
+                        tokens = tokens,
+                        compact = false,
+                        onHideColumn = {},
+                        onOpenMediaWindow = {},
+                        onOpenMessagingWindow = {},
+                        onToggleReadThread = {},
+                        onVoiceReplyThread = {},
+                        onMarkRead = {},
+                        onOpenJumpTarget = {},
+                        onOpenContextTarget = {},
+                        onOpenQueue = {},
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                            .width(436.dp)
+                            .fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+
     @Composable
     private fun SceneFrame(
         mapBg: ImageBitmap?,
