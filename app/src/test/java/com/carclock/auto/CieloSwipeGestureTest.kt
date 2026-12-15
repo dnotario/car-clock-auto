@@ -27,6 +27,14 @@ import com.carclock.auto.ui.CieloSwipeExclusionRegistry
 import com.carclock.auto.ui.CieloWideDashboardColumn
 import com.carclock.auto.ui.LocalCieloSwipeExclusion
 import com.carclock.auto.ui.cieloTokens
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.swipeDown
+import com.carclock.auto.speech.CarVoiceAssistant
+import com.carclock.auto.ui.CieloAssistantVoiceBar
+import com.carclock.auto.ui.CieloMediaCard
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,6 +70,9 @@ class CieloSwipeGestureTest {
         canSkipPrevious = true,
         canSkipNext = true,
         canSeek = true,
+        canSave = true,
+        canToggleShuffle = true,
+        canToggleRepeat = true,
         artwork = null,
         durationMs = 244_000L,
         positionMs = 112_000L,
@@ -258,5 +269,157 @@ class CieloSwipeGestureTest {
         composeRule.waitForIdle()
         assertTrue("Swiping up starting on Reply button must dismiss heads-up banner", dismissed)
         assertFalse("Swiping up must NOT trigger accidental Reply click", voiceReplied)
+    }
+
+    @Test
+    fun changingSongTitleLengthAndMetadataCausesZeroVerticalShiftOnMediaControls() {
+        val tokens = cieloTokens(nightMode = true)
+        val shortSnap = sampleSnapshot().copy(
+            title = "One",
+            album = "",
+            contextTitle = "",
+            durationMs = 200_000L,
+        )
+        val longSnap = sampleSnapshot().copy(
+            title = "A Very Long Track Title That Would Normally Wrap Onto Multiple Lines On Car Displays (2026 Remaster)",
+            album = "Deluxe Edition",
+            contextTitle = "Late Night Highway Synthwave Mix",
+            durationMs = 0L, // Transient 0 duration between tracks
+        )
+        val currentSnap = mutableStateOf(shortSnap)
+        val currentStatus = mutableStateOf<String?>(null)
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CieloMediaCard(
+                        nowPlaying = currentSnap.value,
+                        activeSessions = listOf(currentSnap.value),
+                        actionStatus = currentStatus.value,
+                        tokens = tokens,
+                        compact = false,
+                        fillHeight = false,
+                        onTogglePlayPause = {},
+                        onSkipPrevious = {},
+                        onSkipNext = {},
+                        onCycleSession = {},
+                        onOpenMediaWindow = {},
+                        onOpenJumpTarget = {},
+                        onOpenQueue = {},
+                        modifier = Modifier.width(420.dp),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val initialPauseTop = composeRule.onNodeWithContentDescription("Pause").getUnclippedBoundsInRoot().top
+        val initialScrubberTop = composeRule.onNodeWithContentDescription("Playback progress").getUnclippedBoundsInRoot().top
+
+        // Switch to long title + context + action status + transient 0 duration
+        currentSnap.value = longSnap
+        currentStatus.value = "Saved to Liked Songs"
+        composeRule.waitForIdle()
+
+        val updatedPauseTop = composeRule.onNodeWithContentDescription("Pause").getUnclippedBoundsInRoot().top
+        val updatedScrubberTop = composeRule.onNodeWithContentDescription("Playback progress").getUnclippedBoundsInRoot().top
+        assertEquals("Play/Pause button must NOT shift vertically on title/metadata change", initialPauseTop.value, updatedPauseTop.value, 0.5f)
+        assertEquals("Scrubber must NOT shift vertically on title/metadata change", initialScrubberTop.value, updatedScrubberTop.value, 0.5f)
+    }
+
+    @Test
+    fun narrowCardSwitchesDockButtonsToAdaptiveIconOnlyWithoutCropping() {
+        val tokens = cieloTokens(nightMode = true)
+        val snap = sampleSnapshot()
+        val cardWidth = mutableStateOf(320.dp)
+        var albumClicks = 0
+        var queueClicks = 0
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CieloMediaCard(
+                        nowPlaying = snap,
+                        activeSessions = listOf(snap),
+                        actionStatus = null,
+                        tokens = tokens,
+                        compact = true,
+                        onTogglePlayPause = {},
+                        onSkipPrevious = {},
+                        onSkipNext = {},
+                        onCycleSession = {},
+                        onOpenMediaWindow = {},
+                        onOpenJumpTarget = { albumClicks++ },
+                        onOpenQueue = { queueClicks++ },
+                        modifier = Modifier.width(cardWidth.value),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // At 320dp, Album & Queue labels would crop, so dock collapses cleanly to Icon-Only while staying clickable
+        assertTrue(
+            "At 320dp narrow width, Album button must collapse to Icon-Only instead of cropping text",
+            composeRule.onAllNodesWithText("Album").fetchSemanticsNodes().isEmpty(),
+        )
+        assertTrue(
+            "At 320dp narrow width, Queue button must collapse to Icon-Only instead of cropping text",
+            composeRule.onAllNodesWithText("Queue").fetchSemanticsNodes().isEmpty(),
+        )
+        composeRule.onNodeWithContentDescription("Album").performClick()
+        composeRule.onNodeWithContentDescription("Queue").performClick()
+        assertEquals(1, albumClicks)
+        assertEquals(1, queueClicks)
+
+        // At 436dp wide car width, full uncropped labels appear cleanly
+        cardWidth.value = 436.dp
+        composeRule.waitForIdle()
+        assertTrue(
+            "At 436dp wide width, Album label fits cleanly and must be shown",
+            composeRule.onAllNodesWithText("Album").fetchSemanticsNodes().isNotEmpty(),
+        )
+        assertTrue(
+            "At 436dp wide width, Queue label fits cleanly and must be shown",
+            composeRule.onAllNodesWithText("Queue").fetchSemanticsNodes().isNotEmpty(),
+        )
+    }
+
+    @Test
+    fun swipingDownOnAssistantBarDismissesWithoutTriggeringSend() {
+        var cancelled = false
+        var sent = false
+        val tokens = cieloTokens(nightMode = false)
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CieloAssistantVoiceBar(
+                        phase = CarVoiceAssistant.AssistantPhase.ConfirmMessage(
+                            recipientName = "Maya Lin",
+                            recipientDetail = "WhatsApp",
+                            channelLabel = "WhatsApp",
+                            isWhatsApp = true,
+                            threadKey = "wa-maya",
+                            phoneNumber = null,
+                            messageBody = "Be right there in 4 minutes!",
+                            backendLabel = "Gemini Nano",
+                        ),
+                        micLevel = 0f,
+                        tokens = tokens,
+                        compact = false,
+                        onFinishEarly = {},
+                        onConfirmSend = { sent = true },
+                        onCancel = { cancelled = true },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Send").performTouchInput {
+            swipeDown(startY = topCenter.y, endY = topCenter.y + 160f, durationMillis = 160L)
+        }
+        composeRule.waitForIdle()
+        assertTrue("Swiping down on Assistant bar must cancel/dismiss", cancelled)
+        assertFalse("Swiping down must NOT accidentally send the message", sent)
     }
 }

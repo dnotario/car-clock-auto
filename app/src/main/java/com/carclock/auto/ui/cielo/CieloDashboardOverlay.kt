@@ -2352,26 +2352,33 @@ internal fun CieloAssistantVoiceBar(
             val sendFg = if (phase.isWhatsApp) Color.White else tokens.onPrimary
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 96.dp, minHeight = CieloTouch.CompactTarget)
+                    .defaultMinSize(
+                        minWidth = if (compact) CieloTouch.CompactTarget else 96.dp,
+                        minHeight = CieloTouch.CompactTarget,
+                    )
                     .clip(CircleShape)
                     .background(sendBg)
                     .cieloTactileClickable(onClick = onConfirmSend)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = if (compact) 0.dp else 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
             ) {
                 Icon(
                     imageVector = CarIcons.Send,
                     contentDescription = "Send message",
                     tint = sendFg,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(if (compact) 23.dp else 18.dp),
                 )
-                Text(
-                    text = "Send",
-                    color = sendFg,
-                    fontSize = CieloType.Action,
-                    fontWeight = FontWeight.Bold,
-                )
+                if (!compact) {
+                    Text(
+                        text = "Send",
+                        color = sendFg,
+                        fontSize = CieloType.Action,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
             }
         }
 

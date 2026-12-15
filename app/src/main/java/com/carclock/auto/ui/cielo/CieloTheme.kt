@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
@@ -35,8 +36,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.messaging.CarMessageStore
@@ -853,3 +859,49 @@ internal fun computeCieloMapInsets(
         )
     }
 }
+
+/**
+ * Measures the single-line rendered width (in [Dp]) of [text] at [fontSize] and [fontWeight],
+ * automatically respecting the live display density and system font scale.
+ */
+@Composable
+internal fun rememberCieloTextWidthDp(
+    text: String,
+    fontSize: TextUnit,
+    fontWeight: FontWeight = FontWeight.Bold,
+): Dp {
+    if (text.isEmpty()) return 0.dp
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = remember(fontSize, fontWeight) {
+        TextStyle(fontSize = fontSize, fontWeight = fontWeight)
+    }
+    return remember(text, style, density.density, density.fontScale) {
+        val widthPx = textMeasurer.measure(
+            text = text,
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+        ).size.width
+        with(density) { widthPx.toDp() }
+    }
+}
+
+/**
+ * Returns `true` when [text] fits completely inside [availableWidthDp] (plus [safetyMarginDp])
+ * without truncation, allowing car buttons to stay Icon+Label when spacious and collapse cleanly
+ * to crisp Icon-Only pills when constrained by narrow displays or large system font scales.
+ */
+@Composable
+internal fun rememberCieloTextFits(
+    text: String,
+    fontSize: TextUnit,
+    fontWeight: FontWeight = FontWeight.Bold,
+    availableWidthDp: Dp,
+    safetyMarginDp: Dp = 4.dp,
+): Boolean {
+    if (text.isEmpty()) return true
+    val textWidth = rememberCieloTextWidthDp(text = text, fontSize = fontSize, fontWeight = fontWeight)
+    return textWidth + safetyMarginDp <= availableWidthDp
+}
+

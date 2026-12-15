@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -199,15 +202,21 @@ private fun NowPlayingBar(
                     text = snapshot.title,
                     color = palette.primaryText,
                     fontSize = if (compact) 14.sp else 16.sp,
+                    lineHeight = if (compact) 18.sp else 20.sp,
                     fontWeight = FontWeight.SemiBold,
+                    minLines = 1,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = statusNote ?: snapshot.subtitle,
+                    text = (statusNote ?: snapshot.subtitle).ifBlank { " " },
                     color = if (statusNote != null && statusNote.contains("blocks")) Color(0xFFFBBF24) else palette.secondaryText,
                     fontSize = if (compact) 11.sp else 13.sp,
+                    lineHeight = if (compact) 14.sp else 16.sp,
+                    minLines = 1,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -904,31 +913,54 @@ private fun ClassicMediaQuickPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val fontSize = if (compact) 12.sp else 13.sp
+    val fg = if (active) palette.accent else palette.primaryText
+    BoxWithConstraints(
         modifier = modifier
             .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
             .clip(CircleShape)
             .background(if (active) palette.accent.copy(alpha = 0.22f) else palette.chipBg)
             .border(1.dp, if (active) palette.accent else palette.border, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            .semantics { contentDescription = label }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (active) palette.accent else palette.primaryText,
-            modifier = Modifier.size(17.dp),
-        )
-        Text(
+        val textFits = rememberCieloTextFits(
             text = label,
-            color = if (active) palette.accent else palette.primaryText,
-            fontSize = if (compact) 12.sp else 13.sp,
+            fontSize = fontSize,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            availableWidthDp = (maxWidth - 43.dp).coerceAtLeast(0.dp),
         )
+        if (!textFits) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(if (compact) 19.dp else 21.dp),
+            )
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

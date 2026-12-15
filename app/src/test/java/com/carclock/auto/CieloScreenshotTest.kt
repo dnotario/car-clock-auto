@@ -1502,6 +1502,201 @@ class CieloScreenshotTest {
         }
     }
 
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp-mdpi")
+    fun renderCielo18NarrowPortraitAdaptiveIcons() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val spotifyApp = MediaAppDiscovery.MediaAppEntry(
+            packageName = "com.spotify.music",
+            label = "Spotify",
+            hasActiveSession = true,
+            isPlaying = true,
+            isCarMedia = true,
+        )
+        val browserState = CarMediaHub.BrowserState(
+            app = spotifyApp,
+            stack = listOf(
+                CarMediaHub.BrowseNode("root", "Your Library"),
+                CarMediaHub.BrowseNode("web:queue", "Up Next Queue"),
+            ),
+            items = listOf(
+                CarMediaHub.BrowseItem("spotify:track:1eyzqe2QqGZUmfcPZtrIyt", "Midnight City", "Now Playing • M83", isBrowsable = false, isPlayable = true, icon = nowPlaying.artwork, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:track:t2", "A Real Hero", "Up Next • College", isBrowsable = false, isPlayable = true, canQueue = true),
+            ),
+        )
+
+        captureScene("cielo_18_narrow_portrait_adaptive_icons.png") {
+            SceneFrame(mapBg = null, fallbackBg = Color(0xFF0A101E)) {
+                androidx.compose.foundation.layout.Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+                ) {
+                    com.carclock.auto.ui.CieloMediaCard(
+                        nowPlaying = nowPlaying,
+                        activeSessions = sessions,
+                        actionStatus = null,
+                        tokens = tokens,
+                        compact = true,
+                        onTogglePlayPause = {},
+                        onSkipPrevious = {},
+                        onSkipNext = {},
+                        onCycleSession = {},
+                        onOpenMediaWindow = {},
+                        onOpenJumpTarget = {},
+                        onOpenContextTarget = {},
+                        onOpenQueue = {},
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    CieloMediaWindow(
+                        apps = listOf(spotifyApp),
+                        nowPlaying = nowPlaying,
+                        activeSessions = sessions,
+                        browserState = browserState,
+                        sessionAccessGranted = true,
+                        spotifyConfigured = true,
+                        actionStatus = null,
+                        isWideLayout = false,
+                        tokens = tokens,
+                        compact = true,
+                        onRefresh = {},
+                        onSelectApp = {},
+                        onSelectSession = {},
+                        onOpenFolder = {},
+                        onPlayItem = {},
+                        onNavigateUp = {},
+                        onCloseWindow = {},
+                        onStartVoiceSearch = {},
+                        onOpenKeyboardSearch = {},
+                        onOpenQueue = {},
+                        onOpenJumpTarget = {},
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo19CollapsedEdgePeekAndIdle() {
+        val (_, _, speech) = sampleData()
+        val tokens = cieloTokens(nightMode = true)
+        val mapBg = loadMapBg("map_night_deck.png")
+
+        captureScene("cielo_19_collapsed_edge_peek_and_idle.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = false,
+                    isPlaying = false,
+                    unreadCount = 0,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                // Idle Media + Empty Messages column on right-center to audit empty states
+                CieloWideDashboardColumn(
+                    nowPlaying = null,
+                    activeSessions = emptyList(),
+                    mediaActionStatus = null,
+                    threads = emptyList(),
+                    speakingThreadKey = null,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onMarkRead = {},
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(top = 14.dp, bottom = 14.dp)
+                        .width(436.dp)
+                        .fillMaxHeight(),
+                )
+
+                // Collapsed Edge Peek Pill on right edge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(end = 6.dp),
+                ) {
+                    com.carclock.auto.ui.CieloEdgePeekPill(
+                        isPlaying = true,
+                        unreadCount = 3,
+                        tokens = tokens,
+                        onExpand = {},
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w360dp-h780dp-mdpi")
+    fun renderCielo20NarrowMessagingDraftReply() {
+        val (_, threads, speech) = sampleData()
+        val tokens = cieloTokens(nightMode = true)
+
+        captureScene("cielo_20_narrow_messaging_draft_reply.png") {
+            SceneFrame(mapBg = null, fallbackBg = Color(0xFF0A101E)) {
+                CieloMessagingWindow(
+                    threads = threads,
+                    channelFilter = null,
+                    openThread = threads.first(),
+                    speakingThreadKey = null,
+                    drivingRestricted = false,
+                    isWideLayout = false,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    voiceReplyPhase = CieloVoiceReplyPhase.DraftReady(
+                        threadKey = threads.first().key,
+                        threadTitle = threads.first().title,
+                        text = "On my way — parking by Kearny St in 4 minutes!",
+                        cleanedByNano = true,
+                    ),
+                    micLevel = 0f,
+                    feedbackBanner = null,
+                    tokens = tokens,
+                    compact = true,
+                    onSelectFilter = {},
+                    onOpenThread = {},
+                    onBackToInbox = {},
+                    onToggleReadThread = {},
+                    onMarkRead = {},
+                    onStartVoiceReply = {},
+                    onFinishVoiceReply = {},
+                    onCancelVoiceReply = {},
+                    onSendReply = { _, _ -> },
+                    onCloseWindow = {},
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(12.dp),
+                )
+            }
+        }
+    }
+
     @Composable
     private fun SceneFrame(
         mapBg: ImageBitmap?,
