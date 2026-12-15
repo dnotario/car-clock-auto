@@ -2,10 +2,14 @@ package com.carclock.auto
 
 import android.view.KeyEvent
 import com.carclock.auto.media.SpotifyWebApi
+import com.carclock.auto.messaging.CarContactsStore
+import com.carclock.auto.messaging.CarContactsStore.PhoneEntry
+import com.carclock.auto.messaging.CarContactsStore.SyncedContact
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.messaging.CarMessageStore.ChannelType
 import com.carclock.auto.messaging.CarMessageStore.ConversationThread
 import com.carclock.auto.messaging.CarMessageStore.MessageLine
+import com.carclock.auto.messaging.CarPhoneCaller
 import com.carclock.auto.messaging.CarSmsSender
 import com.carclock.auto.speech.CarVoiceAssistant
 import com.carclock.auto.speech.CarVoiceAssistant.MediaCommand
@@ -26,10 +30,14 @@ class VoiceAssistantTest {
             activeSenders = listOf("Maya Lin", "Alex Rivera"),
             nowPlayingTitle = "Midnight City by M83",
             focusedThreadTitle = "Maya Lin",
+            contactHints = listOf("c1|Maya Lin [Mobile]", "c2|Alex Rivera (aka Al) [Mobile, Work]"),
         )
         assertTrue(prompt.contains("Active message threads: Maya Lin, Alex Rivera"))
         assertTrue(prompt.contains("Currently open chat thread: Maya Lin"))
         assertTrue(prompt.contains("Currently playing: Midnight City by M83"))
+        assertTrue(prompt.contains("c1|Maya Lin"))
+        assertTrue(prompt.contains("make_call"))
+        assertTrue(prompt.contains("Contact matching rule"))
         assertTrue(prompt.contains("Text Maya I'm five minutes away"))
 
         val body = CarVoiceAssistant.buildCloudGeminiRequestBody(prompt)
@@ -75,15 +83,21 @@ class VoiceAssistantTest {
             CarVoiceAssistant.parseIntentJson(alongRoute, "find coffee along the way"),
         )
 
-        val msg = """{"intent":"send_message","recipient":"Alex","message":"I'm 5 minutes away.","channel":"whatsapp"}"""
+        val msg = """{"intent":"send_message","recipient":"Alex Rivera","contact_id":"c7","phone_label":"mobile","message":"I'm 5 minutes away.","channel":"whatsapp"}"""
         assertEquals(
-            VoiceIntent.SendMessage("Alex", "I'm 5 minutes away.", channelHint = "whatsapp"),
+            VoiceIntent.SendMessage("Alex Rivera", "I'm 5 minutes away.", channelHint = "whatsapp", contactId = "c7", phoneLabel = "mobile"),
             CarVoiceAssistant.parseIntentJson(msg, "whatsapp alex im 5 minutes away"),
         )
 
-        val read = """{"intent":"read_messages","recipient":"Maya"}"""
+        val call = """{"intent":"make_call","recipient":"John Smith","contact_id":"c12","phone_label":"work"}"""
         assertEquals(
-            VoiceIntent.ReadMessages("Maya"),
+            VoiceIntent.MakeCall("John Smith", contactId = "c12", phoneLabel = "work"),
+            CarVoiceAssistant.parseIntentJson(call, "call jon smith at work"),
+        )
+
+        val read = """{"intent":"read_messages","recipient":"Maya","contact_id":"c3"}"""
+        assertEquals(
+            VoiceIntent.ReadMessages("Maya", contactId = "c3"),
             CarVoiceAssistant.parseIntentJson(read, "read messages from maya"),
         )
 
@@ -107,7 +121,37 @@ class VoiceAssistantTest {
     }
 
     @Test
-    fun fallsBackToDeterministicLocalParserForNavigationMessagesAndMusic() {
+    fun parsesStage2LlmContactMatchPromptAndJson() {
+        val prompt = CarVoiceAssistant.buildContactMatchPrompt(
+            spokenRecipient = "Jon Smith",
+            contactHints = listOf("c12|John Smith [Mobile, Work]", "c19|Jonathan Smith"),
+            actionLabel = "make a phone call",
+            phoneLabelHint = "work",
+        )
+        assertTrue(prompt.contains("Spoken recipient: \"Jon Smith\""))
+        assertTrue(prompt.contains("Requested phone type: work"))
+        assertTrue(prompt.contains("c12|John Smith"))
+
+        val raw = """
+            ```json
+            {"contact_id":"c12","phone_label":"work","alternates":["c19"],"confidence":"high"}
+            ```
+        """.trimIndent()
+        val parsed = CarVoiceAssistant.parseContactMatchJson(raw)
+        assertNotNull(parsed)
+        assertEquals("c12", parsed!!.contactId)
+        assertEquals("work", parsed.phoneLabel)
+        assertEquals(listOf("c19"), parsed.alternateIds)
+        assertEquals("high", parsed.confidence)
+
+        val noMatch = CarVoiceAssistant.parseContactMatchJson("""{"contact_id":"","alternates":[],"confidence":"low"}""")
+        assertNotNull(noMatch)
+        assertNull(noMatch!!.contactId)
+        assertTrue(noMatch.alternateIds.isEmpty())
+    }
+
+    @Test
+    fun fallsBackToDeterministicLocalParserForNavigationCallsMessagesAndMusic() {
         // Navigation
         assertEquals(
             VoiceIntent.Navigate("Pike Place Market", alongRoute = false),
@@ -118,12 +162,41 @@ class VoiceAssistantTest {
             CarVoiceAssistant.parseIntentLocally("Find coffee shops along the way"),
         )
 
+        // Phone Calls
+        assertEquals(
+            VoiceIntent.MakeCall("Mom", phoneLabel = null),
+            CarVoiceAssistant.parseIntentLocally("Call Mom"),
+        )
+        assertEquals(
+            VoiceIntent.MakeCall("Alex Rivera", phoneLabel = "work"),
+            CarVoiceAssistant.parseIntentLocally("Call Alex Rivera at work"),
+        )
+        assertEquals(
+            VoiceIntent.MakeCall("Sarah", phoneLabel = null),
+            CarVoiceAssistant.parseIntentLocally("Give Sarah a call"),
+        )
+        assertEquals(
+            VoiceIntent.MakeCall("206-555-0199", phoneLabel = null),
+            CarVoiceAssistant.parseIntentLocally("Dial 206-555-0199"),
+        )
+        assertEquals(
+            VoiceIntent.MakeCall("my wife", phoneLabel = "mobile"),
+            CarVoiceAssistant.parseIntentLocally("Phone my wife on mobile"),
+        )
+
         // Messages
         assertEquals(
             VoiceIntent.SendMessage("Maya Lin", "I'm almost there", channelHint = "whatsapp"),
             CarVoiceAssistant.parseIntentLocally(
                 "WhatsApp Maya Lin I'm almost there",
                 activeSenders = listOf("Maya Lin", "Alex Rivera"),
+            ),
+        )
+        assertEquals(
+            VoiceIntent.SendMessage("Elena Martinez", "Picking up groceries", channelHint = "sms"),
+            CarVoiceAssistant.parseIntentLocally(
+                "Text Elena Martinez Picking up groceries",
+                contactNames = listOf("Elena Martinez", "John Smith"),
             ),
         )
         assertEquals(
@@ -175,12 +248,14 @@ class VoiceAssistantTest {
     }
 
     @Test
-    fun matchesContactsAndActiveNotificationThreadsAccurately() {
+    fun matchesContactsAndActiveNotificationThreadsAccuratelyIncludingFuzzyAsrErrors() {
         val contacts = listOf(
             CarSmsSender.ContactMatch("Alex Rivera", "+1 (206) 555-0142", "Home"),
             CarSmsSender.ContactMatch("Alex Rivera", "+1 206-555-0199", "Mobile"),
             CarSmsSender.ContactMatch("Alexander Smith", "+1 206-555-0188", "Mobile"),
             CarSmsSender.ContactMatch("José García", "+1 415-555-0101", "Mobile"),
+            CarSmsSender.ContactMatch("Stephen Wright", "+1 415-555-0102", "Mobile"),
+            CarSmsSender.ContactMatch("Kaitlyn Brooks", "+1 415-555-0103", "Mobile"),
         )
 
         val alexMatches = CarSmsSender.matchContactsPure(contacts, "Alex")
@@ -190,6 +265,10 @@ class VoiceAssistantTest {
         val joseMatches = CarSmsSender.matchContactsPure(contacts, "Jose Garcia")
         assertEquals(1, joseMatches.size)
         assertEquals("José García", joseMatches.first().displayName)
+
+        // Fuzzy / phonetic ASR mistakes should now match instead of failing exact lookup!
+        assertEquals("Stephen Wright", CarSmsSender.matchContactsPure(contacts, "Steven").firstOrNull()?.displayName)
+        assertEquals("Kaitlyn Brooks", CarSmsSender.matchContactsPure(contacts, "Caitlin").firstOrNull()?.displayName)
 
         assertEquals("***0199", CarSmsSender.maskPhoneForLog("+1 206-555-0199"))
 
@@ -219,9 +298,134 @@ class VoiceAssistantTest {
         )
 
         assertEquals("wa-maya", CarSmsSender.findMatchingThread(listOf(smsThread, waThread), "Maya")?.key)
+        assertEquals("wa-maya", CarSmsSender.findMatchingThread(listOf(smsThread, waThread), "Maja")?.key) // ASR typo
         assertEquals("sms-maya", CarSmsSender.findMatchingThread(listOf(smsThread, waThread), "Maya", "sms")?.key)
         assertEquals("wa-maya", CarSmsSender.findMatchingThread(listOf(smsThread, waThread), "Maya", "whatsapp")?.key)
         assertNull(CarSmsSender.findMatchingThread(listOf(smsThread), "Maya", "whatsapp"))
+    }
+
+    @Test
+    fun syncedContactsStoreCachesSerializesAndMatchesPhoneticNicknamesAndRelations() {
+        val synced = listOf(
+            SyncedContact(
+                id = "c1",
+                displayName = "John Smith",
+                phones = listOf(
+                    PhoneEntry("+1 206-555-0101", "Mobile", isPrimary = true),
+                    PhoneEntry("+1 206-555-0102", "Work", isPrimary = false),
+                ),
+                nicknames = listOf("Johnny"),
+                organization = "Acme Corp",
+                starred = true,
+                timesContacted = 15,
+            ),
+            SyncedContact(
+                id = "c2",
+                displayName = "Elena Martinez",
+                phones = listOf(PhoneEntry("+1 206-555-0200", "Mobile", isPrimary = true)),
+                relations = listOf("Spouse"),
+                starred = true,
+                timesContacted = 40,
+            ),
+            SyncedContact(
+                id = "c3",
+                displayName = "Maria Notario",
+                phones = listOf(PhoneEntry("+1 206-555-0300", "Mobile")),
+                nicknames = listOf("Mom"),
+                relations = listOf("Mother"),
+            ),
+            SyncedContact(
+                id = "c4",
+                displayName = "David Chen",
+                phones = listOf(PhoneEntry("+1 206-555-0400", "Mobile")),
+            ),
+            SyncedContact(
+                id = "c5",
+                displayName = "Shawn O'Connor",
+                phones = listOf(PhoneEntry("+1 206-555-0500", "Mobile")),
+            ),
+            SyncedContact(
+                id = "c6",
+                displayName = "Dr. Priya Patel",
+                phones = listOf(PhoneEntry("+1 206-555-0600", "Work")),
+                organization = "Smile Dental - Dentist",
+            ),
+            SyncedContact(
+                id = "c7",
+                displayName = "Kristen Lee",
+                phones = listOf(PhoneEntry("+1 206-555-0700", "Mobile")),
+            ),
+            SyncedContact(
+                id = "c8",
+                displayName = "Catherine Park",
+                phones = listOf(PhoneEntry("+1 206-555-0800", "Mobile")),
+            ),
+        )
+
+        // 1. JSON persistence round-trip
+        val cacheState = CarContactsStore.SyncState(contacts = synced, syncedAtMs = 1_700_000_000_000L)
+        val json = CarContactsStore.serializeCacheJson(cacheState)
+        val restored = CarContactsStore.parseCacheJson(json)
+        assertNotNull(restored)
+        assertEquals(synced.size, restored!!.contacts.size)
+        assertEquals(1_700_000_000_000L, restored.syncedAtMs)
+        assertEquals("Elena Martinez", restored.contacts[1].displayName)
+        assertEquals(listOf("Spouse"), restored.contacts[1].relations)
+
+        // 2. Privacy-friendly promptLine never exposes phone digits
+        val promptLine = synced[0].promptLine()
+        assertTrue(promptLine.contains("c1|John Smith"))
+        assertTrue(promptLine.contains("aka Johnny"))
+        assertTrue(promptLine.contains("Acme Corp"))
+        assertTrue(promptLine.contains("[Mobile, Work]"))
+        assertFalse(promptLine.contains("555-0101"))
+
+        // 3. Phone label selection
+        assertEquals("+1 206-555-0102", synced[0].preferredPhone("work")?.number)
+        assertEquals("+1 206-555-0101", synced[0].preferredPhone("mobile")?.number)
+        assertEquals("+1 206-555-0101", synced[0].preferredPhone(null)?.number)
+
+        // 4. Fuzzy, phonetic, transposition, nickname, relation & organization matching
+        assertEquals("c1", CarContactsStore.rankContacts(synced, "Jon Smith").firstOrNull()?.contact?.id)
+        assertEquals("c2", CarContactsStore.rankContacts(synced, "my wife").firstOrNull()?.contact?.id)
+        assertEquals("c3", CarContactsStore.rankContacts(synced, "Mom").firstOrNull()?.contact?.id)
+        assertEquals("c4", CarContactsStore.rankContacts(synced, "Dave").firstOrNull()?.contact?.id)
+        assertEquals("c5", CarContactsStore.rankContacts(synced, "Sean").firstOrNull()?.contact?.id)
+        assertEquals("c6", CarContactsStore.rankContacts(synced, "dentist").firstOrNull()?.contact?.id)
+        assertEquals("c7", CarContactsStore.rankContacts(synced, "Kirsten").firstOrNull()?.contact?.id)
+        assertEquals("c8", CarContactsStore.rankContacts(synced, "Kathy").firstOrNull()?.contact?.id)
+
+        // 5. Large-book transcript candidate shortlisting pulls ASR-misspelled contact into Nano budget
+        val largeDirectory = buildList {
+            for (i in 1..95) {
+                add(SyncedContact("filler$i", "Person Number$i", listOf(PhoneEntry("+1 555-000-${1000 + i}", "Mobile"))))
+            }
+            addAll(synced)
+        }
+        val nanoShortlist = CarContactsStore.buildCandidatesForTranscript(
+            contacts = largeDirectory,
+            transcript = "Call Jon Smith at work",
+            maxCount = 10,
+        )
+        assertEquals(10, nanoShortlist.size)
+        assertTrue(
+            "Shortlist should include John Smith for ASR-misspelled 'Jon Smith'",
+            nanoShortlist.any { it.id == "c1" },
+        )
+
+        val cloudAll = CarContactsStore.buildCandidatesForTranscript(
+            contacts = largeDirectory,
+            transcript = "Call Jon Smith",
+            maxCount = CarVoiceAssistant.CLOUD_CONTACT_PROMPT_LIMIT,
+        )
+        assertEquals(largeDirectory.size, cloudAll.size)
+    }
+
+    @Test
+    fun normalizesDialablePhoneNumbersSafely() {
+        assertEquals("+12065550199", CarPhoneCaller.normalizeDialableNumber("+1 (206) 555-0199"))
+        assertEquals("2065550199", CarPhoneCaller.normalizeDialableNumber("206-555-0199"))
+        assertEquals("", CarPhoneCaller.normalizeDialableNumber("   ---  "))
     }
 
     @Test

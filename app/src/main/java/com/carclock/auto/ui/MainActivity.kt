@@ -84,7 +84,9 @@ import com.carclock.auto.media.CarMediaNotificationListener
 import com.carclock.auto.media.SpotifyAppRemoteConfig
 import com.carclock.auto.media.SpotifyRemoteBridge
 import com.carclock.auto.media.SpotifyWebApi
+import com.carclock.auto.messaging.CarContactsStore
 import com.carclock.auto.messaging.CarMessageStore
+import com.carclock.auto.messaging.CarPhoneCaller
 import com.carclock.auto.messaging.CarSmsSender
 import com.carclock.auto.nav.CarLocationProvider
 import com.carclock.auto.nav.CarNavAssets
@@ -192,6 +194,7 @@ private fun CompanionScreen(
     val spotifyBridgeState by SpotifyRemoteBridge.state.collectAsState()
     val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
     val unreadThreads by CarMessageStore.conversations.collectAsState()
+    val contactsSyncState by CarContactsStore.state.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
     val voiceConfig by CarVoiceAssistant.config.collectAsState()
     val assistantPhase by CarVoiceAssistant.phase.collectAsState()
@@ -230,6 +233,7 @@ private fun CompanionScreen(
     }
     var contactsGranted by remember { mutableStateOf(CarSmsSender.hasContactsPermission(context)) }
     var smsGranted by remember { mutableStateOf(CarSmsSender.hasSendSmsPermission(context)) }
+    var callPhoneGranted by remember { mutableStateOf(CarPhoneCaller.hasCallPhonePermission(context)) }
     var btConnectGranted by remember {
         mutableStateOf(CarBluetoothMediaManager.hasBluetoothConnectPermission(context))
     }
@@ -262,7 +266,11 @@ private fun CompanionScreen(
     ) { grants ->
         contactsGranted = grants[Manifest.permission.READ_CONTACTS] == true || CarSmsSender.hasContactsPermission(context)
         smsGranted = grants[Manifest.permission.SEND_SMS] == true || CarSmsSender.hasSendSmsPermission(context)
-        AppLog.i("Voice SMS permissions updated: contacts=$contactsGranted, sendSms=$smsGranted")
+        callPhoneGranted = grants[Manifest.permission.CALL_PHONE] == true || CarPhoneCaller.hasCallPhonePermission(context)
+        AppLog.i("Voice communications permissions updated: contacts=$contactsGranted, sendSms=$smsGranted, callPhone=$callPhoneGranted")
+        if (contactsGranted) {
+            CarContactsStore.syncContactsAsync(context, force = true)
+        }
     }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -951,7 +959,48 @@ private fun CompanionScreen(
                 modifier = Modifier.padding(top = 4.dp),
             )
 
-            // Contacts + Send SMS permissions for voice-initiated new SMS messages
+            // Contacts + Send SMS + Phone Call permissions for voice messaging & calling
+            Spacer(Modifier.height(8.dp))
+            val allCommGranted = contactsGranted && smsGranted && callPhoneGranted
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        "Voice Messaging & Calls (Contacts + SMS + Phone)",
+                        color = Color(0xFFF8FAFC),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = when {
+                            allCommGranted -> "Granted — say \"Call Mom\" or \"Text Alex I'm 5 minutes away\" (always confirms first)."
+                            else -> "Needed to match contacts with the LLM, start new SMS messages, and place hands-free phone calls."
+                        },
+                        color = if (allCommGranted) Color(0xFF4ADE80) else Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                    )
+                }
+                if (!allCommGranted) {
+                    OutlinedButton(
+                        onClick = {
+                            contactsSmsPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_CONTACTS,
+                                    Manifest.permission.SEND_SMS,
+                                    Manifest.permission.CALL_PHONE,
+                                ),
+                            )
+                        },
+                    ) {
+                        Text("Grant", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // Downloaded & cached contacts directory for LLM matching
             Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -960,33 +1009,46 @@ private fun CompanionScreen(
             ) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        "New SMS by Voice (Contacts + Send SMS)",
+                        "Contacts Index for LLM Matching",
                         color = Color(0xFFF8FAFC),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                     )
+                    val syncSummary = when {
+                        contactsSyncState.syncing -> "Downloading contacts & nicknames…"
+                        contactsSyncState.contacts.isNotEmpty() ->
+                            "Synced ${contactsSyncState.contacts.size} contacts (${contactsSyncState.totalPhoneNumbers} numbers) for LLM & phonetic matching."
+                        contactsSyncState.lastError != null -> "Sync error: ${contactsSyncState.lastError}"
+                        contactsGranted -> "Not synced yet — tap Sync to download contacts locally."
+                        else -> "Grant Contacts permission above to download contacts for LLM matching."
+                    }
                     Text(
-                        text = when {
-                            contactsGranted && smsGranted -> "Granted — say \"Text Alex I'm 5 minutes away\" (always confirms before sending)."
-                            else -> "Optional — needed to start brand-new SMS messages to contacts with no unread notification."
+                        text = syncSummary,
+                        color = when {
+                            contactsSyncState.contacts.isNotEmpty() -> Color(0xFF4ADE80)
+                            contactsSyncState.lastError != null -> Color(0xFFFBBF24)
+                            else -> Color(0xFF94A3B8)
                         },
-                        color = if (contactsGranted && smsGranted) Color(0xFF4ADE80) else Color(0xFF94A3B8),
                         fontSize = 11.sp,
                     )
                 }
-                if (!contactsGranted || !smsGranted) {
-                    OutlinedButton(
-                        onClick = {
+                OutlinedButton(
+                    enabled = !contactsSyncState.syncing,
+                    onClick = {
+                        if (!contactsGranted) {
                             contactsSmsPermissionLauncher.launch(
                                 arrayOf(
                                     Manifest.permission.READ_CONTACTS,
                                     Manifest.permission.SEND_SMS,
+                                    Manifest.permission.CALL_PHONE,
                                 ),
                             )
-                        },
-                    ) {
-                        Text("Grant", fontSize = 12.sp)
-                    }
+                        } else {
+                            CarContactsStore.syncContactsAsync(context, force = true)
+                        }
+                    },
+                ) {
+                    Text(if (contactsSyncState.syncing) "Syncing…" else "Sync Contacts", fontSize = 12.sp)
                 }
             }
 
@@ -1156,7 +1218,7 @@ private fun CompanionScreen(
             OutlinedTextField(
                 value = testCommandInput,
                 onValueChange = { testCommandInput = it },
-                label = { Text("Test command (e.g. \"Play Daft Punk\", \"Navigate to Costco\")") },
+                label = { Text("Test command (e.g. \"Call Mom\", \"Text Jon on my way\", \"Play Daft Punk\")") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1168,7 +1230,9 @@ private fun CompanionScreen(
                 is CarVoiceAssistant.AssistantPhase.Thinking ->
                     "Routing \"${p.transcript}\" via ${p.backendLabel}…"
                 is CarVoiceAssistant.AssistantPhase.ConfirmMessage ->
-                    "Confirm ${p.channelLabel} to ${p.recipientName}: \"${p.messageBody}\""
+                    "Confirm ${p.channelLabel} to ${p.recipientName} (${p.recipientDetail}): \"${p.messageBody}\""
+                is CarVoiceAssistant.AssistantPhase.ConfirmCall ->
+                    "Confirm Call to ${p.recipientName} (${p.recipientDetail.ifBlank { p.phoneNumber }})"
                 is CarVoiceAssistant.AssistantPhase.Completed ->
                     "${p.title} (${p.subtitle})"
                 is CarVoiceAssistant.AssistantPhase.Error ->
@@ -1182,16 +1246,40 @@ private fun CompanionScreen(
                     modifier = Modifier.padding(top = 6.dp),
                 )
             }
-            if (assistantPhase is CarVoiceAssistant.AssistantPhase.ConfirmMessage) {
-                Spacer(Modifier.height(6.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { CarVoiceAssistant.confirmPendingMessage(context) }) {
-                        Text("Send Message")
-                    }
-                    OutlinedButton(onClick = { CarVoiceAssistant.cancel() }) {
-                        Text("Cancel")
+            when (val p = assistantPhase) {
+                is CarVoiceAssistant.AssistantPhase.ConfirmMessage -> {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { CarVoiceAssistant.confirmPendingAction(context) }) {
+                            Text("Send Message")
+                        }
+                        if (p.alternates.isNotEmpty()) {
+                            OutlinedButton(onClick = { CarVoiceAssistant.cyclePendingRecipient(context) }) {
+                                Text("Switch Contact")
+                            }
+                        }
+                        OutlinedButton(onClick = { CarVoiceAssistant.cancel() }) {
+                            Text("Cancel")
+                        }
                     }
                 }
+                is CarVoiceAssistant.AssistantPhase.ConfirmCall -> {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { CarVoiceAssistant.confirmPendingAction(context) }) {
+                            Text("Place Call")
+                        }
+                        if (p.alternates.isNotEmpty()) {
+                            OutlinedButton(onClick = { CarVoiceAssistant.cyclePendingRecipient(context) }) {
+                                Text("Switch Contact")
+                            }
+                        }
+                        OutlinedButton(onClick = { CarVoiceAssistant.cancel() }) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+                else -> Unit
             }
 
             Spacer(Modifier.height(8.dp))

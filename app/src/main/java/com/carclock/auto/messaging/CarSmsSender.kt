@@ -25,6 +25,7 @@ object CarSmsSender {
         val displayName: String,
         val phoneNumber: String,
         val label: String = "",
+        val contactId: String = "",
     )
 
     fun hasContactsPermission(context: Context): Boolean =
@@ -34,13 +35,15 @@ object CarSmsSender {
         ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
 
     /**
-     * Queries Android Contacts for phone numbers matching [recipientQuery] (name or phone digits),
-     * ranked by name relevance and mobile-number preference.
+     * Looks up phone numbers matching [recipientQuery] (name or phone digits), preferring the
+     * locally downloaded [CarContactsStore] cache and falling back to a direct Android Contacts
+     * query if needed, ranked by fuzzy/phonetic/nickname relevance and mobile-number preference.
      */
     fun findMatchingContacts(
         context: Context,
         recipientQuery: String,
         limit: Int = 3,
+        phoneLabelHint: String? = null,
     ): List<ContactMatch> {
         val cleanQuery = recipientQuery.trim()
         if (cleanQuery.isEmpty()) return emptyList()
@@ -49,6 +52,15 @@ object CarSmsSender {
         val digitsOnly = cleanQuery.filter { it.isDigit() || it == '+' }
         if (digitsOnly.count { it.isDigit() } >= 7 && cleanQuery.none { it.isLetter() }) {
             return listOf(ContactMatch(displayName = digitsOnly, phoneNumber = digitsOnly, label = "Phone"))
+        }
+
+        // First check the locally downloaded & enriched contacts store (includes nicknames, orgs, relations).
+        CarContactsStore.ensureLoaded(context)
+        val synced = CarContactsStore.state.value.contacts
+        if (synced.isNotEmpty()) {
+            val ranked = CarContactsStore.rankContacts(synced, cleanQuery, limit = limit)
+            val fromSynced = ranked.mapNotNull { it.contact.toContactMatch(phoneLabelHint) }
+            if (fromSynced.isNotEmpty()) return fromSynced
         }
 
         if (!hasContactsPermission(context)) return emptyList()
@@ -129,8 +141,8 @@ object CarSmsSender {
     // ---- Pure JVM-testable matching helpers ----
 
     /**
-     * Ranks [candidates] against [recipientQuery] using normalized exact, prefix, word-token,
-     * and substring scoring, deduplicating identical phone numbers and preferring Mobile numbers.
+     * Ranks [candidates] against [recipientQuery] using fuzzy, phonetic, nickname, prefix, and
+     * token scoring, deduplicating identical phone numbers and preferring Mobile numbers.
      */
     internal fun matchContactsPure(
         candidates: List<ContactMatch>,
@@ -139,14 +151,13 @@ object CarSmsSender {
     ): List<ContactMatch> {
         val q = normalizeName(recipientQuery)
         if (q.isEmpty()) return emptyList()
-        val qTokens = q.split(' ').filter { it.isNotEmpty() }
 
         val scored = ArrayList<Pair<Int, ContactMatch>>()
         val seenNumbers = HashSet<String>()
 
         for (c in candidates) {
-            val score = scoreNameMatch(c.displayName, q, qTokens)
-            if (score <= 0) continue
+            val score = CarContactsStore.scoreNameFuzzy(c.displayName, recipientQuery)
+            if (score < CarContactsStore.DEFAULT_MIN_FUZZY_SCORE) continue
             val mobileBonus = if (c.label.equals("Mobile", ignoreCase = true)) 4 else 0
             scored += (score + mobileBonus) to c
         }
@@ -168,7 +179,8 @@ object CarSmsSender {
 
     /**
      * Finds the best matching active notification thread (WhatsApp or SMS) for [recipientQuery],
-     * optionally respecting [channelHint] (`"whatsapp"` or `"sms"`).
+     * using fuzzy/phonetic/nickname matching and optionally respecting [channelHint]
+     * (`"whatsapp"` or `"sms"`).
      */
     internal fun findMatchingThread(
         threads: List<CarMessageStore.ConversationThread>,
@@ -177,7 +189,6 @@ object CarSmsSender {
     ): CarMessageStore.ConversationThread? {
         val q = normalizeName(recipientQuery)
         if (q.isEmpty()) return null
-        val qTokens = q.split(' ').filter { it.isNotEmpty() }
         val normalizedHint = channelHint?.trim()?.lowercase().orEmpty()
 
         var best: CarMessageStore.ConversationThread? = null
@@ -186,13 +197,13 @@ object CarSmsSender {
             if (normalizedHint == "whatsapp" && thread.channel != CarMessageStore.ChannelType.WHATSAPP) continue
             if (normalizedHint == "sms" && thread.channel != CarMessageStore.ChannelType.SMS) continue
 
-            val titleScore = scoreNameMatch(thread.title, q, qTokens)
+            val titleScore = CarContactsStore.scoreNameFuzzy(thread.title, recipientQuery)
             val senderScore = thread.messages
                 .asReversed()
                 .filter { !it.fromUser && it.sender.isNotBlank() }
-                .maxOfOrNull { scoreNameMatch(it.sender, q, qTokens) } ?: 0
+                .maxOfOrNull { CarContactsStore.scoreNameFuzzy(it.sender, recipientQuery) } ?: 0
             val baseScore = maxOf(titleScore, senderScore)
-            if (baseScore <= 0) continue
+            if (baseScore < CarContactsStore.DEFAULT_MIN_FUZZY_SCORE) continue
             val replyBonus = if (thread.canReply) 5 else 0
             val total = baseScore + replyBonus
             if (total > bestScore || (total == bestScore && best != null && thread.lastTimeMs > best.lastTimeMs)) {
@@ -204,22 +215,11 @@ object CarSmsSender {
     }
 
     internal fun scoreNameMatch(candidateName: String, normalizedQuery: String, queryTokens: List<String>): Int {
+        val fuzzy = CarContactsStore.scoreNameFuzzy(candidateName, normalizedQuery)
+        if (fuzzy >= CarContactsStore.DEFAULT_MIN_FUZZY_SCORE) return fuzzy
         val name = normalizeName(candidateName)
         if (name.isEmpty() || normalizedQuery.isEmpty()) return 0
-        if (name == normalizedQuery) return 100
-        if (name.startsWith("$normalizedQuery ")) return 92
-        val nameTokens = name.split(' ').filter { it.isNotEmpty() }
-        if (queryTokens.size == 1) {
-            val tok = queryTokens[0]
-            if (nameTokens.any { it == tok }) return 86
-            if (tok.length >= 2 && nameTokens.any { it.startsWith(tok) }) return 72
-            if (tok.length >= 3 && name.contains(tok)) return 52
-            return 0
-        }
-        if (queryTokens.all { qt -> nameTokens.any { nt -> nt == qt || (qt.length >= 2 && nt.startsWith(qt)) } }) {
-            return 88
-        }
-        if (name.contains(normalizedQuery)) return 64
+        if (queryTokens.size == 1 && queryTokens[0].length >= 3 && name.contains(queryTokens[0])) return 52
         return 0
     }
 

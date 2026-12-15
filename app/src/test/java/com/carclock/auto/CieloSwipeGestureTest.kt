@@ -424,6 +424,57 @@ class CieloSwipeGestureTest {
     }
 
     @Test
+    fun confirmCallBarRendersSwitchAndCallActionsAndDismissesOnSwipeDown() {
+        var switched = false
+        var called = false
+        var cancelled = false
+        val tokens = cieloTokens(nightMode = true)
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CieloAssistantVoiceBar(
+                        phase = CarVoiceAssistant.AssistantPhase.ConfirmCall(
+                            recipientName = "Alex Rivera",
+                            recipientDetail = "Mobile • +1 206-555-0199",
+                            phoneNumber = "+1 206-555-0199",
+                            backendLabel = "Gemini Cloud",
+                            alternates = listOf(
+                                CarVoiceAssistant.ContactChoice(
+                                    displayName = "Alex Chen",
+                                    phoneNumber = "+1 206-555-0188",
+                                    label = "Mobile",
+                                    contactId = "c9",
+                                ),
+                            ),
+                        ),
+                        micLevel = 0f,
+                        tokens = tokens,
+                        compact = false,
+                        onFinishEarly = {},
+                        onConfirmSend = { called = true },
+                        onCancel = { cancelled = true },
+                        onSwitchRecipient = { switched = true },
+                    )
+                }
+            }
+        }
+
+        composeRule.onNodeWithText("Call Alex Rivera?").assertExists()
+        composeRule.onNodeWithText("Switch").performClick()
+        composeRule.waitForIdle()
+        assertTrue("Tapping Switch must cycle alternate contact", switched)
+        assertFalse("Tapping Switch must NOT place the call", called)
+
+        composeRule.onNodeWithText("Call").performTouchInput {
+            swipeDown(startY = topCenter.y, endY = topCenter.y + 160f, durationMillis = 160L)
+        }
+        composeRule.waitForIdle()
+        assertTrue("Swiping down on ConfirmCall must dismiss", cancelled)
+        assertFalse("Swiping down must NOT accidentally dial", called)
+    }
+
+    @Test
     fun largeFontScaleAdaptsButtonsAndPreservesZeroVerticalJank() {
         val tokens = cieloTokens(nightMode = true)
         val shortSnap = sampleSnapshot().copy(

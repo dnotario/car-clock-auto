@@ -1084,8 +1084,9 @@ internal fun CieloDashboardOverlay(
                     tokens = tokens,
                     compact = compact,
                     onFinishEarly = { CarVoiceAssistant.finishListening() },
-                    onConfirmSend = { CarVoiceAssistant.confirmPendingMessage(context) },
+                    onConfirmSend = { CarVoiceAssistant.confirmPendingAction(context) },
                     onCancel = { CarVoiceAssistant.cancel() },
+                    onSwitchRecipient = { CarVoiceAssistant.cyclePendingRecipient(context) },
                 )
             } else {
                 CieloEdgeVoiceBar(
@@ -2275,6 +2276,7 @@ internal fun CieloAssistantVoiceBar(
     onFinishEarly: () -> Unit,
     onConfirmSend: () -> Unit,
     onCancel: () -> Unit,
+    onSwitchRecipient: () -> Unit = {},
 ) {
     val infinite = rememberInfiniteTransition(label = "cieloAssistantWave")
     val wavePhase by infinite.animateFloat(
@@ -2290,10 +2292,12 @@ internal fun CieloAssistantVoiceBar(
     val accessibleGreen = if (tokens.isDark) Color(0xFF22C55E) else Color(0xFF047857)
     val accentColor = when (phase) {
         is AssistantPhase.ConfirmMessage -> if (phase.isWhatsApp) accessibleGreen else tokens.primary
+        is AssistantPhase.ConfirmCall -> accessibleGreen
         is AssistantPhase.Completed -> when (phase.category) {
             ResultCategory.NAVIGATION -> tokens.primary
             ResultCategory.MUSIC -> if (tokens.isDark) tokens.playingGreen else Color(0xFF047857)
             ResultCategory.MESSAGING -> accessibleGreen
+            ResultCategory.CALL -> accessibleGreen
         }
         is AssistantPhase.Error -> if (tokens.isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
         else -> Color(0xFF9B72CB)
@@ -2390,11 +2394,29 @@ internal fun CieloAssistantVoiceBar(
                 }
             }
 
+            is AssistantPhase.ConfirmCall -> {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CarIcons.Phone,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
             is AssistantPhase.Completed -> {
                 val icon = when (phase.category) {
                     ResultCategory.NAVIGATION -> CarIcons.Navigation
                     ResultCategory.MUSIC -> CarIcons.MusicNote
                     ResultCategory.MESSAGING -> CarIcons.Check
+                    ResultCategory.CALL -> CarIcons.Phone
                 }
                 Box(
                     modifier = Modifier
@@ -2434,9 +2456,10 @@ internal fun CieloAssistantVoiceBar(
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             val primaryText = when (phase) {
-                is AssistantPhase.Listening -> if (phase.liveText.isNotBlank()) "“${phase.liveText}”" else "Navigate, message, or play music…"
+                is AssistantPhase.Listening -> if (phase.liveText.isNotBlank()) "“${phase.liveText}”" else "Navigate, call, message, or play music…"
                 is AssistantPhase.Thinking -> "Understanding “${phase.transcript}”…"
                 is AssistantPhase.ConfirmMessage -> "“${phase.messageBody}”"
+                is AssistantPhase.ConfirmCall -> "Call ${phase.recipientName}?"
                 is AssistantPhase.Completed -> phase.title
                 is AssistantPhase.Error -> phase.message
                 AssistantPhase.Idle -> ""
@@ -2452,6 +2475,9 @@ internal fun CieloAssistantVoiceBar(
                     } else {
                         "Send ${phase.channelLabel} to ${phase.recipientName}"
                     }
+                }
+                is AssistantPhase.ConfirmCall -> {
+                    phase.recipientDetail.ifBlank { phase.phoneNumber }
                 }
                 is AssistantPhase.Completed -> phase.subtitle
                 is AssistantPhase.Error -> phase.detail
@@ -2496,6 +2522,35 @@ internal fun CieloAssistantVoiceBar(
             }
         }
 
+        val hasAlternates = when (phase) {
+            is AssistantPhase.ConfirmMessage -> phase.alternates.isNotEmpty()
+            is AssistantPhase.ConfirmCall -> phase.alternates.isNotEmpty()
+            else -> false
+        }
+        if (hasAlternates) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = if (compact) CieloTouch.CompactTarget else 78.dp,
+                        minHeight = CieloTouch.CompactTarget,
+                    )
+                    .clip(CircleShape)
+                    .background(tokens.tonalContainer)
+                    .cieloTactileClickable(onClick = onSwitchRecipient)
+                    .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Switch",
+                    color = tokens.textPrimary,
+                    fontSize = CieloType.Action,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
         if (phase is AssistantPhase.ConfirmMessage) {
             val sendBg = if (phase.isWhatsApp) Color(0xFF15803D) else tokens.primary
             val sendFg = if (phase.isWhatsApp) Color.White else tokens.onPrimary
@@ -2531,9 +2586,45 @@ internal fun CieloAssistantVoiceBar(
             }
         }
 
+        if (phase is AssistantPhase.ConfirmCall) {
+            val callBg = Color(0xFF15803D)
+            val callFg = Color.White
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(
+                        minWidth = if (compact) CieloTouch.CompactTarget else 96.dp,
+                        minHeight = CieloTouch.CompactTarget,
+                    )
+                    .clip(CircleShape)
+                    .background(callBg)
+                    .cieloTactileClickable(onClick = onConfirmSend)
+                    .padding(horizontal = if (compact) 0.dp else 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                Icon(
+                    imageVector = CarIcons.Phone,
+                    contentDescription = "Place phone call",
+                    tint = callFg,
+                    modifier = Modifier.size(if (compact) 23.dp else 18.dp),
+                )
+                if (!compact) {
+                    Text(
+                        text = "Call",
+                        color = callFg,
+                        fontSize = CieloType.Action,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
+
         if (phase is AssistantPhase.Listening ||
             phase is AssistantPhase.Thinking ||
             phase is AssistantPhase.ConfirmMessage ||
+            phase is AssistantPhase.ConfirmCall ||
             phase is AssistantPhase.Error
         ) {
             Box(
