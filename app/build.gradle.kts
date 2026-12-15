@@ -204,8 +204,8 @@ android {
         applicationId = "com.carclock.auto"
         minSdk = 26
         targetSdk = 36
-        versionCode = 23
-        versionName = "0.16.2"
+        versionCode = 24
+        versionName = "0.17.0"
     }
 
     signingConfigs {
@@ -247,6 +247,14 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all { test ->
+            System.getProperty("cielo.maps.dir")?.let { dir -> test.systemProperty("cielo.maps.dir", dir) }
+            System.getProperty("cielo.screenshots.dir")?.let { dir -> test.systemProperty("cielo.screenshots.dir", dir) }
+            System.getProperty("robolectric.dependency.repo.url")?.let { url ->
+                test.systemProperty("robolectric.dependency.repo.url", url)
+            }
+        }
     }
 
     packaging {
@@ -297,5 +305,9 @@ dependencies {
     implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
     testImplementation(libs.junit)
     testImplementation(project(":headunit"))
+    testImplementation("org.robolectric:robolectric:4.16.1")
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

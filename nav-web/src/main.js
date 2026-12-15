@@ -1533,6 +1533,22 @@ window.NavBridge = {
   setPaused(paused) {
     window.__setPaused?.(Boolean(paused));
   },
+  setSafeInsets(top = 0, right = 0, bottom = 0, left = 0) {
+    const t = Math.max(0, Math.round(Number(top) || 0));
+    const r = Math.max(0, Math.round(Number(right) || 0));
+    const b = Math.max(0, Math.round(Number(bottom) || 0));
+    const l = Math.max(0, Math.round(Number(left) || 0));
+    hudInsets.top = t;
+    hudInsets.right = r;
+    hudInsets.bottom = b;
+    hudInsets.left = l;
+    const root = document.documentElement;
+    root.style.setProperty('--hud-inset-top', `${t}px`);
+    root.style.setProperty('--hud-inset-right', `${r}px`);
+    root.style.setProperty('--hud-inset-bottom', `${b}px`);
+    root.style.setProperty('--hud-inset-left', `${l}px`);
+    document.body.dataset.cieloMode = t > 0 || r > 0 || b > 0 || l > 0 ? 'true' : 'false';
+  },
   async search(query, autoPreview = false) {
     const q = String(query || '').trim();
     if (!q) return false;
@@ -1576,12 +1592,49 @@ window.NavBridge = {
   },
 };
 
+const hudInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+let currentViewOffsetX = 0;
+let currentViewOffsetY = 0;
+
+function applyCameraViewOffset(dt, snap) {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  if (w <= 0 || h <= 0) return;
+
+  // Optically re-center the 3D vehicle & route inside the unobstructed map corridor
+  // when floating Cielo cards or overlapping windows occupy part of the display.
+  const maxX = w * 0.28;
+  const maxY = h * 0.24;
+  const targetX = Math.max(-maxX, Math.min(maxX, (hudInsets.right - hudInsets.left) * 0.5));
+  const targetY = Math.max(0, Math.min(maxY, (hudInsets.bottom - hudInsets.top * 0.25) * 0.42));
+
+  const alpha = snap ? 1 : Math.min(1, dt * 7.5);
+  currentViewOffsetX += (targetX - currentViewOffsetX) * alpha;
+  currentViewOffsetY += (targetY - currentViewOffsetY) * alpha;
+
+  if (
+    Math.abs(currentViewOffsetX) < 0.35 &&
+    Math.abs(currentViewOffsetY) < 0.35 &&
+    targetX === 0 &&
+    targetY === 0
+  ) {
+    if (camera.view && camera.view.enabled) {
+      camera.clearViewOffset();
+    }
+    currentViewOffsetX = 0;
+    currentViewOffsetY = 0;
+  } else {
+    camera.setViewOffset(w, h, currentViewOffsetX, currentViewOffsetY, w, h);
+  }
+}
+
 function syncViewportSize() {
   const w = window.innerWidth;
   const h = window.innerHeight;
   if (w <= 0 || h <= 0) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  applyCameraViewOffset(0, true);
   renderer.setSize(w, h);
 }
 
@@ -1648,6 +1701,7 @@ function animate(now) {
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
   routeRenderer.update(elapsedSec, nav.routeProgressDist);
   updateCamera(dt, firstCameraSnap);
+  applyCameraViewOffset(dt, firstCameraSnap);
   firstCameraSnap = false;
 
   const focusX = nav.x + panOffsetX;

@@ -60,7 +60,7 @@ import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import kotlinx.coroutines.delay
 
-private sealed interface NavVoicePhase {
+internal sealed interface NavVoicePhase {
     data object Idle : NavVoicePhase
     data class Streaming(val sourceLabel: String, val modeLabel: String, val liveText: String) : NavVoicePhase
     data class Polishing(val rawText: String) : NavVoicePhase
@@ -78,6 +78,8 @@ private sealed interface NavVoicePhase {
  *   configured from the phone companion app for rapid iteration without rebuilding the APK.
  * - Streams live Android GPS fixes ([CarLocationProvider] → `window.NavBridge.setGps`).
  * - Syncs car Day/Night headlight sensor changes (`window.NavBridge.setTheme`).
+ * - Supports dynamic safe HUD insets (`window.NavBridge.setSafeInsets`) so Cielo floating overlays
+ *   keep the 3D map rendering edge-to-edge without colliding with Drive3D's HUD pills.
  * - Supports hands-free Voice Destination Search via car microphone + on-device
  *   [GeminiNanoSpeechEngine] (`MODE_ADVANCED` Gemini Nano / `MODE_BASIC` fallback).
  * - Pauses the WebGL render loop cleanly when switched away to another tab (`setPaused(true)`).
@@ -89,9 +91,13 @@ internal fun NavigationPage(
     active: Boolean,
     roundedCorners: Boolean,
     voiceTriggerToken: Long,
+    voiceCancelToken: Long = 0L,
     palette: ClockPalette,
     compact: Boolean,
+    safeInsets: CarNavHub.MapSafeInsets = CarNavHub.MapSafeInsets.Zero,
+    showVoiceBanner: Boolean = true,
     onVoiceListeningChanged: (Boolean) -> Unit = {},
+    onVoiceStateChanged: (phase: NavVoicePhase, micLevel: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -111,9 +117,14 @@ internal fun NavigationPage(
     var voicePhase by remember { mutableStateOf<NavVoicePhase>(NavVoicePhase.Idle) }
     var micLevel by remember { mutableFloatStateOf(0f) }
     var lastHandledVoiceToken by remember { mutableLongStateOf(0L) }
+    var lastHandledCancelToken by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
         GeminiNanoSpeechEngine.prepareAsync(context)
+    }
+
+    LaunchedEffect(voicePhase, micLevel) {
+        onVoiceStateChanged(voicePhase, micLevel)
     }
 
     LaunchedEffect(voicePhase) {
@@ -194,6 +205,15 @@ internal fun NavigationPage(
         }
     }
 
+    LaunchedEffect(voiceCancelToken) {
+        if (voiceCancelToken > lastHandledCancelToken) {
+            lastHandledCancelToken = voiceCancelToken
+            GeminiNanoSpeechEngine.cancelDictation()
+            micLevel = 0f
+            voicePhase = NavVoicePhase.Idle
+        }
+    }
+
     // Cancel recording if user navigates away from Nav tab
     LaunchedEffect(active) {
         if (!active && voicePhase is NavVoicePhase.Streaming) {
@@ -247,6 +267,13 @@ internal fun NavigationPage(
         if (!pageReady) return@LaunchedEffect
         val theme = if (nightMode) "night" else "day"
         wv.evaluateJavascript("window.NavBridge&&window.NavBridge.setTheme('$theme');", null)
+    }
+
+    // Reserve safe HUD margins for floating Cielo chrome while WebGL renders 100% edge-to-edge
+    LaunchedEffect(safeInsets, pageReady, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        wv.evaluateJavascript(safeInsets.toBridgeScript(), null)
     }
 
     // Stream live Android GPS fixes straight into Drive3D
@@ -415,7 +442,7 @@ internal fun NavigationPage(
         )
 
         // Floating Voice Destination Search pill (shown only while listening, polishing, or reporting status)
-        if (active && voicePhase !is NavVoicePhase.Idle) {
+        if (active && showVoiceBanner && voicePhase !is NavVoicePhase.Idle) {
             NavVoiceOverlayBanner(
                 phase = voicePhase,
                 micLevel = micLevel,

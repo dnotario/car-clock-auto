@@ -194,6 +194,34 @@ internal object CarIcons {
         )
     }
 
+    val Dashboard: ImageVector by lazy {
+        vector(
+            name = "Dashboard",
+            pathData = "M3,13h8V3H3v10zm0,8h8v-6H3v6zm10,0h8V11h-8v10zm0,-18v6h8V3h-8z",
+        )
+    }
+
+    val ChevronLeft: ImageVector by lazy {
+        vector(
+            name = "ChevronLeft",
+            pathData = "M15.41,7.41L14,6l-6,6 6,6 1.41,-1.41L10.83,12z",
+        )
+    }
+
+    val QueueMusic: ImageVector by lazy {
+        vector(
+            name = "QueueMusic",
+            pathData = "M15,6H3v2h12V6zm0,4H3v2h12v-2zM3,16h8v-2H3v2zM17,6v8.18c-0.31,-0.11 -0.65,-0.18 -1,-0.18 -1.66,0 -3,1.34 -3,3s1.34,3 3,3 3,-1.34 3,-3V8h3V6h-5z",
+        )
+    }
+
+    val UnfoldMore: ImageVector by lazy {
+        vector(
+            name = "UnfoldMore",
+            pathData = "M12,5.83L15.17,9l1.41,-1.41L12,3 7.41,7.59 8.83,9 12,5.83zm0,12.34L8.83,15l-1.41,1.41L12,21l4.59,-4.59L15.17,15 12,18.17z",
+        )
+    }
+
     private fun vector(name: String, pathData: String): ImageVector =
         ImageVector.Builder(
             name = name,

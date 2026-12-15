@@ -26,6 +26,26 @@ object CarNavHub {
         val autoPreview: Boolean = true,
     )
 
+    /**
+     * Safe HUD margins (in CSS px / dp) reserved for floating Cielo chrome while the 3D WebGL
+     * map itself continues to render 100% edge-to-edge underneath.
+     */
+    data class MapSafeInsets(
+        val topDp: Int = 0,
+        val rightDp: Int = 0,
+        val bottomDp: Int = 0,
+        val leftDp: Int = 0,
+    ) {
+        fun toBridgeScript(): String =
+            "window.NavBridge&&window.NavBridge.setSafeInsets(" +
+                "${topDp.coerceAtLeast(0)},${rightDp.coerceAtLeast(0)}," +
+                "${bottomDp.coerceAtLeast(0)},${leftDp.coerceAtLeast(0)});"
+
+        companion object {
+            val Zero = MapSafeInsets()
+        }
+    }
+
     private val seq = AtomicLong(1L)
     private val prefsLoaded = AtomicBoolean(false)
 

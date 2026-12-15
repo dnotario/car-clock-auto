@@ -34,6 +34,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,6 +60,7 @@ import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.launcher.WebAppStore.WebApp
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.nav.CarNavHub
+import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
@@ -73,11 +75,12 @@ import kotlin.math.sin
 private enum class ClockStyle { DIGITAL, ANALOG }
 
 private const val PAGE_NAV = 0
-private const val PAGE_CLOCK = 1
-private const val PAGE_WEB = 2
-private const val PAGE_MEDIA = 3
-private const val PAGE_MESSAGES = 4
-private const val PAGE_COUNT = 5
+private const val PAGE_CIELO = 1
+private const val PAGE_CLOCK = 2
+private const val PAGE_WEB = 3
+private const val PAGE_MEDIA = 4
+private const val PAGE_MESSAGES = 5
+private const val PAGE_COUNT = 6
 
 /**
  * Raises Compose's `touchSlop` to 28dp for car touchscreens so slight finger jitter during a tap
@@ -126,9 +129,13 @@ private fun ClockCarScreenContent(
     val pagerState = rememberPagerState(initialPage = PAGE_NAV, pageCount = { PAGE_COUNT })
     val scope = rememberCoroutineScope()
     var hasVisitedNav by remember { mutableStateOf(true) }
-    var drivingNavActive by remember { mutableStateOf(true) }
+    var drivingActivePage by remember { mutableStateOf<Int?>(PAGE_NAV) }
     var navVoiceTriggerToken by remember { mutableLongStateOf(0L) }
+    var navVoiceCancelToken by remember { mutableLongStateOf(0L) }
     var navVoiceListening by remember { mutableStateOf(false) }
+    var navVoicePhase by remember { mutableStateOf<NavVoicePhase>(NavVoicePhase.Idle) }
+    var navVoiceMicLevel by remember { mutableFloatStateOf(0f) }
+    var cieloMapInsets by remember { mutableStateOf(CarNavHub.MapSafeInsets.Zero) }
     val activeWebApp by WebAppStore.activeCarWebApp.collectAsState()
     val unreadMessages by CarMessageStore.conversations.collectAsState()
     val openNavToken by CarNavHub.openNavTabToken.collectAsState()
@@ -143,7 +150,7 @@ private fun ClockCarScreenContent(
     }
 
     LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage == PAGE_NAV) {
+        if (pagerState.currentPage == PAGE_NAV || pagerState.currentPage == PAGE_CIELO) {
             hasVisitedNav = true
         }
     }
@@ -153,11 +160,18 @@ private fun ClockCarScreenContent(
             if (activeWebApp != null) {
                 WebAppStore.closeCarWebApp()
             }
-            // Keep live 3D navigation running seamlessly when shifting from Park into Drive
-            drivingNavActive = pagerState.currentPage == PAGE_NAV
-        } else if (drivingNavActive) {
-            pagerState.scrollToPage(PAGE_NAV)
-            drivingNavActive = false
+            // Keep live 3D navigation or Cielo running seamlessly when shifting from Park into Drive
+            drivingActivePage = when (pagerState.currentPage) {
+                PAGE_NAV -> PAGE_NAV
+                PAGE_CIELO -> PAGE_CIELO
+                else -> null
+            }
+        } else {
+            val resumePage = drivingActivePage
+            if (resumePage != null) {
+                pagerState.scrollToPage(resumePage)
+                drivingActivePage = null
+            }
         }
     }
 
@@ -167,8 +181,10 @@ private fun ClockCarScreenContent(
             hasVisitedNav = true
             WebAppStore.closeCarWebApp()
             if (state.drivingRestricted) {
-                drivingNavActive = true
-            } else {
+                if (drivingActivePage != PAGE_CIELO) {
+                    drivingActivePage = PAGE_NAV
+                }
+            } else if (pagerState.currentPage != PAGE_CIELO) {
                 pagerState.animateScrollToPage(PAGE_NAV)
             }
         }
@@ -191,56 +207,79 @@ private fun ClockCarScreenContent(
         val showingWebApp = !state.drivingRestricted && openWebApp != null
         val navActive = !showingWebApp && (
             (!state.drivingRestricted && pagerState.currentPage == PAGE_NAV) ||
-                (state.drivingRestricted && drivingNavActive)
+                (state.drivingRestricted && drivingActivePage == PAGE_NAV)
             )
+        val cieloActive = !showingWebApp && (
+            (!state.drivingRestricted && pagerState.currentPage == PAGE_CIELO) ||
+                (state.drivingRestricted && drivingActivePage == PAGE_CIELO)
+            )
+        val mapActive = navActive || cieloActive
 
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(
-                    horizontal = if (compact) 10.dp else 20.dp,
-                    vertical = if (compact) 6.dp else 12.dp,
+                    start = if (cieloActive) 0.dp else if (compact) 10.dp else 20.dp,
+                    end = if (cieloActive) 0.dp else if (compact) 10.dp else 20.dp,
+                    top = if (compact) 6.dp else if (cieloActive) 8.dp else 12.dp,
+                    bottom = if (cieloActive) 0.dp else if (compact) 6.dp else 12.dp,
                 ),
         ) {
-            // Top bar: 5-tab switcher when parked, distraction-free driving header during Driving Navigation
+            // Top bar: tab switcher when parked, distraction-free driving header during Nav or Cielo
             if (!state.drivingRestricted) {
-                ParkedTopBar(
-                    state = state,
-                    pagerState = pagerState,
-                    unreadCount = unreadMessages.size,
-                    voiceListening = navVoiceListening,
-                    palette = palette,
-                    compact = compact,
-                    wideHeader = wideHeader,
-                    onSelectPage = { target ->
-                        scope.launch { pagerState.scrollToPage(target) }
-                    },
-                    onVoiceSearch = { navVoiceTriggerToken++ },
-                    onExitToCar = onExitToCar,
-                )
+                Box(
+                    modifier = Modifier.padding(
+                        horizontal = if (cieloActive) if (compact) 10.dp else 16.dp else 0.dp,
+                    ),
+                ) {
+                    ParkedTopBar(
+                        state = state,
+                        pagerState = pagerState,
+                        unreadCount = unreadMessages.size,
+                        voiceListening = navVoiceListening,
+                        palette = palette,
+                        compact = compact,
+                        wideHeader = wideHeader,
+                        onSelectPage = { target ->
+                            scope.launch { pagerState.scrollToPage(target) }
+                        },
+                        onVoiceSearch = { navVoiceTriggerToken++ },
+                        onExitToCar = onExitToCar,
+                    )
+                }
                 Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-            } else if (drivingNavActive) {
-                DrivingNavTopBar(
-                    speedKmh = state.speedKmh,
-                    nightMode = state.nightMode,
-                    voiceListening = navVoiceListening,
-                    palette = palette,
-                    compact = compact,
-                    onVoiceSearch = { navVoiceTriggerToken++ },
-                    onPauseNav = { drivingNavActive = false },
-                    onExitToCar = onExitToCar,
-                )
-                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
+            } else if (drivingActivePage != null) {
+                Box(
+                    modifier = Modifier.padding(
+                        horizontal = if (cieloActive) if (compact) 10.dp else 16.dp else 0.dp,
+                    ),
+                ) {
+                    DrivingNavTopBar(
+                        cieloMode = drivingActivePage == PAGE_CIELO,
+                        speedKmh = state.speedKmh,
+                        nightMode = state.nightMode,
+                        voiceListening = navVoiceListening,
+                        palette = palette,
+                        compact = compact,
+                        onToggleCieloMode = {
+                            drivingActivePage = if (drivingActivePage == PAGE_CIELO) PAGE_NAV else PAGE_CIELO
+                        },
+                        onVoiceSearch = { navVoiceTriggerToken++ },
+                        onPauseNav = { drivingActivePage = null },
+                        onExitToCar = onExitToCar,
+                    )
+                }
+                Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
             }
 
-            // Main content area: persistent Drive3D Navigation layer shares space cleanly with parked/driving views
+            // Main content area: persistent Drive3D Navigation layer shared by Nav and Cielo tabs
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
                 if (state.drivingRestricted) {
-                    if (!drivingNavActive) {
+                    if (drivingActivePage == null) {
                         DrivingPausedView(
                             now = now,
                             use24Hour = use24Hour,
@@ -248,7 +287,11 @@ private fun ClockCarScreenContent(
                             palette = palette,
                             onOpenNavigation = {
                                 hasVisitedNav = true
-                                drivingNavActive = true
+                                drivingActivePage = PAGE_NAV
+                            },
+                            onOpenCielo = {
+                                hasVisitedNav = true
+                                drivingActivePage = PAGE_CIELO
                             },
                             onExitToCar = onExitToCar,
                         )
@@ -274,17 +317,39 @@ private fun ClockCarScreenContent(
                     )
                 }
 
-                // Keep Drive3D WebView mounted so active routes survive tab & Park/Drive switches
+                // Keep Drive3D WebView mounted so active routes survive Nav/Cielo & Park/Drive switches
                 if (hasVisitedNav) {
                     NavigationPage(
                         nightMode = state.nightMode,
-                        active = navActive,
-                        roundedCorners = !compact,
+                        active = mapActive,
+                        roundedCorners = !compact && !cieloActive,
                         voiceTriggerToken = navVoiceTriggerToken,
+                        voiceCancelToken = navVoiceCancelToken,
                         palette = palette,
                         compact = compact,
+                        safeInsets = if (cieloActive) cieloMapInsets else CarNavHub.MapSafeInsets.Zero,
+                        showVoiceBanner = !cieloActive,
                         onVoiceListeningChanged = { listening -> navVoiceListening = listening },
-                        modifier = if (navActive) Modifier.fillMaxSize() else Modifier.size(0.dp),
+                        onVoiceStateChanged = { phase, level ->
+                            navVoicePhase = phase
+                            navVoiceMicLevel = level
+                        },
+                        modifier = if (mapActive) Modifier.fillMaxSize() else Modifier.size(0.dp),
+                    )
+                }
+
+                // Cielo spatial overlay (floating rail, Media/Messages deck, overlapping windows) over live 3D map
+                if (cieloActive) {
+                    CieloDashboardOverlay(
+                        nightMode = state.nightMode,
+                        drivingRestricted = state.drivingRestricted,
+                        navVoicePhase = navVoicePhase,
+                        navVoiceMicLevel = navVoiceMicLevel,
+                        onTriggerNavVoice = { navVoiceTriggerToken++ },
+                        onFinishNavVoice = { GeminiNanoSpeechEngine.finishDictation() },
+                        onCancelNavVoice = { navVoiceCancelToken++ },
+                        onSafeInsetsChanged = { insets -> cieloMapInsets = insets },
+                        modifier = Modifier.fillMaxSize(),
                     )
                 }
             }
@@ -388,11 +453,13 @@ private fun ParkedTopBar(
 
 @Composable
 private fun DrivingNavTopBar(
+    cieloMode: Boolean,
     speedKmh: Int?,
     nightMode: Boolean,
     voiceListening: Boolean,
     palette: ClockPalette,
     compact: Boolean,
+    onToggleCieloMode: () -> Unit,
     onVoiceSearch: () -> Unit,
     onPauseNav: () -> Unit,
     onExitToCar: (() -> Unit)?,
@@ -407,8 +474,12 @@ private fun DrivingNavTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             StatusBadge(
-                icon = CarIcons.Navigation,
-                label = if (speedKmh != null && speedKmh > 0) "NAV  •  $speedKmh km/h" else "NAVIGATION",
+                icon = if (cieloMode) CarIcons.Dashboard else CarIcons.Navigation,
+                label = if (speedKmh != null && speedKmh > 0) {
+                    if (cieloMode) "CIELO  •  $speedKmh km/h" else "NAV  •  $speedKmh km/h"
+                } else {
+                    if (cieloMode) "CIELO" else "NAVIGATION"
+                },
                 accent = Color(0xFF38BDF8),
                 surface = palette.chipBg,
                 textColor = palette.primaryText,
@@ -431,13 +502,23 @@ private fun DrivingNavTopBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CarPillButton(
-                label = if (voiceListening) "Listening…" else if (compact) "Speak" else "Voice Dest",
-                active = true,
+                label = if (cieloMode) "Classic Nav" else "Cielo",
+                active = cieloMode,
                 palette = palette,
                 compact = compact,
-                icon = CarIcons.Mic,
-                onClick = onVoiceSearch,
+                icon = if (cieloMode) CarIcons.Navigation else CarIcons.Dashboard,
+                onClick = onToggleCieloMode,
             )
+            if (!cieloMode) {
+                CarPillButton(
+                    label = if (voiceListening) "Listening…" else if (compact) "Speak" else "Voice Dest",
+                    active = true,
+                    palette = palette,
+                    compact = compact,
+                    icon = CarIcons.Mic,
+                    onClick = onVoiceSearch,
+                )
+            }
             CarPillButton(
                 label = "Park Gate",
                 active = false,
@@ -479,17 +560,17 @@ private fun ParkedPagerBody(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Disable horizontal swipe on the Nav page so 1-finger map panning & pinch-zoom never steal focus
+        // Disable horizontal swipe on Nav and Cielo so map panning & Cielo card gestures never fight the pager
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = pagerState.currentPage != PAGE_NAV,
+            userScrollEnabled = pagerState.currentPage != PAGE_NAV && pagerState.currentPage != PAGE_CIELO,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth(),
         ) { page ->
             when (page) {
-                // Persistent NavigationPage overlays this slot when PAGE_NAV is selected
-                PAGE_NAV -> Box(modifier = Modifier.fillMaxSize())
+                // Persistent NavigationPage (and CieloDashboardOverlay on PAGE_CIELO) overlays these slots
+                PAGE_NAV, PAGE_CIELO -> Box(modifier = Modifier.fillMaxSize())
 
                 PAGE_CLOCK -> Column(
                     modifier = Modifier.fillMaxSize(),
@@ -574,8 +655,8 @@ private fun ParkedPagerBody(
             }
         }
 
-        // Bottom page indicator (hidden on Nav so the 3D map gets full vertical screen space)
-        if (pagerState.currentPage != PAGE_NAV) {
+        // Bottom page indicator (hidden on Nav & Cielo so the 3D map gets full vertical screen space)
+        if (pagerState.currentPage != PAGE_NAV && pagerState.currentPage != PAGE_CIELO) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -602,7 +683,7 @@ private fun ParkedPagerBody(
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = when (pagerState.currentPage) {
-                        PAGE_CLOCK -> "Tap Nav for 3D Maps, or swipe Web, Media & Messages"
+                        PAGE_CLOCK -> "Tap Nav or Cielo for 3D Maps, or swipe Web, Media & Messages"
                         PAGE_WEB -> "Swipe for Clock, Media or Messages"
                         PAGE_MEDIA -> "Swipe for Web Apps or Messages"
                         else -> "SMS & WhatsApp with Gemini Nano ASR"
@@ -641,6 +722,14 @@ private fun CarPageSwitcher(
             palette = palette,
             compact = compact,
             onClick = { onSelectPage(PAGE_NAV) },
+        )
+        CarPageTab(
+            label = "Cielo",
+            icon = CarIcons.Dashboard,
+            selected = currentPage == PAGE_CIELO,
+            palette = palette,
+            compact = compact,
+            onClick = { onSelectPage(PAGE_CIELO) },
         )
         CarPageTab(
             label = "Clock",
@@ -890,6 +979,7 @@ private fun DrivingPausedView(
     speedKmh: Int?,
     palette: ClockPalette,
     onOpenNavigation: () -> Unit,
+    onOpenCielo: () -> Unit,
     onExitToCar: (() -> Unit)?,
 ) {
     val timeText = remember(now.minute, now.hour, use24Hour) {
@@ -931,13 +1021,25 @@ private fun DrivingPausedView(
                 fontFamily = FontFamily.Monospace,
             )
             Spacer(Modifier.height(4.dp))
-            CarPillButton(
-                label = "Open 3D Navigation",
-                active = true,
-                palette = palette,
-                icon = CarIcons.Navigation,
-                onClick = onOpenNavigation,
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CarPillButton(
+                    label = "Open 3D Navigation",
+                    active = true,
+                    palette = palette,
+                    icon = CarIcons.Navigation,
+                    onClick = onOpenNavigation,
+                )
+                CarPillButton(
+                    label = "Open Cielo",
+                    active = true,
+                    palette = palette,
+                    icon = CarIcons.Dashboard,
+                    onClick = onOpenCielo,
+                )
+            }
         }
 
         if (onExitToCar != null) {
