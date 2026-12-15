@@ -154,11 +154,13 @@ internal fun CieloDashboardOverlay(
     var deckVisible by remember { mutableStateOf(true) }
     var openWindow by remember { mutableStateOf(CieloOverlayWindow.NONE) }
 
-    // Messaging state
+    // Messaging & Spotify voice search state
     var channelFilter by remember { mutableStateOf<ChannelType?>(null) }
     var openThreadKey by remember { mutableStateOf<String?>(null) }
     var voiceReplyPhase by remember { mutableStateOf<CieloVoiceReplyPhase>(CieloVoiceReplyPhase.Idle) }
     var replyMicLevel by remember { mutableFloatStateOf(0f) }
+    var spotifyVoicePhase by remember { mutableStateOf<CieloSpotifyVoicePhase>(CieloSpotifyVoicePhase.Idle) }
+    var spotifyVoiceMicLevel by remember { mutableFloatStateOf(0f) }
     var msgFeedback by remember { mutableStateOf<Pair<String, Color>?>(null) }
 
     // Incoming heads-up banner state (fires when a new or updated message arrives)
@@ -212,8 +214,17 @@ internal fun CieloDashboardOverlay(
     }
 
     DisposableEffect(Unit) {
+        CarMediaHub.onRequestOpenMediaWindow = {
+            mainHandler.post {
+                activeDeckCard = CieloDeckCard.MEDIA
+                openWindow = CieloOverlayWindow.MEDIA
+            }
+        }
         onDispose {
-            if (voiceReplyPhase is CieloVoiceReplyPhase.Streaming) {
+            CarMediaHub.onRequestOpenMediaWindow = null
+            if (voiceReplyPhase is CieloVoiceReplyPhase.Streaming ||
+                spotifyVoicePhase is CieloSpotifyVoicePhase.Listening
+            ) {
                 GeminiNanoSpeechEngine.cancelDictation()
             }
             CarMessageSpeaker.stop()
@@ -325,9 +336,82 @@ internal fun CieloDashboardOverlay(
         }
     }
 
+    fun startSpotifyVoiceSearch() {
+        if (spotifyVoicePhase is CieloSpotifyVoicePhase.Listening) {
+            GeminiNanoSpeechEngine.finishDictation()
+            return
+        }
+        cancelVoiceReply()
+        CarMessageSpeaker.stop()
+        openWindow = CieloOverlayWindow.MEDIA
+        spotifyVoiceMicLevel = 0f
+        spotifyVoicePhase = CieloSpotifyVoicePhase.Listening(
+            sourceLabel = "Opening microphone…",
+            liveText = "",
+        )
+        GeminiNanoSpeechEngine.startDictation(
+            context = context,
+            onStarted = { sourceLabel, _ ->
+                mainHandler.post {
+                    spotifyVoicePhase = CieloSpotifyVoicePhase.Listening(
+                        sourceLabel = sourceLabel,
+                        liveText = "",
+                    )
+                }
+            },
+            onLevel = { lvl -> mainHandler.post { spotifyVoiceMicLevel = lvl } },
+            onPartial = { live ->
+                mainHandler.post {
+                    val cur = spotifyVoicePhase
+                    if (cur is CieloSpotifyVoicePhase.Listening) {
+                        spotifyVoicePhase = cur.copy(liveText = live)
+                    }
+                }
+            },
+            onCleaningUp = { raw ->
+                mainHandler.post {
+                    spotifyVoiceMicLevel = 0f
+                    spotifyVoicePhase = CieloSpotifyVoicePhase.Searching(raw.trim())
+                }
+            },
+            onResult = { res ->
+                mainHandler.post {
+                    spotifyVoiceMicLevel = 0f
+                    val cleaned = res.text.trim()
+                        .replace(Regex("^(?:hey\\s+spotify\\s*,?\\s*|play\\s+|search\\s+(?:spotify\\s+)?(?:for\\s+)?)", RegexOption.IGNORE_CASE), "")
+                        .trim()
+                        .trimEnd('.', '?', '!')
+                    if (cleaned.isNotEmpty()) {
+                        spotifyVoicePhase = CieloSpotifyVoicePhase.Idle
+                        CarMediaHub.searchSpotify(context, cleaned)
+                    } else {
+                        spotifyVoicePhase = CieloSpotifyVoicePhase.Error("Didn't catch that — try again")
+                    }
+                }
+            },
+            onError = { err ->
+                mainHandler.post {
+                    spotifyVoiceMicLevel = 0f
+                    spotifyVoicePhase = CieloSpotifyVoicePhase.Error(err)
+                }
+            },
+        )
+    }
+
+    fun cancelSpotifyVoiceSearch() {
+        GeminiNanoSpeechEngine.cancelDictation()
+        spotifyVoiceMicLevel = 0f
+        spotifyVoicePhase = CieloSpotifyVoicePhase.Idle
+    }
+
     // Hardware Back button hierarchy: active voice -> inner folder/thread -> floating window
-    BackHandler(enabled = openWindow != CieloOverlayWindow.NONE || voiceReplyPhase !is CieloVoiceReplyPhase.Idle) {
+    BackHandler(
+        enabled = openWindow != CieloOverlayWindow.NONE ||
+            voiceReplyPhase !is CieloVoiceReplyPhase.Idle ||
+            spotifyVoicePhase !is CieloSpotifyVoicePhase.Idle,
+    ) {
         when {
+            spotifyVoicePhase !is CieloSpotifyVoicePhase.Idle -> cancelSpotifyVoiceSearch()
             voiceReplyPhase !is CieloVoiceReplyPhase.Idle -> cancelVoiceReply()
             openWindow == CieloOverlayWindow.MEDIA && browserState.app != null -> CarMediaHub.navigateUp()
             openWindow == CieloOverlayWindow.MESSAGING && openThread != null -> openThreadKey = null
@@ -337,7 +421,8 @@ internal fun CieloDashboardOverlay(
 
     val navVoiceActive = navVoicePhase !is NavVoicePhase.Idle
     val replyVoiceActive = voiceReplyPhase is CieloVoiceReplyPhase.Streaming ||
-        voiceReplyPhase is CieloVoiceReplyPhase.Polishing
+        voiceReplyPhase is CieloVoiceReplyPhase.Polishing ||
+        spotifyVoicePhase is CieloSpotifyVoicePhase.Listening
 
     // Determine clear contextual target for the floating rail's Voice action
     val railVoiceReplyTarget = openThread ?: threads.firstOrNull().takeIf {
@@ -675,6 +760,18 @@ internal fun CieloDashboardOverlay(
                     compact = compact,
                     onHideColumn = { deckVisible = false },
                     onOpenMediaWindow = { openWindow = CieloOverlayWindow.MEDIA },
+                    onOpenJumpTarget = {
+                        CarMediaHub.openCurrentJumpTarget(context, preferContextPlaylist = false)
+                        openWindow = CieloOverlayWindow.MEDIA
+                    },
+                    onOpenContextTarget = {
+                        CarMediaHub.openCurrentJumpTarget(context, preferContextPlaylist = true)
+                        openWindow = CieloOverlayWindow.MEDIA
+                    },
+                    onOpenQueue = {
+                        CarMediaHub.openSpotifyQueue(context)
+                        openWindow = CieloOverlayWindow.MEDIA
+                    },
                     onOpenMessagingWindow = { thread ->
                         openThreadKey = thread?.key
                         openWindow = CieloOverlayWindow.MESSAGING
@@ -705,6 +802,18 @@ internal fun CieloDashboardOverlay(
                     onSwitchCard = { next -> activeDeckCard = next },
                     onHideDeck = { deckVisible = false },
                     onOpenMediaWindow = { openWindow = CieloOverlayWindow.MEDIA },
+                    onOpenJumpTarget = {
+                        CarMediaHub.openCurrentJumpTarget(context, preferContextPlaylist = false)
+                        openWindow = CieloOverlayWindow.MEDIA
+                    },
+                    onOpenContextTarget = {
+                        CarMediaHub.openCurrentJumpTarget(context, preferContextPlaylist = true)
+                        openWindow = CieloOverlayWindow.MEDIA
+                    },
+                    onOpenQueue = {
+                        CarMediaHub.openSpotifyQueue(context)
+                        openWindow = CieloOverlayWindow.MEDIA
+                    },
                     onOpenMessagingWindow = { thread ->
                         openThreadKey = thread?.key
                         openWindow = CieloOverlayWindow.MESSAGING
@@ -808,7 +917,27 @@ internal fun CieloDashboardOverlay(
                     onOpenFolder = { CarMediaHub.openFolder(it) },
                     onPlayItem = { CarMediaHub.playItem(it) },
                     onNavigateUp = { CarMediaHub.navigateUp() },
-                    onCloseWindow = { openWindow = CieloOverlayWindow.NONE },
+                    onCloseWindow = {
+                        cancelSpotifyVoiceSearch()
+                        openWindow = CieloOverlayWindow.NONE
+                    },
+                    spotifyVoicePhase = spotifyVoicePhase,
+                    spotifyVoiceMicLevel = spotifyVoiceMicLevel,
+                    onStartVoiceSearch = { startSpotifyVoiceSearch() },
+                    onFinishVoiceSearch = { GeminiNanoSpeechEngine.finishDictation() },
+                    onCancelVoiceSearch = { cancelSpotifyVoiceSearch() },
+                    onOpenKeyboardSearch = {
+                        PhoneKeyboardActivity.launchOrNotify(
+                            context = context,
+                            mode = PhoneKeyboardActivity.MODE_SPOTIFY_SEARCH,
+                            initialQuery = CarMediaHub.spotifySearchQuery.value,
+                        )
+                    },
+                    onOpenQueue = { CarMediaHub.openSpotifyQueue(context) },
+                    onOpenJumpTarget = { CarMediaHub.openCurrentJumpTarget(context, preferContextPlaylist = false) },
+                    onQueueItem = { CarMediaHub.queueItem(it) },
+                    onToggleLike = { CarMediaHub.toggleLikeCurrent(context) },
+                    onSeekRelative = { CarMediaHub.seekRelative(it) },
                     modifier = Modifier.fillMaxSize(),
                 )
 
@@ -1405,6 +1534,9 @@ internal fun CieloWideDashboardColumn(
     onVoiceReplyThread: (ConversationThread) -> Unit,
     onQuickReply: (ConversationThread, String) -> Unit = { _, _ -> },
     onMarkRead: (ConversationThread) -> Unit,
+    onOpenJumpTarget: (() -> Unit)? = null,
+    onOpenContextTarget: (() -> Unit)? = null,
+    onOpenQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     var dragX by remember { mutableFloatStateOf(0f) }
@@ -1451,6 +1583,9 @@ internal fun CieloWideDashboardColumn(
             onCycleSession = { CarMediaHub.cycleSession(it) },
             onOpenMediaWindow = onOpenMediaWindow,
             onCollapseColumn = onHideColumn,
+            onOpenJumpTarget = onOpenJumpTarget,
+            onOpenContextTarget = onOpenContextTarget,
+            onOpenQueue = onOpenQueue,
             modifier = Modifier
                 .weight(0.51f)
                 .fillMaxWidth(),
@@ -1504,6 +1639,9 @@ internal fun CieloSwipeableCardDeck(
     onVoiceReplyThread: (ConversationThread) -> Unit,
     onQuickReply: (ConversationThread, String) -> Unit = { _, _ -> },
     onMarkRead: (ConversationThread) -> Unit,
+    onOpenJumpTarget: (() -> Unit)? = null,
+    onOpenContextTarget: (() -> Unit)? = null,
+    onOpenQueue: (() -> Unit)? = null,
 ) {
     var dragX by remember { mutableFloatStateOf(0f) }
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -1642,6 +1780,9 @@ internal fun CieloSwipeableCardDeck(
                     onSkipNext = { CarMediaHub.skipNext() },
                     onCycleSession = { CarMediaHub.cycleSession(it) },
                     onOpenMediaWindow = onOpenMediaWindow,
+                    onOpenJumpTarget = onOpenJumpTarget,
+                    onOpenContextTarget = onOpenContextTarget,
+                    onOpenQueue = onOpenQueue,
                     modifier = Modifier.fillMaxWidth(),
                 )
 

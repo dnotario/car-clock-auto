@@ -53,8 +53,8 @@ object SpotifyWebApi {
      */
     const val OAUTH_SCOPES =
         "app-remote-control playlist-read-private playlist-read-collaborative " +
-            "user-library-read user-read-recently-played user-read-playback-state " +
-            "user-modify-playback-state"
+            "user-library-read user-library-modify user-read-recently-played " +
+            "user-read-playback-state user-modify-playback-state"
 
     const val NODE_ROOT = "web:root"
     const val NODE_PLAYLISTS = "web:playlists"
@@ -62,9 +62,11 @@ object SpotifyWebApi {
     const val NODE_RECENT = "web:recent"
     const val NODE_ALBUMS = "web:albums"
     const val NODE_SHOWS = "web:shows"
+    const val NODE_QUEUE = "web:queue"
     const val PREFIX_PLAYLIST = "web:playlist:"
     const val PREFIX_ALBUM = "web:album:"
     const val PREFIX_SHOW = "web:show:"
+    const val PREFIX_SEARCH = "web:search:"
 
     data class CallbackParams(
         val code: String? = null,
@@ -90,6 +92,23 @@ object SpotifyWebApi {
         val contextUri: String? = null,
         val imageUrl: String? = null,
         val nextNodeId: String? = null,
+        val canQueue: Boolean = false,
+    )
+
+    data class WebPlaybackState(
+        val trackUri: String? = null,
+        val title: String = "",
+        val artist: String = "",
+        val album: String = "",
+        val albumUri: String? = null,
+        val contextUri: String? = null,
+        val isPodcast: Boolean = false,
+        val isPlaying: Boolean = false,
+        val isShuffling: Boolean = false,
+        val repeatMode: CarMediaHub.RepeatMode = CarMediaHub.RepeatMode.OFF,
+        val positionMs: Long = 0L,
+        val durationMs: Long = 0L,
+        val imageUrl: String? = null,
     )
 
     data class SpotifyDevice(
@@ -597,6 +616,14 @@ object SpotifyWebApi {
             isPlayable = false,
             nextNodeId = NODE_SHOWS,
         ),
+        WebBrowseItem(
+            id = NODE_QUEUE,
+            title = "Up Next Queue",
+            subtitle = "Tracks & episodes queued next",
+            isBrowsable = true,
+            isPlayable = false,
+            nextNodeId = NODE_QUEUE,
+        ),
     )
 
     fun loadNode(
@@ -632,6 +659,23 @@ object SpotifyWebApi {
                     nodeId == NODE_SHOWS -> {
                         val resp = apiGet(appCtx, "/me/shows?limit=50")
                         parseSavedShowsJson(resp.body)
+                    }
+                    nodeId == NODE_QUEUE -> {
+                        val resp = apiGet(appCtx, "/me/player/queue")
+                        parseQueueJson(resp.body)
+                    }
+                    nodeId.startsWith(PREFIX_SEARCH) -> {
+                        val query = nodeId.removePrefix(PREFIX_SEARCH).trim()
+                        if (query.isEmpty()) {
+                            emptyList()
+                        } else {
+                            // Spotify 2026 Personal tier caps Search limit to 10 items per type
+                            val resp = apiGet(
+                                appCtx,
+                                "/search?q=${urlEncode(query)}&type=track,album,playlist,show,episode&limit=10",
+                            )
+                            parseSearchResultsJson(resp.body)
+                        }
                     }
                     nodeId.startsWith(PREFIX_PLAYLIST) -> {
                         val playlistId = nodeId.removePrefix(PREFIX_PLAYLIST)
@@ -679,8 +723,199 @@ object SpotifyWebApi {
     }
 
     // -------------------------------------------------------------------------
-    // Playback & Transport via Web API (with App Remote + URI wake fallback)
+    // Playback State, Library Save, Queue & Transport via Web API
     // -------------------------------------------------------------------------
+
+    /** Fetches current playback state (`GET /v1/me/player?additional_types=track,episode`). */
+    fun fetchPlaybackState(
+        context: Context,
+        onResult: (WebPlaybackState?, String?) -> Unit,
+    ) {
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val resp = apiRequest(appCtx, "GET", "/me/player?additional_types=track,episode", null)
+                if (resp.code == 204 || resp.body.isBlank()) {
+                    main.post { onResult(null, null) }
+                    return@execute
+                }
+                if (resp.code !in 200..299) {
+                    val err = extractSpotifyError(resp.body) ?: "HTTP ${resp.code}"
+                    main.post { onResult(null, err) }
+                    return@execute
+                }
+                val parsed = parsePlaybackStateJson(resp.body)
+                main.post { onResult(parsed, null) }
+            } catch (e: Exception) {
+                main.post { onResult(null, e.message ?: "network error") }
+            }
+        }
+    }
+
+    /** Checks whether a Spotify URI is saved in the user's library (`GET /v1/me/library/contains`). */
+    fun checkLibrarySaved(
+        context: Context,
+        uri: String,
+        onResult: (Boolean?) -> Unit,
+    ) {
+        if (uri.isBlank()) {
+            main.post { onResult(null) }
+            return
+        }
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            val saved = runCatching {
+                val resp = apiRequest(appCtx, "GET", "/me/library/contains?uris=${urlEncode(uri)}", null)
+                if (resp.code in 200..299) parseLibraryContainsJson(resp.body) else null
+            }.getOrNull()
+            main.post { onResult(saved) }
+        }
+    }
+
+    /** Saves or removes a Spotify URI via 2026 unified Library endpoints (`PUT`/`DELETE /v1/me/library`). */
+    fun setLibrarySaved(
+        context: Context,
+        uri: String,
+        save: Boolean,
+        onResult: (ok: Boolean, error: String?) -> Unit,
+    ) {
+        if (uri.isBlank()) {
+            main.post { onResult(false, "No Spotify URI to save") }
+            return
+        }
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val method = if (save) "PUT" else "DELETE"
+                val body = if (save) "" else null
+                val resp = apiRequest(appCtx, method, "/me/library?uris=${urlEncode(uri)}", body)
+                if (resp.code in 200..299) {
+                    main.post { onResult(true, null) }
+                } else {
+                    val err = extractSpotifyError(resp.body) ?: "HTTP ${resp.code}"
+                    val friendly = if (resp.code == 403) {
+                        "Sign in again on your phone to grant Library save permission."
+                    } else {
+                        "Spotify save failed: $err"
+                    }
+                    main.post { onResult(false, friendly) }
+                }
+            } catch (e: Exception) {
+                main.post { onResult(false, "Spotify save error: ${e.message ?: "network error"}") }
+            }
+        }
+    }
+
+    /** Adds a track or episode URI to the active Spotify playback queue (`POST /v1/me/player/queue`). */
+    fun addToQueue(
+        context: Context,
+        uri: String,
+        onResult: (Boolean, String?) -> Unit,
+    ) {
+        if (uri.isBlank()) {
+            main.post { onResult(false, "No Spotify URI to queue") }
+            return
+        }
+        if (SpotifyRemoteBridge.isConnected()) {
+            if (SpotifyRemoteBridge.queueUri(uri, onResult)) return
+        }
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                var resp = apiRequest(appCtx, "POST", "/me/player/queue?uri=${urlEncode(uri)}", "")
+                if (resp.code == 404) {
+                    val devResp = runCatching { apiGet(appCtx, "/me/player/devices") }.getOrNull()
+                    val device = devResp?.takeIf { it.code in 200..299 }
+                        ?.let { pickPlaybackDevice(parseDevicesJson(it.body)) }
+                    if (device != null) {
+                        resp = apiRequest(
+                            appCtx,
+                            "POST",
+                            "/me/player/queue?uri=${urlEncode(uri)}&device_id=${urlEncode(device.id)}",
+                            "",
+                        )
+                    }
+                }
+                if (resp.code in 200..299) {
+                    main.post { onResult(true, null) }
+                } else {
+                    val err = extractSpotifyError(resp.body) ?: "HTTP ${resp.code}"
+                    main.post { onResult(false, "Could not add to queue: $err") }
+                }
+            } catch (e: Exception) {
+                main.post { onResult(false, "Queue error: ${e.message ?: "network error"}") }
+            }
+        }
+    }
+
+    fun seekTo(
+        context: Context,
+        positionMs: Long,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> },
+    ) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val resp = apiRequest(appCtx, "PUT", "/me/player/seek?position_ms=$clamped", "")
+                if (resp.code in 200..299) {
+                    main.post { onResult(true, null) }
+                } else {
+                    val err = extractSpotifyError(resp.body) ?: "HTTP ${resp.code}"
+                    main.post { onResult(false, err) }
+                }
+            } catch (e: Exception) {
+                main.post { onResult(false, e.message) }
+            }
+        }
+    }
+
+    fun setShuffle(
+        context: Context,
+        enabled: Boolean,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> },
+    ) {
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val resp = apiRequest(appCtx, "PUT", "/me/player/shuffle?state=$enabled", "")
+                if (resp.code in 200..299) {
+                    main.post { onResult(true, null) }
+                } else {
+                    val err = extractSpotifyError(resp.body) ?: "HTTP ${resp.code}"
+                    main.post { onResult(false, err) }
+                }
+            } catch (e: Exception) {
+                main.post { onResult(false, e.message) }
+            }
+        }
+    }
+
+    fun setRepeat(
+        context: Context,
+        mode: CarMediaHub.RepeatMode,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> },
+    ) {
+        val state = when (mode) {
+            CarMediaHub.RepeatMode.OFF -> "off"
+            CarMediaHub.RepeatMode.ALL -> "context"
+            CarMediaHub.RepeatMode.ONE -> "track"
+        }
+        val appCtx = context.applicationContext
+        ioExecutor.execute {
+            try {
+                val resp = apiRequest(appCtx, "PUT", "/me/player/repeat?state=$state", "")
+                if (resp.code in 200..299) {
+                    main.post { onResult(true, null) }
+                } else {
+                    val err = extractSpotifyError(resp.body) ?: "HTTP ${resp.code}"
+                    main.post { onResult(false, err) }
+                }
+            } catch (e: Exception) {
+                main.post { onResult(false, e.message) }
+            }
+        }
+    }
 
     fun playItem(
         context: Context,
@@ -1018,6 +1253,192 @@ object SpotifyWebApi {
         return result
     }
 
+    fun parsePlaybackStateJson(rawJson: String): WebPlaybackState? {
+        val root = runCatching { JsonParser.parseString(rawJson).asJsonObject }.getOrNull() ?: return null
+        val item = root.obj("item") ?: return null
+        val trackUri = item.str("uri").takeIf { it.isNotBlank() }
+        val itemType = item.str("type")
+        val playingType = root.str("currently_playing_type")
+        val isPodcast = itemType == "episode" ||
+            playingType == "episode" ||
+            trackUri?.startsWith("spotify:episode:") == true
+
+        val title = item.str("name")
+        val artist: String
+        val album: String
+        val albumUri: String?
+        val imageUrl: String?
+        if (isPodcast) {
+            val show = item.obj("show")
+            album = show?.str("name").orEmpty()
+            artist = show?.str("publisher").orEmpty().ifBlank { album }
+            albumUri = show?.str("uri")?.takeIf { it.isNotBlank() }
+                ?: show?.str("id")?.takeIf { it.isNotBlank() }?.let { "spotify:show:$it" }
+            imageUrl = pickBestImageUrl(item.arr("images"))
+                ?: pickBestImageUrl(show?.arr("images"))
+        } else {
+            val alb = item.obj("album")
+            artist = joinArtists(item.arr("artists"))
+            album = alb?.str("name").orEmpty()
+            albumUri = alb?.str("uri")?.takeIf { it.isNotBlank() }
+                ?: alb?.str("id")?.takeIf { it.isNotBlank() }?.let { "spotify:album:$it" }
+            imageUrl = pickBestImageUrl(alb?.arr("images"))
+                ?: pickBestImageUrl(item.arr("images"))
+        }
+
+        val repeatStr = root.str("repeat_state").lowercase()
+        val repeatMode = when (repeatStr) {
+            "track" -> CarMediaHub.RepeatMode.ONE
+            "context" -> CarMediaHub.RepeatMode.ALL
+            else -> CarMediaHub.RepeatMode.OFF
+        }
+        return WebPlaybackState(
+            trackUri = trackUri,
+            title = title,
+            artist = artist,
+            album = album,
+            albumUri = albumUri,
+            contextUri = root.obj("context")?.str("uri")?.takeIf { it.isNotBlank() },
+            isPodcast = isPodcast,
+            isPlaying = root.boolVal("is_playing"),
+            isShuffling = root.boolVal("shuffle_state"),
+            repeatMode = repeatMode,
+            positionMs = root.longVal("progress_ms", 0L).coerceAtLeast(0L),
+            durationMs = item.longVal("duration_ms", 0L).coerceAtLeast(0L),
+            imageUrl = imageUrl,
+        )
+    }
+
+    fun parseLibraryContainsJson(rawJson: String): Boolean? = runCatching {
+        val arr = JsonParser.parseString(rawJson).asJsonArray
+        if (arr.size() > 0 && arr[0].isJsonPrimitive) arr[0].asBoolean else null
+    }.getOrNull()
+
+    fun parseQueueJson(rawJson: String): List<WebBrowseItem> {
+        val root = JsonParser.parseString(rawJson).asJsonObject
+        val result = ArrayList<WebBrowseItem>()
+        root.obj("currently_playing")?.let { cur ->
+            parseTrackOrEpisode(cur, contextUri = null, fallbackId = "queue-now")?.let { mapped ->
+                val sub = if (mapped.subtitle.isNotBlank()) "Now Playing • ${mapped.subtitle}" else "Now Playing"
+                result += mapped.copy(
+                    id = "queue-now-${mapped.id}",
+                    subtitle = sub,
+                    canQueue = false,
+                )
+            }
+        }
+        val queue = root.arr("queue")
+        if (queue != null) {
+            for ((index, el) in queue.withIndex()) {
+                val obj = el.asObj() ?: continue
+                val mapped = parseTrackOrEpisode(obj, contextUri = null, fallbackId = "queue-$index")
+                    ?: continue
+                val sub = if (mapped.subtitle.isNotBlank()) "Up Next #${index + 1} • ${mapped.subtitle}" else "Up Next #${index + 1}"
+                result += mapped.copy(
+                    id = "queue-$index-${mapped.id}",
+                    subtitle = sub,
+                )
+            }
+        }
+        return result
+    }
+
+    fun parseSearchResultsJson(rawJson: String): List<WebBrowseItem> {
+        val root = JsonParser.parseString(rawJson).asJsonObject
+        val result = ArrayList<WebBrowseItem>()
+
+        // 1. Top tracks (playable + queueable)
+        root.obj("tracks")?.arr("items")?.let { arr ->
+            for ((index, el) in arr.withIndex()) {
+                val obj = el.asObj() ?: continue
+                val mapped = parseTrackOrEpisode(obj, contextUri = null, fallbackId = "sr-tr-$index") ?: continue
+                val sub = if (mapped.subtitle.isNotBlank()) "Song • ${mapped.subtitle}" else "Song"
+                result += mapped.copy(id = "sr-tr-${mapped.id}", subtitle = sub)
+            }
+        }
+
+        // 2. Podcast episodes (playable + queueable)
+        root.obj("episodes")?.arr("items")?.let { arr ->
+            for ((index, el) in arr.withIndex()) {
+                val obj = el.asObj() ?: continue
+                val mapped = parseTrackOrEpisode(obj, contextUri = null, fallbackId = "sr-ep-$index") ?: continue
+                val sub = if (mapped.subtitle.isNotBlank()) "Episode • ${mapped.subtitle}" else "Episode"
+                result += mapped.copy(id = "sr-ep-${mapped.id}", subtitle = sub)
+            }
+        }
+
+        // 3. Podcast shows (browsable to episodes + playable)
+        root.obj("shows")?.arr("items")?.let { arr ->
+            for (el in arr) {
+                val show = el.asObj() ?: continue
+                val id = show.str("id")
+                val name = show.str("name").ifBlank { continue }
+                val uri = show.str("uri").ifBlank { if (id.isNotEmpty()) "spotify:show:$id" else "" }
+                val publisher = show.str("publisher")
+                val sub = if (publisher.isNotBlank()) "Podcast • $publisher" else "Podcast"
+                result += WebBrowseItem(
+                    id = if (id.isNotEmpty()) "sr-show-$id" else uri,
+                    title = name,
+                    subtitle = sub,
+                    isBrowsable = id.isNotEmpty(),
+                    isPlayable = uri.isNotEmpty(),
+                    spotifyUri = uri.takeIf { it.isNotEmpty() },
+                    contextUri = uri.takeIf { it.isNotEmpty() },
+                    imageUrl = pickBestImageUrl(show.arr("images")),
+                    nextNodeId = if (id.isNotEmpty()) "$PREFIX_SHOW$id" else null,
+                )
+            }
+        }
+
+        // 4. Albums (browsable + playable)
+        root.obj("albums")?.arr("items")?.let { arr ->
+            for (el in arr) {
+                val album = el.asObj() ?: continue
+                val id = album.str("id")
+                val name = album.str("name").ifBlank { continue }
+                val uri = album.str("uri").ifBlank { if (id.isNotEmpty()) "spotify:album:$id" else "" }
+                val artists = joinArtists(album.arr("artists"))
+                val sub = if (artists.isNotBlank()) "Album • $artists" else "Album"
+                result += WebBrowseItem(
+                    id = if (id.isNotEmpty()) "sr-alb-$id" else uri,
+                    title = name,
+                    subtitle = sub,
+                    isBrowsable = id.isNotEmpty(),
+                    isPlayable = uri.isNotEmpty(),
+                    spotifyUri = uri.takeIf { it.isNotEmpty() },
+                    contextUri = uri.takeIf { it.isNotEmpty() },
+                    imageUrl = pickBestImageUrl(album.arr("images")),
+                    nextNodeId = if (id.isNotEmpty()) "$PREFIX_ALBUM$id" else null,
+                )
+            }
+        }
+
+        // 5. Playlists (browsable + playable)
+        root.obj("playlists")?.arr("items")?.let { arr ->
+            for (el in arr) {
+                val pl = el.asObj() ?: continue
+                val id = pl.str("id")
+                val name = pl.str("name").ifBlank { continue }
+                val uri = pl.str("uri").ifBlank { if (id.isNotEmpty()) "spotify:playlist:$id" else "" }
+                val owner = pl.obj("owner")?.str("display_name").orEmpty()
+                val sub = if (owner.isNotBlank()) "Playlist • $owner" else "Playlist"
+                result += WebBrowseItem(
+                    id = if (id.isNotEmpty()) "sr-pl-$id" else uri,
+                    title = name,
+                    subtitle = sub,
+                    isBrowsable = id.isNotEmpty(),
+                    isPlayable = uri.isNotEmpty(),
+                    spotifyUri = uri.takeIf { it.isNotEmpty() },
+                    contextUri = uri.takeIf { it.isNotEmpty() },
+                    imageUrl = pickBestImageUrl(pl.arr("images")),
+                    nextNodeId = if (id.isNotEmpty()) "$PREFIX_PLAYLIST$id" else null,
+                )
+            }
+        }
+
+        return result
+    }
+
     private fun parseTrackOrEpisode(
         obj: JsonObject,
         contextUri: String?,
@@ -1030,7 +1451,7 @@ object SpotifyWebApi {
         val id = obj.str("id").ifBlank { fallbackId }
         val subtitle: String
         val imageUrl: String?
-        if (type == "episode") {
+        if (type == "episode" || uri.startsWith("spotify:episode:")) {
             val showName = obj.obj("show")?.str("name").orEmpty()
             val releaseDate = obj.str("release_date")
             subtitle = listOfNotNull(
@@ -1049,6 +1470,7 @@ object SpotifyWebApi {
             imageUrl = pickBestImageUrl(obj.obj("album")?.arr("images"))
                 ?: pickBestImageUrl(obj.arr("images"))
         }
+        val queueable = uri.startsWith("spotify:track:") || uri.startsWith("spotify:episode:")
         return WebBrowseItem(
             id = id,
             title = name,
@@ -1058,6 +1480,7 @@ object SpotifyWebApi {
             spotifyUri = uri,
             contextUri = contextUri,
             imageUrl = imageUrl,
+            canQueue = queueable,
         )
     }
 

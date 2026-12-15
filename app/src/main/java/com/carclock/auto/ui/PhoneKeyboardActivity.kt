@@ -62,15 +62,16 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
 import com.carclock.auto.AppLog
 import com.carclock.auto.R
+import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.nav.CarNavHub
 import kotlinx.coroutines.delay
 
 /**
- * Lightweight phone keyboard handoff screen launched when the user taps destination search on the
- * projected car display (where Android's VirtualDisplay has no soft keyboard).
+ * Lightweight phone keyboard handoff screen launched when the user taps destination or Spotify
+ * search on the projected car display (where Android's VirtualDisplay has no soft keyboard).
  *
- * Every keystroke mirrors live into Drive3D on the car screen via [CarNavHub.updateLiveSearchQuery],
- * and submitting sends the final destination/along-route query and dismisses immediately.
+ * Every keystroke mirrors live into Drive3D or Spotify search on the car screen, and submitting
+ * sends the final query and dismisses immediately.
  */
 class PhoneKeyboardActivity : ComponentActivity() {
 
@@ -98,12 +99,20 @@ class PhoneKeyboardActivity : ComponentActivity() {
                     mode = activeMode.value,
                     initialQuery = initialText.value,
                     onQueryChanged = { q ->
-                        CarNavHub.updateLiveSearchQuery(activeMode.value, q)
+                        if (activeMode.value == MODE_SPOTIFY_SEARCH) {
+                            CarMediaHub.updateLiveSpotifySearchQuery(q)
+                        } else {
+                            CarNavHub.updateLiveSearchQuery(activeMode.value, q)
+                        }
                     },
                     onSubmit = { q ->
                         val trimmed = q.trim()
                         if (trimmed.isNotEmpty()) {
-                            CarNavHub.submitSearchQuery(activeMode.value, trimmed)
+                            if (activeMode.value == MODE_SPOTIFY_SEARCH) {
+                                CarMediaHub.searchSpotify(this, trimmed)
+                            } else {
+                                CarNavHub.submitSearchQuery(activeMode.value, trimmed)
+                            }
                         }
                         finish()
                     },
@@ -122,27 +131,38 @@ class PhoneKeyboardActivity : ComponentActivity() {
 
     private fun applyIntentExtras(intent: Intent?) {
         val mode = intent?.getStringExtra(EXTRA_MODE)
-        activeMode.value = if (mode == MODE_ALONG_ROUTE) MODE_ALONG_ROUTE else MODE_DESTINATION
+        activeMode.value = when (mode) {
+            MODE_ALONG_ROUTE -> MODE_ALONG_ROUTE
+            MODE_SPOTIFY_SEARCH -> MODE_SPOTIFY_SEARCH
+            else -> MODE_DESTINATION
+        }
         initialText.value = intent?.getStringExtra(EXTRA_INITIAL_QUERY).orEmpty()
     }
 
     companion object {
         const val MODE_DESTINATION = "destination"
         const val MODE_ALONG_ROUTE = "along-route"
+        const val MODE_SPOTIFY_SEARCH = "spotify-search"
         private const val EXTRA_MODE = "mode"
         private const val EXTRA_INITIAL_QUERY = "initial_query"
         private const val NOTIF_CHANNEL_ID = "car_keyboard_handoff"
         private const val NOTIF_ID = 4209
 
-        fun createIntent(context: Context, mode: String, initialQuery: String): Intent =
-            Intent(context, PhoneKeyboardActivity::class.java)
-                .putExtra(EXTRA_MODE, if (mode == MODE_ALONG_ROUTE) MODE_ALONG_ROUTE else MODE_DESTINATION)
+        fun createIntent(context: Context, mode: String, initialQuery: String): Intent {
+            val normalizedMode = when (mode) {
+                MODE_ALONG_ROUTE -> MODE_ALONG_ROUTE
+                MODE_SPOTIFY_SEARCH -> MODE_SPOTIFY_SEARCH
+                else -> MODE_DESTINATION
+            }
+            return Intent(context, PhoneKeyboardActivity::class.java)
+                .putExtra(EXTRA_MODE, normalizedMode)
                 .putExtra(EXTRA_INITIAL_QUERY, initialQuery)
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_SINGLE_TOP or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP,
                 )
+        }
 
         /**
          * Opens [PhoneKeyboardActivity] directly on the phone display. If Android's background
@@ -174,7 +194,7 @@ class PhoneKeyboardActivity : ComponentActivity() {
                     "Car Screen Keyboard",
                     NotificationManager.IMPORTANCE_HIGH,
                 ).apply {
-                    description = "Tap to type destinations on your phone for the car display"
+                    description = "Tap to type destinations or Spotify searches on your phone for the car display"
                 }
                 nm.createNotificationChannel(ch)
             }
@@ -184,10 +204,10 @@ class PhoneKeyboardActivity : ComponentActivity() {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
-            val title = if (mode == MODE_ALONG_ROUTE) {
-                "Type stop along route for Car Screen"
-            } else {
-                "Type destination for Car Screen"
+            val title = when (mode) {
+                MODE_ALONG_ROUTE -> "Type stop along route for Car Screen"
+                MODE_SPOTIFY_SEARCH -> "Search Spotify for Car Screen"
+                else -> "Type destination for Car Screen"
             }
             val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -230,15 +250,28 @@ private fun PhoneCarKeyboardScreen(
     }
 
     val isAlong = mode == PhoneKeyboardActivity.MODE_ALONG_ROUTE
-    val quickCategories = remember {
-        listOf(
-            "Gas" to "gas station",
-            "Coffee" to "coffee",
-            "Food" to "restaurant",
-            "EV Charge" to "ev charging",
-            "Parking" to "parking",
-            "Grocery" to "grocery",
-        )
+    val isSpotify = mode == PhoneKeyboardActivity.MODE_SPOTIFY_SEARCH
+    val accent = if (isSpotify) Color(0xFF22C55E) else Color(0xFF38BDF8)
+    val quickCategories = remember(isSpotify) {
+        if (isSpotify) {
+            listOf(
+                "Road Trip" to "road trip",
+                "Focus" to "focus instrumental",
+                "Chill" to "chill hits",
+                "Tech Podcast" to "tech podcast",
+                "News" to "daily news podcast",
+                "Workout" to "workout",
+            )
+        } else {
+            listOf(
+                "Gas" to "gas station",
+                "Coffee" to "coffee",
+                "Food" to "restaurant",
+                "EV Charge" to "ev charging",
+                "Parking" to "parking",
+                "Grocery" to "grocery",
+            )
+        }
     }
 
     Box(
@@ -267,26 +300,34 @@ private fun PhoneCarKeyboardScreen(
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF38BDF8).copy(alpha = 0.16f))
-                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), CircleShape),
+                            .background(accent.copy(alpha = 0.16f))
+                            .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = CarIcons.Navigation,
+                            imageVector = if (isSpotify) CarIcons.MusicNote else CarIcons.Navigation,
                             contentDescription = null,
-                            tint = Color(0xFF7DD3FC),
+                            tint = accent,
                             modifier = Modifier.size(22.dp),
                         )
                     }
                     Column {
                         Text(
-                            text = if (isAlong) "Search Along Route" else "Car Destination Keyboard",
+                            text = when {
+                                isSpotify -> "Spotify Car Search"
+                                isAlong -> "Search Along Route"
+                                else -> "Car Destination Keyboard"
+                            },
                             color = Color(0xFFF8FAFC),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                         )
                         Text(
-                            text = "Mirrors live to your car screen as you type",
+                            text = if (isSpotify) {
+                                "Search songs, albums, playlists & podcasts for your car"
+                            } else {
+                                "Mirrors live to your car screen as you type"
+                            },
                             color = Color(0xFF94A3B8),
                             fontSize = 13.sp,
                         )
@@ -322,10 +363,10 @@ private fun PhoneCarKeyboardScreen(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = if (isAlong) {
-                            "Coffee, gas, restaurants along route…"
-                        } else {
-                            "Type address, place, or category…"
+                        text = when {
+                            isSpotify -> "Song, artist, album, or podcast…"
+                            isAlong -> "Coffee, gas, restaurants along route…"
+                            else -> "Type address, place, or category…"
                         },
                         color = Color(0xFF94A3B8),
                     )
@@ -333,11 +374,11 @@ private fun PhoneCarKeyboardScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color(0xFFF8FAFC),
                     unfocusedTextColor = Color(0xFFF8FAFC),
-                    focusedBorderColor = Color(0xFF38BDF8),
+                    focusedBorderColor = accent,
                     unfocusedBorderColor = Color(0xFF334155),
                     focusedContainerColor = Color(0xFF0F172A),
                     unfocusedContainerColor = Color(0xFF0F172A),
-                    cursorColor = Color(0xFF38BDF8),
+                    cursorColor = accent,
                 ),
                 shape = RoundedCornerShape(18.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -390,12 +431,16 @@ private fun PhoneCarKeyboardScreen(
                         .height(54.dp),
                     shape = RoundedCornerShape(18.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFF0EA5E9),
+                        containerColor = if (isSpotify) Color(0xFF22C55E) else Color(0xFF0EA5E9),
                         contentColor = Color(0xFF04101C),
                     ),
                 ) {
                     Text(
-                        text = if (isAlong) "Search Along Route on Car" else "Search on Car Screen",
+                        text = when {
+                            isSpotify -> "Search Spotify on Car"
+                            isAlong -> "Search Along Route on Car"
+                            else -> "Search on Car Screen"
+                        },
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )

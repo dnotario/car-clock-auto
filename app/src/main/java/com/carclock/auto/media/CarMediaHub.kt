@@ -10,6 +10,7 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -25,6 +26,7 @@ import com.spotify.protocol.types.ListItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -46,6 +48,15 @@ import kotlin.math.roundToInt
  */
 object CarMediaHub {
 
+    enum class RepeatMode { OFF, ALL, ONE }
+
+    data class SpotifyJumpTarget(
+        val label: String,
+        val title: String,
+        val spotifyUri: String,
+        val webNodeId: String,
+    )
+
     data class PlaybackSnapshot(
         val packageName: String,
         val appLabel: String,
@@ -59,7 +70,23 @@ object CarMediaHub {
         val artwork: ImageBitmap? = null,
         val durationMs: Long = 0L,
         val positionMs: Long = 0L,
-    )
+        val trackUri: String? = null,
+        val albumUri: String? = null,
+        val contextUri: String? = null,
+        val contextTitle: String = "",
+        val isPodcast: Boolean = false,
+        val playbackSpeed: Float = 1.0f,
+        val isShuffling: Boolean = false,
+        val repeatMode: RepeatMode = RepeatMode.OFF,
+        val canSeek: Boolean = true,
+        val canToggleShuffle: Boolean = false,
+        val canToggleRepeat: Boolean = false,
+        val isSaved: Boolean? = null,
+        val canSave: Boolean = false,
+    ) {
+        val isSpotify: Boolean
+            get() = SpotifyAppRemoteConfig.isSpotifyPackage(packageName)
+    }
 
     data class BrowseNode(
         val mediaId: String,
@@ -74,6 +101,7 @@ object CarMediaHub {
         val isPlayable: Boolean,
         val icon: ImageBitmap? = null,
         val extras: Bundle? = null,
+        val canQueue: Boolean = false,
     )
 
     data class BrowserState(
@@ -87,6 +115,7 @@ object CarMediaHub {
     )
 
     private const val SPOTIFY_ROOT_ID = "__spotify_root__"
+    private const val WEB_SYNC_MIN_INTERVAL_MS = 10_000L
 
     private val main = Handler(Looper.getMainLooper())
 
@@ -108,6 +137,9 @@ object CarMediaHub {
     private val _actionStatus = MutableStateFlow<String?>(null)
     val actionStatus: StateFlow<String?> = _actionStatus.asStateFlow()
 
+    private val _spotifySearchQuery = MutableStateFlow("")
+    val spotifySearchQuery: StateFlow<String> = _spotifySearchQuery.asStateFlow()
+
     /** Hook invoked whenever the user triggers Play/Next/Prev/Item playback so AAP audio focus is requested. */
     @Volatile
     var onUserPlaybackRequested: (() -> Unit)? = null
@@ -115,6 +147,10 @@ object CarMediaHub {
     /** Hook invoked whenever Now Playing snapshot changes so [CarClockSession] can sync MediaPlaybackChannel. */
     @Volatile
     var onNowPlayingUpdated: ((PlaybackSnapshot?) -> Unit)? = null
+
+    /** Hook invoked when a phone-keyboard or deep-jump action needs the Cielo Media Window visible. */
+    @Volatile
+    var onRequestOpenMediaWindow: (() -> Unit)? = null
 
     private var appContext: Context? = null
     private var browsableApps: List<MediaAppEntry> = emptyList()
@@ -137,6 +173,12 @@ object CarMediaHub {
     private val spotifyWebStackNodes = ArrayList<String>()
     private val spotifyWebCurrentItems = LinkedHashMap<String, SpotifyWebApi.WebBrowseItem>()
     private var spotifyBrowseRequestId = 0L
+
+    private var cachedWebState: SpotifyWebApi.WebPlaybackState? = null
+    private var cachedWebSavedUri: String? = null
+    private var cachedWebSaved: Boolean? = null
+    private var lastWebSyncSig: String? = null
+    private var lastWebSyncAtMs: Long = 0L
 
     private val clearActionStatus = Runnable { _actionStatus.value = null }
 
@@ -396,12 +438,18 @@ object CarMediaHub {
                         isBrowsable = item.isBrowsable,
                         isPlayable = item.isPlayable,
                         icon = cachedIcon,
+                        canQueue = item.canQueue,
                     )
                 }
 
+                val emptyMsg = when {
+                    nodeId == SpotifyWebApi.NODE_QUEUE -> "Spotify queue is empty"
+                    nodeId.startsWith(SpotifyWebApi.PREFIX_SEARCH) -> "No Spotify results found"
+                    else -> "No items in this folder"
+                }
                 _browserState.value = _browserState.value.copy(
                     loadingChildren = false,
-                    error = if (mapped.isEmpty()) "No items in this folder" else null,
+                    error = if (mapped.isEmpty()) emptyMsg else null,
                     items = mapped,
                 )
 
@@ -448,6 +496,8 @@ object CarMediaHub {
                     if (cachedIcon == null && !item.imageUri?.raw.isNullOrBlank()) {
                         pendingArt += uniqueId to item
                     }
+                    val itemUri = item.uri.orEmpty()
+                    val queueable = itemUri.startsWith("spotify:track:") || itemUri.startsWith("spotify:episode:")
                     mapped += BrowseItem(
                         mediaId = uniqueId,
                         title = item.title?.trim().orEmpty().ifBlank { uniqueId },
@@ -455,6 +505,7 @@ object CarMediaHub {
                         isBrowsable = item.hasChildren,
                         isPlayable = item.playable || (!item.hasChildren && !item.uri.isNullOrBlank()),
                         icon = cachedIcon,
+                        canQueue = queueable,
                     )
                 }
 
@@ -839,6 +890,404 @@ object CarMediaHub {
         }
     }
 
+    /** Seeks playback to an absolute timestamp in milliseconds. */
+    fun seekTo(positionMs: Long) {
+        val clamped = positionMs.coerceAtLeast(0L)
+        main.post {
+            if (shouldUseSpotifyRemoteLocked() && SpotifyRemoteBridge.seekTo(clamped)) {
+                return@post
+            }
+            val ctrl = currentActiveControllerLocked()
+            if (ctrl != null) {
+                val ok = runCatching { ctrl.transportControls.seekTo(clamped) }.isSuccess
+                if (ok) {
+                    _nowPlaying.value = _nowPlaying.value?.copy(positionMs = clamped)
+                    return@post
+                }
+            }
+            val ctx = appContext
+            if (ctx != null && _nowPlaying.value?.isSpotify == true && SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession) {
+                SpotifyWebApi.seekTo(ctx, clamped) { ok, err ->
+                    if (ok) {
+                        _nowPlaying.value = _nowPlaying.value?.copy(positionMs = clamped)
+                    } else if (!err.isNullOrBlank()) {
+                        postActionStatus(err)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Jumps playback forward or backward by [deltaMs] (e.g. `-15_000L` / `+15_000L` for podcasts). */
+    fun seekRelative(deltaMs: Long) {
+        val sec = (deltaMs / 1_000L).toInt()
+        val label = if (sec >= 0) "+${sec}s" else "${sec}s"
+        main.post {
+            postActionStatus(label)
+            if (shouldUseSpotifyRemoteLocked() && SpotifyRemoteBridge.seekRelative(deltaMs)) {
+                return@post
+            }
+            val snap = _nowPlaying.value
+            val maxDur = snap?.durationMs?.takeIf { it > 0L } ?: Long.MAX_VALUE
+            val target = ((snap?.positionMs ?: 0L) + deltaMs).coerceIn(0L, maxDur)
+            val ctrl = currentActiveControllerLocked()
+            if (ctrl != null) {
+                val ok = runCatching { ctrl.transportControls.seekTo(target) }.isSuccess
+                if (ok) {
+                    _nowPlaying.value = snap?.copy(positionMs = target)
+                    return@post
+                }
+            }
+            val ctx = appContext
+            if (ctx != null && snap?.isSpotify == true && SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession) {
+                SpotifyWebApi.seekTo(ctx, target)
+            }
+        }
+    }
+
+    /** Toggles shuffle on Spotify (App Remote first, Web API fallback). */
+    fun toggleShuffle() {
+        main.post {
+            val snap = _nowPlaying.value
+            val nextShuffle = !(snap?.isShuffling ?: false)
+            if (shouldUseSpotifyRemoteLocked() && SpotifyRemoteBridge.toggleShuffle()) {
+                postActionStatus(if (nextShuffle) "Shuffle On" else "Shuffle Off")
+                return@post
+            }
+            val ctx = appContext ?: return@post
+            if (SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession) {
+                postActionStatus(if (nextShuffle) "Shuffle On" else "Shuffle Off")
+                cachedWebState = cachedWebState?.copy(isShuffling = nextShuffle)
+                selectNowPlaying()
+                SpotifyWebApi.setShuffle(ctx, nextShuffle) { ok, err ->
+                    if (!ok && !err.isNullOrBlank()) {
+                        postActionStatus(err)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Cycles repeat mode (Off → All → One → Off) on Spotify (App Remote first, Web API fallback). */
+    fun toggleRepeat() {
+        main.post {
+            val snap = _nowPlaying.value
+            val nextMode = nextRepeatMode(snap?.repeatMode ?: RepeatMode.OFF)
+            val label = when (nextMode) {
+                RepeatMode.OFF -> "Repeat Off"
+                RepeatMode.ALL -> "Repeat All"
+                RepeatMode.ONE -> "Repeat One"
+            }
+            if (shouldUseSpotifyRemoteLocked() && SpotifyRemoteBridge.toggleRepeat()) {
+                postActionStatus(label)
+                return@post
+            }
+            val ctx = appContext ?: return@post
+            if (SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession) {
+                postActionStatus(label)
+                cachedWebState = cachedWebState?.copy(repeatMode = nextMode)
+                selectNowPlaying()
+                SpotifyWebApi.setRepeat(ctx, nextMode) { ok, err ->
+                    if (!ok && !err.isNullOrBlank()) {
+                        postActionStatus(err)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Cycles podcast playback speed (1x → 1.2x → 1.5x → 2x → 3x → 0.5x → 0.8x). */
+    fun cyclePodcastSpeed() {
+        main.post {
+            val curSpeed = _nowPlaying.value?.playbackSpeed ?: 1.0f
+            if (shouldUseSpotifyRemoteLocked()) {
+                val next = SpotifyRemoteBridge.cyclePodcastSpeed(curSpeed)
+                if (next != null) {
+                    postActionStatus("Speed ${formatPlaybackSpeed(next)}")
+                    return@post
+                }
+            }
+            val ctrl = currentActiveControllerLocked()
+            if (ctrl != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val next = SpotifyRemoteBridge.speedToFloat(SpotifyRemoteBridge.nextPodcastSpeed(curSpeed))
+                val ok = runCatching { ctrl.transportControls.setPlaybackSpeed(next) }.isSuccess
+                if (ok) {
+                    _nowPlaying.value = _nowPlaying.value?.copy(playbackSpeed = next)
+                    postActionStatus("Speed ${formatPlaybackSpeed(next)}")
+                    return@post
+                }
+            }
+            postActionStatus("Connect Spotify App Remote to change speed")
+        }
+    }
+
+    /** Saves or removes the currently playing Spotify track/episode in the user's library. */
+    fun toggleLikeCurrent(context: Context? = null) {
+        val ctx = (context ?: appContext)?.applicationContext
+        if (ctx != null) appContext = ctx
+        main.post {
+            val snap = _nowPlaying.value ?: return@post
+            val uri = snap.trackUri
+            val curSaved = snap.isSaved == true
+            if (!uri.isNullOrBlank()) {
+                executeToggleLikeLocked(ctx, uri, curSaved)
+                return@post
+            }
+            // If Spotify is playing via MediaSession and Web state hasn't arrived yet, fetch it first.
+            if (ctx != null && snap.isSpotify && SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession) {
+                postActionStatus("Checking Spotify track…")
+                SpotifyWebApi.fetchPlaybackState(ctx) { state, err ->
+                    val fetchedUri = state?.trackUri
+                    if (fetchedUri.isNullOrBlank()) {
+                        postActionStatus(err ?: "No active Spotify track to save")
+                    } else {
+                        cachedWebState = state
+                        selectNowPlaying()
+                        executeToggleLikeLocked(ctx, fetchedUri, cachedWebSavedUri == fetchedUri && cachedWebSaved == true)
+                    }
+                }
+            } else {
+                postActionStatus("Connect Spotify to save tracks")
+            }
+        }
+    }
+
+    private fun executeToggleLikeLocked(ctx: Context?, uri: String, curSaved: Boolean) {
+        if (SpotifyRemoteBridge.isConnected()) {
+            val dispatched = SpotifyRemoteBridge.toggleSaved(uri, curSaved) { ok, nowSaved, err ->
+                if (ok) {
+                    cachedWebSavedUri = uri
+                    cachedWebSaved = nowSaved
+                    postActionStatus(if (nowSaved) "Saved to Library" else "Removed from Library")
+                } else {
+                    postActionStatus(err ?: "Could not update Spotify Library")
+                }
+            }
+            if (dispatched) return
+        }
+        if (ctx != null && SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession) {
+            val targetSaved = !curSaved
+            SpotifyWebApi.setLibrarySaved(ctx, uri, targetSaved) { ok, err ->
+                if (ok) {
+                    cachedWebSavedUri = uri
+                    cachedWebSaved = targetSaved
+                    selectNowPlaying()
+                    postActionStatus(if (targetSaved) "Saved to Library" else "Removed from Library")
+                } else {
+                    postActionStatus(err ?: "Could not update Spotify Library")
+                }
+            }
+        } else {
+            postActionStatus("Sign in with Spotify to save items")
+        }
+    }
+
+    /** Appends a playable Spotify track/episode [BrowseItem] to the Up Next queue without interrupting playback. */
+    fun queueItem(item: BrowseItem) {
+        if (!item.canQueue) return
+        main.post {
+            val ctx = appContext
+            val uri = when {
+                spotifyWebBrowseActive -> spotifyWebCurrentItems[item.mediaId]?.spotifyUri
+                spotifyBrowseActive -> spotifyCurrentItems[item.mediaId]?.uri
+                else -> null
+            }
+            if (uri.isNullOrBlank()) {
+                postActionStatus("Cannot queue ${item.title}")
+                return@post
+            }
+            postActionStatus("Queued ${item.title}")
+            if (ctx != null) {
+                SpotifyWebApi.addToQueue(ctx, uri) { ok, err ->
+                    if (!ok && !err.isNullOrBlank()) {
+                        postActionStatus(err)
+                    }
+                }
+            } else if (SpotifyRemoteBridge.isConnected()) {
+                SpotifyRemoteBridge.queueUri(uri) { ok, err ->
+                    if (!ok && !err.isNullOrBlank()) {
+                        postActionStatus(err)
+                    }
+                }
+            }
+        }
+    }
+
+    /** Updates live Spotify search query text (e.g. mirrored from [com.carclock.auto.ui.PhoneKeyboardActivity]). */
+    fun updateLiveSpotifySearchQuery(query: String) {
+        _spotifySearchQuery.value = query
+    }
+
+    /** Executes a Spotify catalog search (tracks, episodes, shows, albums, playlists) and opens results. */
+    fun searchSpotify(context: Context, rawQuery: String) {
+        val query = rawQuery.trim()
+        if (query.isEmpty()) return
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        _spotifySearchQuery.value = query
+        onRequestOpenMediaWindow?.invoke()
+        openSpotifyNode(
+            context = appCtx,
+            nodeId = "${SpotifyWebApi.PREFIX_SEARCH}$query",
+            title = "Search: $query",
+        )
+    }
+
+    /** Opens the Spotify Up Next playback queue directly in the media browser. */
+    fun openSpotifyQueue(context: Context) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        onRequestOpenMediaWindow?.invoke()
+        openSpotifyNode(
+            context = appCtx,
+            nodeId = SpotifyWebApi.NODE_QUEUE,
+            title = "Up Next Queue",
+        )
+    }
+
+    /**
+     * Jumps directly from Now Playing to the current podcast's **Episodes** list, music track's
+     * **Album**, or active **Playlist** context.
+     */
+    fun openCurrentJumpTarget(context: Context, preferContextPlaylist: Boolean = false) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        onRequestOpenMediaWindow?.invoke()
+        main.post {
+            val snap = _nowPlaying.value
+            val direct = if (snap != null) {
+                if (preferContextPlaylist) resolveContextTarget(snap) ?: resolveJumpTarget(snap)
+                else resolveJumpTarget(snap)
+            } else {
+                null
+            }
+            if (direct != null) {
+                openSpotifyNodeLocked(appCtx, direct.webNodeId, direct.title, fallbackUri = direct.spotifyUri)
+                return@post
+            }
+
+            // Fallback: fetch live Spotify Web playback state when App Remote metadata isn't attached yet
+            if (SpotifyAppRemoteConfig.ensureLoaded(appCtx).hasWebSession) {
+                postActionStatus("Loading Spotify details…")
+                SpotifyWebApi.fetchPlaybackState(appCtx) { state, err ->
+                    if (state == null) {
+                        postActionStatus(err ?: "No active Spotify episode or album found")
+                        return@fetchPlaybackState
+                    }
+                    cachedWebState = state
+                    selectNowPlaying()
+                    val latest = _nowPlaying.value
+                    val resolved = if (latest != null) {
+                        if (preferContextPlaylist) resolveContextTarget(latest) ?: resolveJumpTarget(latest)
+                        else resolveJumpTarget(latest)
+                    } else {
+                        null
+                    }
+                    if (resolved != null) {
+                        openSpotifyNodeLocked(appCtx, resolved.webNodeId, resolved.title, fallbackUri = resolved.spotifyUri)
+                    } else {
+                        postActionStatus("No episodes or album available for current item")
+                    }
+                }
+            } else {
+                postActionStatus("Sign in with Spotify to browse episodes or albums")
+            }
+        }
+    }
+
+    /** Opens a specific Spotify Web API node (Search, Queue, Album, Show Episodes, Playlist) in the browser. */
+    fun openSpotifyNode(
+        context: Context,
+        nodeId: String,
+        title: String,
+        fallbackUri: String? = null,
+    ) {
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        main.post {
+            openSpotifyNodeLocked(appCtx, nodeId, title, fallbackUri)
+        }
+    }
+
+    private fun openSpotifyNodeLocked(
+        appCtx: Context,
+        nodeId: String,
+        title: String,
+        fallbackUri: String? = null,
+    ) {
+        val spotifyEntry = _mediaApps.value.firstOrNull { SpotifyAppRemoteConfig.isSpotifyPackage(it.packageName) }
+            ?: MediaAppDiscovery.loadAppEntryForPackage(
+                context = appCtx,
+                packageName = SpotifyAppRemoteConfig.SPOTIFY_PACKAGE,
+                isPlaying = _nowPlaying.value?.isSpotify == true && _nowPlaying.value?.isPlaying == true,
+            )
+        preferredPackage = spotifyEntry.packageName
+        val cfg = SpotifyAppRemoteConfig.ensureLoaded(appCtx)
+
+        if (cfg.hasWebSession) {
+            disconnectBrowserOnlyLocked()
+            clearSpotifyBrowseStateLocked()
+            spotifyWebBrowseActive = true
+            spotifyWebStackNodes.clear()
+            spotifyWebStackNodes.add(SpotifyWebApi.NODE_ROOT)
+            spotifyWebStackNodes.add(nodeId)
+            _browserState.value = BrowserState(
+                app = spotifyEntry,
+                connecting = false,
+                loadingChildren = true,
+                stack = listOf(
+                    BrowseNode(mediaId = SpotifyWebApi.NODE_ROOT, title = spotifyEntry.label),
+                    BrowseNode(mediaId = nodeId, title = title),
+                ),
+            )
+            loadSpotifyWebNodeLocked(appCtx, nodeId)
+            return
+        }
+
+        // If no Web API session but App Remote is connected and we have a Spotify URI (e.g. show/album), try ContentApi
+        if (!fallbackUri.isNullOrBlank() && SpotifyRemoteBridge.isConnected()) {
+            disconnectBrowserOnlyLocked()
+            clearSpotifyBrowseStateLocked()
+            spotifyBrowseActive = true
+            _browserState.value = BrowserState(
+                app = spotifyEntry,
+                connecting = true,
+                stack = listOf(
+                    BrowseNode(mediaId = SPOTIFY_ROOT_ID, title = spotifyEntry.label),
+                    BrowseNode(mediaId = fallbackUri, title = title),
+                ),
+            )
+            SpotifyRemoteBridge.connect(
+                context = appCtx,
+                showAuthView = false,
+                onConnected = { connectedRemote ->
+                    if (!spotifyBrowseActive) return@connect
+                    spotifyBrowseRemote = connectedRemote
+                    val synthetic = ListItem(fallbackUri, fallbackUri, null, title, "", true, true)
+                    spotifyStackItems.clear()
+                    spotifyStackItems.add(null)
+                    spotifyStackItems.add(synthetic)
+                    _browserState.value = _browserState.value.copy(
+                        connecting = false,
+                        loadingChildren = true,
+                    )
+                    loadSpotifyFolderLocked(connectedRemote, synthetic)
+                },
+                onFailure = { msg, _ ->
+                    _browserState.value = _browserState.value.copy(
+                        connecting = false,
+                        loadingChildren = false,
+                        error = msg,
+                    )
+                },
+            )
+            return
+        }
+
+        // Otherwise fall back to normal Spotify open (which displays actionable sign-in instructions)
+        openSpotifyAppLocked(appCtx, spotifyEntry)
+    }
+
     /** Pauses active media playback when the car revokes audio focus. Main thread. Returns true if it was playing. */
     fun pauseForCarFocus(): Boolean {
         val ctrl = currentActiveControllerLocked()
@@ -1172,21 +1621,22 @@ object CarMediaHub {
 
     private fun selectNowPlaying() {
         val candidates = ArrayList<PlaybackSnapshot>()
-        SpotifyRemoteBridge.playerSnapshot.value?.takeIf { SpotifyRemoteBridge.isConnected() }?.let { spotifySnap ->
+        val remoteConnected = SpotifyRemoteBridge.isConnected()
+        SpotifyRemoteBridge.playerSnapshot.value?.takeIf { remoteConnected }?.let { spotifySnap ->
             candidates += spotifySnap
         }
         browserController?.let { ctrl ->
             val label = _browserState.value.app?.takeIf { it.packageName == ctrl.packageName }?.label
                 ?: appContext?.let { resolveAppLabel(it, ctrl.packageName) }
                 ?: ctrl.packageName
-            val snap = snapshotOf(ctrl, label)
+            val snap = enrichSpotifySnapshotLocked(snapshotOf(ctrl, label))
             if (candidates.none { it.packageName == snap.packageName }) {
                 candidates += snap
             }
         }
         for (tracked in activeControllers.values) {
             if (candidates.none { it.packageName == tracked.snapshot.packageName }) {
-                candidates += tracked.snapshot
+                candidates += enrichSpotifySnapshotLocked(tracked.snapshot)
             }
         }
         _activeSessions.value = candidates.toList()
@@ -1197,6 +1647,78 @@ object CarMediaHub {
         val next = pinned ?: selectPrimarySnapshot(candidates, preferredPackage)
         _nowPlaying.value = next
         onNowPlayingUpdated?.invoke(next)
+
+        if (next != null && next.isSpotify && !remoteConnected) {
+            maybeSyncSpotifyWebPlaybackStateLocked(next)
+        }
+    }
+
+    private fun enrichSpotifySnapshotLocked(snap: PlaybackSnapshot): PlaybackSnapshot {
+        if (!snap.isSpotify) return snap
+        val ws = cachedWebState
+        val ctx = appContext
+        val hasWeb = ctx != null && SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession
+        if (ws == null) {
+            return if (hasWeb) {
+                snap.copy(
+                    canToggleShuffle = true,
+                    canToggleRepeat = true,
+                    canSave = true,
+                )
+            } else {
+                snap
+            }
+        }
+        val matchesTrack = ws.title.isBlank() ||
+            ws.title.equals(snap.title, ignoreCase = true) ||
+            snap.title.equals("Spotify", ignoreCase = true)
+        if (!matchesTrack) {
+            return if (hasWeb) {
+                snap.copy(canToggleShuffle = true, canToggleRepeat = true, canSave = true)
+            } else {
+                snap
+            }
+        }
+        val saved = if (ws.trackUri != null && ws.trackUri == cachedWebSavedUri) cachedWebSaved else snap.isSaved
+        return snap.copy(
+            album = snap.album.ifBlank { ws.album },
+            trackUri = snap.trackUri ?: ws.trackUri,
+            albumUri = snap.albumUri ?: ws.albumUri,
+            contextUri = snap.contextUri ?: ws.contextUri,
+            isPodcast = snap.isPodcast || ws.isPodcast,
+            isShuffling = ws.isShuffling,
+            repeatMode = ws.repeatMode,
+            canToggleShuffle = hasWeb || snap.canToggleShuffle,
+            canToggleRepeat = hasWeb || snap.canToggleRepeat,
+            isSaved = saved,
+            canSave = (hasWeb && ws.trackUri != null) || snap.canSave,
+        )
+    }
+
+    private fun maybeSyncSpotifyWebPlaybackStateLocked(snap: PlaybackSnapshot) {
+        val ctx = appContext ?: return
+        if (!SpotifyAppRemoteConfig.ensureLoaded(ctx).hasWebSession) return
+        val sig = "${snap.title}|${snap.artist}|${snap.isPlaying}"
+        val now = SystemClock.elapsedRealtime()
+        if (sig == lastWebSyncSig && now - lastWebSyncAtMs < WEB_SYNC_MIN_INTERVAL_MS) return
+        lastWebSyncSig = sig
+        lastWebSyncAtMs = now
+        SpotifyWebApi.fetchPlaybackState(ctx) { state, _ ->
+            if (state == null) return@fetchPlaybackState
+            cachedWebState = state
+            val uri = state.trackUri
+            if (!uri.isNullOrBlank() && uri != cachedWebSavedUri) {
+                cachedWebSavedUri = uri
+                cachedWebSaved = null
+                SpotifyWebApi.checkLibrarySaved(ctx, uri) { saved ->
+                    if (cachedWebSavedUri == uri) {
+                        cachedWebSaved = saved
+                        selectNowPlaying()
+                    }
+                }
+            }
+            selectNowPlaying()
+        }
     }
 
     private fun currentActiveControllerLocked(): MediaController? {
@@ -1241,6 +1763,7 @@ object CarMediaHub {
         val bitmap: Bitmap? = md?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: md?.getBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON)
+        val speed = ps?.playbackSpeed?.takeIf { it > 0.1f } ?: 1.0f
         return PlaybackSnapshot(
             packageName = ctrl.packageName,
             appLabel = appLabel,
@@ -1254,6 +1777,8 @@ object CarMediaHub {
             artwork = bitmap?.asImageBitmap(),
             durationMs = (md?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L).coerceAtLeast(0L),
             positionMs = (ps?.position ?: 0L).coerceAtLeast(0L),
+            playbackSpeed = speed,
+            canSeek = actions == 0L || (actions and PlaybackState.ACTION_SEEK_TO) != 0L,
         )
     }
 
@@ -1275,6 +1800,86 @@ object CarMediaHub {
             "com.google.android.gms.car.media.BrowserIconSize",
             (64f * context.resources.displayMetrics.density).roundToInt(),
         )
+    }
+
+    /** Pure helper: resolves the primary "Go to Episodes" (podcast) or "Go to Album" (music) jump target. */
+    fun resolveJumpTarget(snapshot: PlaybackSnapshot): SpotifyJumpTarget? {
+        if (!snapshot.isSpotify) return null
+        val albumUri = snapshot.albumUri?.trim().orEmpty()
+        val ctxUri = snapshot.contextUri?.trim().orEmpty()
+
+        val showId = extractSpotifyId(albumUri, "spotify:show:")
+            ?: extractSpotifyId(ctxUri, "spotify:show:")
+        if (snapshot.isPodcast || showId != null) {
+            val id = showId ?: return null
+            val title = snapshot.album.ifBlank { snapshot.contextTitle.ifBlank { "Episodes" } }
+            return SpotifyJumpTarget(
+                label = "Episodes",
+                title = title,
+                spotifyUri = "spotify:show:$id",
+                webNodeId = "${SpotifyWebApi.PREFIX_SHOW}$id",
+            )
+        }
+
+        val albumId = extractSpotifyId(albumUri, "spotify:album:")
+            ?: extractSpotifyId(ctxUri, "spotify:album:")
+        if (albumId != null) {
+            val title = snapshot.album.ifBlank { snapshot.contextTitle.ifBlank { "Album" } }
+            return SpotifyJumpTarget(
+                label = "Album",
+                title = title,
+                spotifyUri = "spotify:album:$albumId",
+                webNodeId = "${SpotifyWebApi.PREFIX_ALBUM}$albumId",
+            )
+        }
+
+        val playlistId = extractSpotifyId(ctxUri, "spotify:playlist:")
+        if (playlistId != null) {
+            val title = snapshot.contextTitle.ifBlank { "Playlist" }
+            return SpotifyJumpTarget(
+                label = "Playlist",
+                title = title,
+                spotifyUri = "spotify:playlist:$playlistId",
+                webNodeId = "${SpotifyWebApi.PREFIX_PLAYLIST}$playlistId",
+            )
+        }
+        return null
+    }
+
+    /** Pure helper: resolves a separate active playlist context target when playing a track inside a playlist. */
+    fun resolveContextTarget(snapshot: PlaybackSnapshot): SpotifyJumpTarget? {
+        if (!snapshot.isSpotify) return null
+        val ctxUri = snapshot.contextUri?.trim().orEmpty()
+        val playlistId = extractSpotifyId(ctxUri, "spotify:playlist:") ?: return null
+        val title = snapshot.contextTitle.ifBlank { "Playlist" }
+        return SpotifyJumpTarget(
+            label = title,
+            title = title,
+            spotifyUri = "spotify:playlist:$playlistId",
+            webNodeId = "${SpotifyWebApi.PREFIX_PLAYLIST}$playlistId",
+        )
+    }
+
+    private fun extractSpotifyId(uri: String, prefix: String): String? {
+        if (!uri.startsWith(prefix)) return null
+        return uri.removePrefix(prefix).substringBefore('?').trim().takeIf { it.isNotEmpty() }
+    }
+
+    /** Pure helper: cycles repeat mode OFF → ALL → ONE → OFF. */
+    fun nextRepeatMode(current: RepeatMode): RepeatMode = when (current) {
+        RepeatMode.OFF -> RepeatMode.ALL
+        RepeatMode.ALL -> RepeatMode.ONE
+        RepeatMode.ONE -> RepeatMode.OFF
+    }
+
+    /** Pure helper: formats a playback speed multiplier cleanly (`1x`, `1.2x`, `1.5x`, `2x`). */
+    fun formatPlaybackSpeed(speed: Float): String {
+        val rounded = (speed * 10f).roundToInt() / 10f
+        return if (rounded == rounded.toInt().toFloat()) {
+            "${rounded.toInt()}x"
+        } else {
+            String.format(Locale.US, "%.1fx", rounded)
+        }
     }
 
     /** Pure helper: true when a [PlaybackState] state represents active playback or buffering. */

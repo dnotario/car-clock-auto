@@ -23,7 +23,10 @@ import com.spotify.protocol.client.Subscription
 import com.spotify.protocol.types.Image
 import com.spotify.protocol.types.ImageUri
 import com.spotify.protocol.types.ListItem
+import com.spotify.protocol.types.PlaybackSpeed
+import com.spotify.protocol.types.PlayerContext
 import com.spotify.protocol.types.PlayerState
+import com.spotify.protocol.types.Repeat
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +74,11 @@ object SpotifyRemoteBridge {
 
     private var appRemote: SpotifyAppRemote? = null
     private var playerStateSubscription: Subscription<PlayerState>? = null
+    private var playerContextSubscription: Subscription<PlayerContext>? = null
+    private var lastPlayerContext: PlayerContext? = null
+    private var lastLibraryUri: String? = null
+    private var lastLibrarySaved: Boolean? = null
+    private var lastLibraryCanAdd: Boolean = true
     private var connectAttemptId = 0L
     private var pendingTimeout: Runnable? = null
     private var lastTrackImageUri: String? = null
@@ -225,6 +233,7 @@ object SpotifyRemoteBridge {
                                 appRemote = remote
                                 SpotifyAppRemoteConfig.markAuthorized(appCtx, true)
                                 subscribePlayerStateLocked(remote)
+                                subscribePlayerContextLocked(remote)
                                 AppLog.i("Connected to Spotify App Remote")
                                 _state.value = _state.value.copy(
                                     connecting = false,
@@ -479,6 +488,148 @@ object SpotifyRemoteBridge {
         return true
     }
 
+    fun queueUri(
+        uri: String,
+        onResult: (Boolean, String?) -> Unit = { _, _ -> },
+    ): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        if (uri.isBlank()) return false
+        remote.playerApi
+            .queue(uri)
+            .setResultCallback { main.post { onResult(true, null) } }
+            .setErrorCallback { err ->
+                val msg = err.message ?: "Could not add to Spotify queue"
+                AppLog.w("Spotify queue($uri) failed: $msg")
+                main.post { onResult(false, msg) }
+            }
+        return true
+    }
+
+    fun seekTo(positionMs: Long): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        val clamped = positionMs.coerceAtLeast(0L)
+        remote.playerApi.seekTo(clamped)
+        _playerSnapshot.value = _playerSnapshot.value?.copy(positionMs = clamped)
+        onSnapshotChanged?.invoke()
+        return true
+    }
+
+    fun seekRelative(deltaMs: Long): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        remote.playerApi.seekToRelativePosition(deltaMs)
+        _playerSnapshot.value?.let { snap ->
+            val maxDur = snap.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+            val nextPos = (snap.positionMs + deltaMs).coerceIn(0L, maxDur)
+            _playerSnapshot.value = snap.copy(positionMs = nextPos)
+            onSnapshotChanged?.invoke()
+        }
+        return true
+    }
+
+    fun toggleShuffle(): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        remote.playerApi.toggleShuffle()
+        return true
+    }
+
+    fun toggleRepeat(): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        remote.playerApi.toggleRepeat()
+        return true
+    }
+
+    fun setPodcastSpeed(speed: PlaybackSpeed.PodcastPlaybackSpeed): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        remote.playerApi.setPodcastPlaybackSpeed(speed)
+        _playerSnapshot.value = _playerSnapshot.value?.copy(playbackSpeed = speedToFloat(speed))
+        onSnapshotChanged?.invoke()
+        return true
+    }
+
+    /** Cycles podcast playback speed through 0.5x..3.0x and returns the newly requested speed multiplier, or null if disconnected. */
+    fun cyclePodcastSpeed(currentSpeed: Float): Float? {
+        val next = nextPodcastSpeed(currentSpeed)
+        return if (setPodcastSpeed(next)) speedToFloat(next) else null
+    }
+
+    /** Toggles saved/liked state in the user's Spotify library via App Remote `UserApi`. */
+    fun toggleSaved(
+        uri: String,
+        currentlySaved: Boolean,
+        onResult: (ok: Boolean, nowSaved: Boolean, error: String?) -> Unit = { _, _, _ -> },
+    ): Boolean {
+        val remote = appRemote?.takeIf { it.isConnected } ?: return false
+        if (uri.isBlank()) return false
+        val targetSaved = !currentlySaved
+        val call = if (targetSaved) {
+            remote.userApi.addToLibrary(uri)
+        } else {
+            remote.userApi.removeFromLibrary(uri)
+        }
+        call.setResultCallback {
+            main.post {
+                if (lastLibraryUri == uri || _playerSnapshot.value?.trackUri == uri) {
+                    lastLibraryUri = uri
+                    lastLibrarySaved = targetSaved
+                    _playerSnapshot.value = _playerSnapshot.value?.copy(isSaved = targetSaved, canSave = true)
+                    onSnapshotChanged?.invoke()
+                }
+                onResult(true, targetSaved, null)
+            }
+        }.setErrorCallback { err ->
+            val msg = err.message ?: "Could not update Spotify library"
+            AppLog.w("Spotify UserApi save($uri, $targetSaved) failed: $msg")
+            main.post { onResult(false, currentlySaved, msg) }
+        }
+        return true
+    }
+
+    /** Attempts to load children of an arbitrary Spotify URI (e.g. album or podcast show) via `ContentApi`. */
+    fun loadChildrenByUri(
+        remote: SpotifyAppRemote,
+        uri: String,
+        title: String,
+        onLoaded: (List<ListItem>) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        val syntheticParent = ListItem(uri, uri, null, title, "", true, true)
+        loadChildren(remote, syntheticParent, onLoaded, onError)
+    }
+
+    /** Pure helper: returns the next podcast playback speed in the car-friendly cycle. */
+    fun nextPodcastSpeed(currentSpeed: Float): PlaybackSpeed.PodcastPlaybackSpeed {
+        val ordered = listOf(
+            PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_100 to 1.0f,
+            PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_120 to 1.2f,
+            PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_150 to 1.5f,
+            PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_200 to 2.0f,
+            PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_300 to 3.0f,
+            PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_50 to 0.5f,
+            PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_80 to 0.8f,
+        )
+        val idx = ordered.indexOfFirst { (_, v) -> kotlin.math.abs(v - currentSpeed) < 0.08f }
+        val nextIdx = if (idx < 0) 1 else (idx + 1) % ordered.size
+        return ordered[nextIdx].first
+    }
+
+    /** Pure helper: converts Spotify SDK [PlaybackSpeed.PodcastPlaybackSpeed] to a float multiplier. */
+    fun speedToFloat(speed: PlaybackSpeed.PodcastPlaybackSpeed): Float = when (speed) {
+        PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_50 -> 0.5f
+        PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_80 -> 0.8f
+        PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_100 -> 1.0f
+        PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_120 -> 1.2f
+        PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_150 -> 1.5f
+        PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_200 -> 2.0f
+        PlaybackSpeed.PodcastPlaybackSpeed.PLAYBACK_SPEED_300 -> 3.0f
+    }
+
+    /** Pure helper: maps Spotify SDK [Repeat] integer mode to [CarMediaHub.RepeatMode]. */
+    fun mapSdkRepeat(repeat: Int): CarMediaHub.RepeatMode = when (repeat) {
+        Repeat.ONE -> CarMediaHub.RepeatMode.ONE
+        Repeat.ALL -> CarMediaHub.RepeatMode.ALL
+        else -> CarMediaHub.RepeatMode.OFF
+    }
+
     /** Pure helper: constructs a stable non-blank browse ID for a Spotify [ListItem]. */
     fun buildBrowseId(id: String?, uri: String?, title: String?): String =
         id?.trim().takeUnless { it.isNullOrEmpty() }
@@ -551,14 +702,83 @@ object SpotifyRemoteBridge {
         }
     }
 
+    private fun subscribePlayerContextLocked(remote: SpotifyAppRemote) {
+        runCatching { playerContextSubscription?.cancel() }
+        playerContextSubscription = null
+        try {
+            val sub = remote.playerApi.subscribeToPlayerContext()
+            sub.setEventCallback { ctx ->
+                main.post {
+                    if (appRemote !== remote) return@post
+                    lastPlayerContext = ctx
+                    val cur = _playerSnapshot.value ?: return@post
+                    val ctxUri = ctx?.uri?.takeIf { it.isNotBlank() }
+                    val ctxTitle = ctx?.title?.trim().orEmpty()
+                    if (cur.contextUri != ctxUri || cur.contextTitle != ctxTitle) {
+                        _playerSnapshot.value = cur.copy(
+                            contextUri = ctxUri,
+                            contextTitle = ctxTitle,
+                        )
+                        onSnapshotChanged?.invoke()
+                    }
+                }
+            }
+            sub.setErrorCallback { err ->
+                main.post {
+                    if (appRemote !== remote) return@post
+                    AppLog.w("Spotify PlayerContext subscription error: ${err.message}")
+                }
+            }
+            playerContextSubscription = sub
+        } catch (e: Exception) {
+            AppLog.w("Could not subscribe to Spotify PlayerContext: ${e.message}")
+        }
+    }
+
+    private fun refreshLibraryStateLocked(remote: SpotifyAppRemote, trackUri: String) {
+        lastLibraryUri = trackUri
+        lastLibrarySaved = null
+        lastLibraryCanAdd = true
+        runCatching {
+            remote.userApi
+                .getLibraryState(trackUri)
+                .setResultCallback { lib ->
+                    main.post {
+                        if (appRemote !== remote || lastLibraryUri != trackUri) return@post
+                        lastLibrarySaved = lib?.isAdded
+                        lastLibraryCanAdd = lib?.canAdd ?: true
+                        val cur = _playerSnapshot.value
+                        if (cur != null && cur.trackUri == trackUri) {
+                            _playerSnapshot.value = cur.copy(
+                                isSaved = lastLibrarySaved,
+                                canSave = lastLibraryCanAdd,
+                            )
+                            onSnapshotChanged?.invoke()
+                        }
+                    }
+                }
+                .setErrorCallback { err ->
+                    AppLog.w("Spotify getLibraryState($trackUri) error: ${err.message}")
+                }
+        }
+    }
+
     private fun handlePlayerStateLocked(remote: SpotifyAppRemote, ps: PlayerState) {
         val wasPlaying = _playerSnapshot.value?.isPlaying == true
         val track = ps.track
         val title = track?.name?.trim().orEmpty().ifBlank { "Spotify" }
         val artist = track?.artist?.name?.trim().orEmpty()
         val album = track?.album?.name?.trim().orEmpty()
+        val trackUri = track?.uri?.takeIf { it.isNotBlank() }
+        val albumUri = track?.album?.uri?.takeIf { it.isNotBlank() }
         val playing = track != null && !ps.isPaused
         val rawImgUri = track?.imageUri?.raw?.takeIf { it.isNotBlank() }
+        val isPodcast = track != null && (
+            track.isPodcast ||
+                track.isEpisode ||
+                trackUri?.startsWith("spotify:episode:") == true ||
+                albumUri?.startsWith("spotify:show:") == true
+            )
 
         if (rawImgUri != lastTrackImageUri) {
             lastTrackImageUri = rawImgUri
@@ -574,6 +794,17 @@ object SpotifyRemoteBridge {
             }
         }
 
+        if (trackUri != null && trackUri != lastLibraryUri) {
+            refreshLibraryStateLocked(remote, trackUri)
+        } else if (trackUri == null) {
+            lastLibraryUri = null
+            lastLibrarySaved = null
+        }
+
+        val restrictions = ps.playbackRestrictions
+        val options = ps.playbackOptions
+        val ctx = lastPlayerContext
+
         _playerSnapshot.value = CarMediaHub.PlaybackSnapshot(
             packageName = SpotifyAppRemoteConfig.SPOTIFY_PACKAGE,
             appLabel = "Spotify",
@@ -582,11 +813,24 @@ object SpotifyRemoteBridge {
             artist = artist,
             album = album,
             isPlaying = playing,
-            canSkipPrevious = ps.playbackRestrictions?.canSkipPrev ?: true,
-            canSkipNext = ps.playbackRestrictions?.canSkipNext ?: true,
+            canSkipPrevious = restrictions?.canSkipPrev ?: true,
+            canSkipNext = restrictions?.canSkipNext ?: true,
             artwork = lastTrackArtwork,
             durationMs = (track?.duration ?: 0L).coerceAtLeast(0L),
             positionMs = ps.playbackPosition.coerceAtLeast(0L),
+            trackUri = trackUri,
+            albumUri = albumUri,
+            contextUri = ctx?.uri?.takeIf { it.isNotBlank() },
+            contextTitle = ctx?.title?.trim().orEmpty(),
+            isPodcast = isPodcast,
+            playbackSpeed = ps.playbackSpeed.takeIf { it > 0f } ?: 1.0f,
+            isShuffling = options?.isShuffling ?: false,
+            repeatMode = mapSdkRepeat(options?.repeatMode ?: Repeat.OFF),
+            canSeek = restrictions?.canSeek ?: true,
+            canToggleShuffle = restrictions?.canToggleShuffle ?: true,
+            canToggleRepeat = (restrictions?.canRepeatContext ?: true) || (restrictions?.canRepeatTrack ?: true),
+            isSaved = if (trackUri != null && trackUri == lastLibraryUri) lastLibrarySaved else null,
+            canSave = trackUri != null && lastLibraryCanAdd,
         )
         onSnapshotChanged?.invoke()
         if (!wasPlaying && playing) {
@@ -604,6 +848,12 @@ object SpotifyRemoteBridge {
         cancelPendingTimeoutLocked()
         runCatching { playerStateSubscription?.cancel() }
         playerStateSubscription = null
+        runCatching { playerContextSubscription?.cancel() }
+        playerContextSubscription = null
+        lastPlayerContext = null
+        lastLibraryUri = null
+        lastLibrarySaved = null
+        lastLibraryCanAdd = true
         val remote = appRemote
         appRemote = null
         if (remote != null) {

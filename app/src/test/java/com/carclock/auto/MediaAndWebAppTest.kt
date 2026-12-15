@@ -370,4 +370,205 @@ class MediaAndWebAppTest {
         val singleTrack = SpotifyWebApi.buildPlayRequestBody("spotify:track:abc", null)
         assertTrue(singleTrack.contains("\"uris\":[\"spotify:track:abc\"]"))
     }
+
+    @Test
+    fun parsesSpotifyPlaybackStateForMusicAndPodcastAndLibraryContains() {
+        val musicJson = """
+            {
+              "is_playing": true,
+              "shuffle_state": true,
+              "repeat_state": "context",
+              "progress_ms": 45000,
+              "currently_playing_type": "track",
+              "context": { "uri": "spotify:playlist:roadtrip1" },
+              "item": {
+                "type": "track",
+                "uri": "spotify:track:tr42",
+                "name": "Midnight City",
+                "duration_ms": 244000,
+                "artists": [{ "name": "M83" }],
+                "album": {
+                  "id": "alb99",
+                  "uri": "spotify:album:alb99",
+                  "name": "Hurry Up",
+                  "images": [{ "url": "https://img/alb.jpg", "width": 300 }]
+                }
+              }
+            }
+        """.trimIndent()
+        val music = SpotifyWebApi.parsePlaybackStateJson(musicJson)!!
+        assertFalse(music.isPodcast)
+        assertTrue(music.isPlaying)
+        assertTrue(music.isShuffling)
+        assertEquals(CarMediaHub.RepeatMode.ALL, music.repeatMode)
+        assertEquals("spotify:track:tr42", music.trackUri)
+        assertEquals("spotify:album:alb99", music.albumUri)
+        assertEquals("spotify:playlist:roadtrip1", music.contextUri)
+        assertEquals("M83", music.artist)
+        assertEquals("Hurry Up", music.album)
+
+        val podcastJson = """
+            {
+              "is_playing": true,
+              "shuffle_state": false,
+              "repeat_state": "off",
+              "progress_ms": 120000,
+              "currently_playing_type": "episode",
+              "item": {
+                "type": "episode",
+                "uri": "spotify:episode:ep77",
+                "name": "Episode 77: Car Audio",
+                "duration_ms": 3600000,
+                "show": {
+                  "id": "show12",
+                  "uri": "spotify:show:show12",
+                  "name": "Waveform",
+                  "publisher": "Vox Media"
+                }
+              }
+            }
+        """.trimIndent()
+        val pod = SpotifyWebApi.parsePlaybackStateJson(podcastJson)!!
+        assertTrue(pod.isPodcast)
+        assertEquals("spotify:episode:ep77", pod.trackUri)
+        assertEquals("spotify:show:show12", pod.albumUri)
+        assertEquals("Waveform", pod.album)
+        assertEquals("Vox Media", pod.artist)
+
+        assertEquals(true, SpotifyWebApi.parseLibraryContainsJson("[true]"))
+        assertEquals(false, SpotifyWebApi.parseLibraryContainsJson("[false]"))
+        assertNull(SpotifyWebApi.parseLibraryContainsJson("[]"))
+        assertTrue(SpotifyWebApi.OAUTH_SCOPES.contains("user-library-modify"))
+        assertTrue(SpotifyWebApi.rootFolders().any { it.id == SpotifyWebApi.NODE_QUEUE })
+    }
+
+    @Test
+    fun parsesSpotifyQueueAndCatalogSearchResults() {
+        val queueJson = """
+            {
+              "currently_playing": {
+                "id": "cur1",
+                "type": "track",
+                "name": "Current Song",
+                "uri": "spotify:track:cur1",
+                "artists": [{ "name": "Band A" }]
+              },
+              "queue": [
+                {
+                  "id": "q1",
+                  "type": "track",
+                  "name": "Next Track",
+                  "uri": "spotify:track:q1",
+                  "artists": [{ "name": "Band B" }]
+                },
+                {
+                  "id": "ep1",
+                  "type": "episode",
+                  "name": "Next Episode",
+                  "uri": "spotify:episode:ep1",
+                  "show": { "name": "Daily Tech" }
+                }
+              ]
+            }
+        """.trimIndent()
+        val queueItems = SpotifyWebApi.parseQueueJson(queueJson)
+        assertEquals(3, queueItems.size)
+        assertTrue(queueItems[0].subtitle.startsWith("Now Playing"))
+        assertFalse(queueItems[0].canQueue)
+        assertTrue(queueItems[1].subtitle.startsWith("Up Next #1"))
+        assertTrue(queueItems[1].canQueue)
+        assertTrue(queueItems[2].subtitle.startsWith("Up Next #2"))
+        assertTrue(queueItems[2].canQueue)
+
+        val searchJson = """
+            {
+              "tracks": {
+                "items": [{
+                  "id": "t1", "type": "track", "name": "Harder Better",
+                  "uri": "spotify:track:t1", "artists": [{ "name": "Daft Punk" }]
+                }]
+              },
+              "shows": {
+                "items": [{
+                  "id": "sh1", "name": "Lex Fridman Podcast",
+                  "uri": "spotify:show:sh1", "publisher": "Lex Fridman"
+                }]
+              },
+              "albums": {
+                "items": [{
+                  "id": "al1", "name": "Discovery",
+                  "uri": "spotify:album:al1", "artists": [{ "name": "Daft Punk" }]
+                }]
+              }
+            }
+        """.trimIndent()
+        val results = SpotifyWebApi.parseSearchResultsJson(searchJson)
+        assertEquals(3, results.size)
+        assertEquals("Harder Better", results[0].title)
+        assertTrue(results[0].canQueue)
+        assertEquals("Lex Fridman Podcast", results[1].title)
+        assertTrue(results[1].isBrowsable)
+        assertEquals("${SpotifyWebApi.PREFIX_SHOW}sh1", results[1].nextNodeId)
+        assertEquals("Discovery", results[2].title)
+        assertEquals("${SpotifyWebApi.PREFIX_ALBUM}al1", results[2].nextNodeId)
+    }
+
+    @Test
+    fun resolvesSpotifyJumpTargetsRepeatModesAndPodcastSpeedCycle() {
+        val podcastSnap = CarMediaHub.PlaybackSnapshot(
+            packageName = "com.spotify.music",
+            appLabel = "Spotify",
+            title = "Episode 42",
+            subtitle = "Waveform • Spotify",
+            album = "Waveform",
+            isPlaying = true,
+            canSkipPrevious = true,
+            canSkipNext = true,
+            albumUri = "spotify:show:show123",
+            isPodcast = true,
+        )
+        val podTarget = CarMediaHub.resolveJumpTarget(podcastSnap)!!
+        assertEquals("Episodes", podTarget.label)
+        assertEquals("Waveform", podTarget.title)
+        assertEquals("${SpotifyWebApi.PREFIX_SHOW}show123", podTarget.webNodeId)
+
+        val musicSnap = CarMediaHub.PlaybackSnapshot(
+            packageName = "com.spotify.music",
+            appLabel = "Spotify",
+            title = "Midnight City",
+            subtitle = "M83 • Spotify",
+            album = "Hurry Up",
+            isPlaying = true,
+            canSkipPrevious = true,
+            canSkipNext = true,
+            albumUri = "spotify:album:alb456",
+            contextUri = "spotify:playlist:pl789",
+            contextTitle = "Night Drive",
+            isPodcast = false,
+        )
+        val musicTarget = CarMediaHub.resolveJumpTarget(musicSnap)!!
+        assertEquals("Album", musicTarget.label)
+        assertEquals("${SpotifyWebApi.PREFIX_ALBUM}alb456", musicTarget.webNodeId)
+
+        val ctxTarget = CarMediaHub.resolveContextTarget(musicSnap)!!
+        assertEquals("Night Drive", ctxTarget.title)
+        assertEquals("${SpotifyWebApi.PREFIX_PLAYLIST}pl789", ctxTarget.webNodeId)
+
+        val nonSpotify = musicSnap.copy(packageName = "org.videolan.vlc")
+        assertNull(CarMediaHub.resolveJumpTarget(nonSpotify))
+
+        assertEquals(CarMediaHub.RepeatMode.ALL, CarMediaHub.nextRepeatMode(CarMediaHub.RepeatMode.OFF))
+        assertEquals(CarMediaHub.RepeatMode.ONE, CarMediaHub.nextRepeatMode(CarMediaHub.RepeatMode.ALL))
+        assertEquals(CarMediaHub.RepeatMode.OFF, CarMediaHub.nextRepeatMode(CarMediaHub.RepeatMode.ONE))
+
+        assertEquals("1x", CarMediaHub.formatPlaybackSpeed(1.0f))
+        assertEquals("1.2x", CarMediaHub.formatPlaybackSpeed(1.2f))
+        assertEquals("1.5x", CarMediaHub.formatPlaybackSpeed(1.5f))
+        assertEquals("2x", CarMediaHub.formatPlaybackSpeed(2.0f))
+
+        val s12 = SpotifyRemoteBridge.nextPodcastSpeed(1.0f)
+        assertEquals(1.2f, SpotifyRemoteBridge.speedToFloat(s12), 0.01f)
+        val s15 = SpotifyRemoteBridge.nextPodcastSpeed(1.2f)
+        assertEquals(1.5f, SpotifyRemoteBridge.speedToFloat(s15), 0.01f)
+    }
 }
