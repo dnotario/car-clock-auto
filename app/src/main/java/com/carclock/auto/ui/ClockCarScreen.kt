@@ -58,6 +58,7 @@ private class CarViewConfiguration(
 fun ClockCarScreen(
     state: CarUiState,
     displaySafeInsets: CarNavHub.MapSafeInsets = CarNavHub.MapSafeInsets.Zero,
+    isCarProjection: Boolean = false,
     onExitToCar: (() -> Unit)? = null,
     onTestCarAudio: (() -> Unit)? = null,
     onRequestAudioCapture: (() -> Unit)? = null,
@@ -73,6 +74,7 @@ fun ClockCarScreen(
         ClockCarScreenContent(
             state = state,
             displaySafeInsets = displaySafeInsets,
+            isCarProjection = isCarProjection,
             onExitToCar = onExitToCar,
             onTestCarAudio = onTestCarAudio,
             onRequestAudioCapture = onRequestAudioCapture,
@@ -84,6 +86,7 @@ fun ClockCarScreen(
 private fun ClockCarScreenContent(
     state: CarUiState,
     displaySafeInsets: CarNavHub.MapSafeInsets,
+    isCarProjection: Boolean,
     onExitToCar: (() -> Unit)?,
     onTestCarAudio: (() -> Unit)?,
     onRequestAudioCapture: (() -> Unit)?,
@@ -156,9 +159,12 @@ private fun ClockCarScreenContent(
             voiceCancelToken = navVoiceCancelToken,
             palette = palette,
             compact = compact,
+            isCarProjection = isCarProjection,
+            drivingRestricted = state.drivingRestricted,
             safeInsets = cieloMapInsets.maxWith(effectiveDisplaySafeInsets),
             glassRegions = cieloGlassRegions,
             showVoiceBanner = false,
+            onRequestVoiceSearch = { navVoiceTriggerToken++ },
             onVoiceStateChanged = { phase, level ->
                 navVoicePhase = phase
                 navVoiceMicLevel = level

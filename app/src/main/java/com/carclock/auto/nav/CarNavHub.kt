@@ -91,6 +91,28 @@ object CarNavHub {
         return sb.toString()
     }
 
+    /**
+     * Live search text streamed from [com.carclock.auto.ui.PhoneKeyboardActivity] into Drive3D on
+     * the projected car screen (`mode` is `"destination"` or `"along-route"`).
+     */
+    data class SearchInputSync(
+        val id: Long,
+        val mode: String,
+        val query: String,
+        val submit: Boolean = false,
+    )
+
+    fun hostCapabilitiesBridgeScript(carProjection: Boolean, drivingRestricted: Boolean): String =
+        "window.NavBridge&&window.NavBridge.setHostCapabilities&&window.NavBridge.setHostCapabilities(" +
+            "{carProjection:$carProjection,drivingRestricted:$drivingRestricted});"
+
+    fun searchInputBridgeScript(sync: SearchInputSync): String {
+        val safeMode = escapeJsString(if (sync.mode == "along-route") "along-route" else "destination")
+        val safeQuery = escapeJsString(sync.query)
+        return "window.NavBridge&&window.NavBridge.setSearchQuery&&" +
+            "window.NavBridge.setSearchQuery('$safeMode','$safeQuery',${sync.submit});"
+    }
+
     private val seq = AtomicLong(1L)
     private val prefsLoaded = AtomicBoolean(false)
 
@@ -99,6 +121,9 @@ object CarNavHub {
 
     private val _pendingDestination = MutableStateFlow<DestinationRequest?>(null)
     val pendingDestination: StateFlow<DestinationRequest?> = _pendingDestination.asStateFlow()
+
+    private val _liveSearchInput = MutableStateFlow<SearchInputSync?>(null)
+    val liveSearchInput: StateFlow<SearchInputSync?> = _liveSearchInput.asStateFlow()
 
     /** Incremented whenever the phone companion asks the car screen to switch straight to the Nav tab. */
     private val _openNavTabToken = MutableStateFlow(0L)
@@ -205,6 +230,38 @@ object CarNavHub {
         }
     }
 
+    /** Mirrors live typed search characters from [com.carclock.auto.ui.PhoneKeyboardActivity] to Drive3D. */
+    fun updateLiveSearchQuery(mode: String, query: String) {
+        val id = seq.getAndIncrement()
+        _liveSearchInput.value = SearchInputSync(
+            id = id,
+            mode = if (mode == "along-route") "along-route" else "destination",
+            query = query,
+            submit = false,
+        )
+    }
+
+    /** Submits a completed phone-keyboard search query directly to Drive3D on the car screen. */
+    fun submitSearchQuery(mode: String, query: String): Boolean {
+        val cleaned = query.trim()
+        if (cleaned.isEmpty()) return false
+        val id = seq.getAndIncrement()
+        _liveSearchInput.value = SearchInputSync(
+            id = id,
+            mode = if (mode == "along-route") "along-route" else "destination",
+            query = cleaned,
+            submit = true,
+        )
+        _openNavTabToken.value = id
+        return true
+    }
+
+    fun consumeLiveSearchInput(id: Long) {
+        if (_liveSearchInput.value?.id == id) {
+            _liveSearchInput.value = null
+        }
+    }
+
     fun requestNavTab() {
         _openNavTabToken.value = seq.getAndIncrement()
     }
@@ -213,6 +270,7 @@ object CarNavHub {
         prefsLoaded.set(false)
         _gpsFix.value = null
         _pendingDestination.value = null
+        _liveSearchInput.value = null
         _openNavTabToken.value = 0L
         _navSourceUrl.value = null
         _navReloadToken.value = 0L

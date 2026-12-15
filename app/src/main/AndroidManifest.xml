@@ -89,6 +89,14 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:theme="@style/Theme.CarClockAuto" />
 
+        <!-- Auto-focused phone keyboard handoff for destination search triggered from the car display. -->
+        <activity
+            android:name=".ui.PhoneKeyboardActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustResize"
+            android:theme="@style/Theme.CarClockAuto" />
+
         <!-- Lightweight translucent prompt to authorize MediaProjection car speaker audio capture in 1 tap. -->
         <activity
             android:name=".audio.AudioCapturePromptActivity"

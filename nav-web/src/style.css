@@ -2144,6 +2144,83 @@ body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-start-cta {
   font-size: 17px;
 }
 
+/* ---------- CAR PROJECTION PHONE-KEYBOARD HANDOFF CALLOUT ---------- */
+.car-kbd-callout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 12px 8px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--accent-soft);
+  border: 1.25px solid var(--accent);
+}
+
+.car-kbd-callout.compact {
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+.car-kbd-callout.driving {
+  background: var(--amber-tint);
+  border-color: var(--amber);
+}
+
+.car-kbd-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.car-kbd-title {
+  font-size: 15px;
+  font-weight: 750;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.car-kbd-sub {
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  line-height: 1.3;
+}
+
+.car-kbd-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.car-kbd-btn {
+  height: 44px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.car-kbd-btn.primary {
+  flex: 1;
+  border: none;
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.car-voice-btn {
+  color: var(--accent);
+}
+
 
 
 

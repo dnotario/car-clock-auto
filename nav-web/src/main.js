@@ -811,6 +811,87 @@ function populateSearchIdle() {
   }
 }
 
+const btnSearchVoice = document.getElementById('btn-search-voice');
+const carKbdCallout = document.getElementById('car-kbd-callout');
+const carKbdTitle = document.getElementById('car-kbd-title');
+const carKbdSub = document.getElementById('car-kbd-sub');
+const btnCarOpenPhoneKbd = document.getElementById('btn-car-open-phone-kbd');
+const btnCarVoiceSearch = document.getElementById('btn-car-voice-search');
+const carAlongKbdCallout = document.getElementById('car-along-kbd-callout');
+const carAlongKbdTitle = document.getElementById('car-along-kbd-title');
+const btnAlongOpenPhoneKbd = document.getElementById('btn-along-open-phone-kbd');
+const btnAlongVoiceSearch = document.getElementById('btn-along-voice-search');
+
+const hostCapabilities = { carProjection: false, drivingRestricted: false };
+let phoneKeyboardLaunchedMode = null;
+
+function syncCarKeyboardCallouts() {
+  const isCar = hostCapabilities.carProjection;
+  const driving = hostCapabilities.drivingRestricted;
+  document.body.dataset.carProjection = isCar ? 'true' : 'false';
+
+  btnSearchVoice?.classList.toggle('hidden', !isCar);
+  carKbdCallout?.classList.toggle('hidden', !isCar);
+  carAlongKbdCallout?.classList.toggle('hidden', !isCar);
+
+  if (!isCar) return;
+
+  carKbdCallout?.classList.toggle('driving', driving);
+  carAlongKbdCallout?.classList.toggle('driving', driving);
+  btnCarOpenPhoneKbd?.classList.toggle('hidden', driving);
+  btnAlongOpenPhoneKbd?.classList.toggle('hidden', driving);
+
+  if (driving) {
+    if (carKbdTitle) carKbdTitle.textContent = 'Keyboard unavailable while driving';
+    if (carKbdSub) carKbdSub.textContent = 'Tap Voice or pick a nearby category below.';
+    if (carAlongKbdTitle) carAlongKbdTitle.textContent = 'Keyboard paused while driving — pick a category or tap Voice.';
+  } else {
+    const destOpen = phoneKeyboardLaunchedMode === 'destination';
+    if (carKbdTitle) {
+      carKbdTitle.textContent = destOpen
+        ? 'Keyboard opened on your phone'
+        : 'No keyboard on car display';
+    }
+    if (carKbdSub) {
+      carKbdSub.textContent = destOpen
+        ? 'Type on your phone (results update live here) or tap Voice.'
+        : 'Open the keyboard on your phone to type, or tap Voice.';
+    }
+    if (carAlongKbdTitle) {
+      carAlongKbdTitle.textContent = phoneKeyboardLaunchedMode === 'along-route'
+        ? 'Keyboard opened on your phone — type there to filter stops live.'
+        : 'No keyboard on car display — open keyboard on phone or pick a category.';
+    }
+  }
+}
+
+function requestPhoneKeyboard(mode, initialQuery = '') {
+  if (!hostCapabilities.carProjection || hostCapabilities.drivingRestricted) return false;
+  phoneKeyboardLaunchedMode = mode;
+  syncCarKeyboardCallouts();
+  try {
+    if (window.AndroidNavHost && typeof window.AndroidNavHost.openPhoneKeyboard === 'function') {
+      window.AndroidNavHost.openPhoneKeyboard(mode, String(initialQuery || ''));
+      return true;
+    }
+  } catch {
+    // Ignore bridge errors in standalone browser mode
+  }
+  return false;
+}
+
+function triggerCarVoiceSearch() {
+  try {
+    if (window.AndroidNavHost && typeof window.AndroidNavHost.startVoiceSearch === 'function') {
+      window.AndroidNavHost.startVoiceSearch();
+      return true;
+    }
+  } catch {
+    // Ignore bridge errors in standalone browser mode
+  }
+  return false;
+}
+
 function openSearchSheet(initialQuery = '', category = null) {
   setLayersOpen(false);
   setUxState('search');
@@ -818,11 +899,22 @@ function openSearchSheet(initialQuery = '', category = null) {
   searchInput.value = initialQuery;
   btnSearchClear.classList.toggle('hidden', !initialQuery);
   if (initialQuery) {
+    phoneKeyboardLaunchedMode = null;
+    syncCarKeyboardCallouts();
     runDestinationSearch(initialQuery, category);
   } else {
     searchIdleBody.classList.remove('hidden');
     searchResultsBody.classList.add('hidden');
-    setTimeout(() => searchInput.focus(), 40);
+    if (hostCapabilities.carProjection) {
+      if (!hostCapabilities.drivingRestricted) {
+        requestPhoneKeyboard('destination', '');
+      } else {
+        phoneKeyboardLaunchedMode = null;
+        syncCarKeyboardCallouts();
+      }
+    } else {
+      setTimeout(() => searchInput.focus(), 40);
+    }
   }
 }
 
@@ -985,6 +1077,27 @@ searchInput.addEventListener('keydown', (e) => {
     setUxState('explore');
   }
 });
+
+// Car-screen keyboard handoff (tapping inputs or explicit callout buttons on VirtualDisplay)
+searchInput.addEventListener('click', () => {
+  if (hostCapabilities.carProjection && !hostCapabilities.drivingRestricted) {
+    requestPhoneKeyboard('destination', searchInput.value);
+  }
+});
+alongInput.addEventListener('click', () => {
+  if (hostCapabilities.carProjection && !hostCapabilities.drivingRestricted) {
+    requestPhoneKeyboard('along-route', alongInput.value);
+  }
+});
+btnCarOpenPhoneKbd?.addEventListener('click', () => {
+  requestPhoneKeyboard('destination', searchInput.value);
+});
+btnAlongOpenPhoneKbd?.addEventListener('click', () => {
+  requestPhoneKeyboard('along-route', alongInput.value);
+});
+btnSearchVoice?.addEventListener('click', () => triggerCarVoiceSearch());
+btnCarVoiceSearch?.addEventListener('click', () => triggerCarVoiceSearch());
+btnAlongVoiceSearch?.addEventListener('click', () => triggerCarVoiceSearch());
 
 // Route Preview buttons
 btnPreviewBack.addEventListener('click', () => cancelNavigation(true));
@@ -1584,6 +1697,52 @@ window.NavBridge = {
   },
   setGlassRegions(regions = []) {
     syncCieloGlassBackdrop(Array.isArray(regions) ? regions : []);
+  },
+  setHostCapabilities(caps = {}) {
+    hostCapabilities.carProjection = Boolean(caps && caps.carProjection);
+    hostCapabilities.drivingRestricted = Boolean(caps && caps.drivingRestricted);
+    if (hostCapabilities.drivingRestricted) {
+      phoneKeyboardLaunchedMode = null;
+    }
+    syncCarKeyboardCallouts();
+  },
+  async setSearchQuery(mode = 'destination', query = '', submit = false) {
+    const q = String(query || '');
+    if (mode === 'along-route' && nav.route) {
+      if (uxState !== 'along-route') {
+        openSearchAlongRoute(q);
+      } else {
+        alongInput.value = q;
+        btnAlongClear.classList.toggle('hidden', !q);
+        clearTimeout(alongDebounce);
+        if (submit) {
+          runAlongRouteSearch(q);
+        } else {
+          alongDebounce = setTimeout(() => runAlongRouteSearch(q), 220);
+        }
+      }
+      return true;
+    }
+    if (submit && q.trim()) {
+      phoneKeyboardLaunchedMode = null;
+      syncCarKeyboardCallouts();
+      return window.NavBridge.search(q, true);
+    }
+    if (uxState !== 'search') {
+      setLayersOpen(false);
+      setUxState('search');
+      populateSearchIdle();
+    }
+    searchInput.value = q;
+    btnSearchClear.classList.toggle('hidden', !q);
+    clearTimeout(searchDebounce);
+    if (!q.trim()) {
+      searchIdleBody.classList.remove('hidden');
+      searchResultsBody.classList.add('hidden');
+      return true;
+    }
+    searchDebounce = setTimeout(() => runDestinationSearch(q), 220);
+    return true;
   },
   async search(query, autoPreview = false) {
     const q = String(query || '').trim();
