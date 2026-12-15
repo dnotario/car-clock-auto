@@ -271,7 +271,7 @@ object SpotifyWebApi {
         }
         val handlesRedirect = activity.packageManager.queryIntentActivities(viewIntent, 0).isNotEmpty()
         require(handlesRedirect) {
-            "Redirect URI must be '${SpotifyAppRemoteConfig.DEFAULT_REDIRECT_URI}' so CarClock Auto can receive the Spotify browser login callback."
+            "Redirect URI must be '${SpotifyAppRemoteConfig.DEFAULT_REDIRECT_URI}' so Rumbo Auto can receive the Spotify browser login callback."
         }
 
         val verifier = generateCodeVerifier()
@@ -521,7 +521,7 @@ object SpotifyWebApi {
         val appCtx = context.applicationContext
         val cfg = SpotifyAppRemoteConfig.ensureLoaded(appCtx)
         if (!cfg.isConfigured) {
-            return Result.failure(IllegalStateException("Add your Spotify Client ID in CarClock Auto on your phone."))
+            return Result.failure(IllegalStateException("Add your Spotify Client ID in Rumbo Auto on your phone."))
         }
         if (cfg.isAccessTokenFresh()) {
             return Result.success(cfg.accessToken)
@@ -533,7 +533,7 @@ object SpotifyWebApi {
             return Result.success(cfg.accessToken)
         }
         return Result.failure(
-            IllegalStateException("Tap 'Sign In with Spotify' in CarClock Auto on your phone to browse your library."),
+            IllegalStateException("Tap 'Sign In with Spotify' in Rumbo Auto on your phone to browse your library."),
         )
     }
 

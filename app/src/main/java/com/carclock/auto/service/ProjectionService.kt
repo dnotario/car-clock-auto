@@ -379,7 +379,7 @@ class ProjectionService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "CarClock Auto Projection",
+            "Rumbo Auto Projection",
             NotificationManager.IMPORTANCE_LOW,
         )
         nm.createNotificationChannel(channel)
@@ -393,7 +393,7 @@ class ProjectionService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_rumbo)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(status)
             .setOngoing(true)

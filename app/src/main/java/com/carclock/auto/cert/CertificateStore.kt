@@ -52,7 +52,7 @@ class CertificateStore internal constructor(baseDir: File) {
     fun activeIdentity(): PhoneIdentity {
         load(customDir)?.let { return it }
         load(generatedDir)?.let { return it }
-        val generated = SelfSignedCertificate.generate("CarClock ${Build.MODEL}")
+        val generated = SelfSignedCertificate.generate("Rumbo Auto ${Build.MODEL}")
         save(generatedDir, listOf(generated.certificate), generated.keyPair.private)
         return PhoneIdentity(generated.certificate, generated.keyPair.private)
     }

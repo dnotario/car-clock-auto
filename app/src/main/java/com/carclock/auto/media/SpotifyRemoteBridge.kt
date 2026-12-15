@@ -149,7 +149,7 @@ object SpotifyRemoteBridge {
                 return@post
             }
             if (!cfg.isConfigured) {
-                val msg = "Add your Spotify Client ID in CarClock Auto on your phone to browse Spotify."
+                val msg = "Add your Spotify Client ID in Rumbo Auto on your phone to browse Spotify."
                 _state.value = BridgeState(
                     configured = false,
                     spotifyInstalled = true,
@@ -654,7 +654,7 @@ object SpotifyRemoteBridge {
                     "Spotify requires explicit authorization. Tap 'Sign In with Spotify (Browser)' to approve."
                 }
             } else {
-                "Spotify needs one-time sign-in on your phone — open CarClock Auto and tap 'Sign In with Spotify (Browser)'."
+                "Spotify needs one-time sign-in on your phone — open Rumbo Auto and tap 'Sign In with Spotify (Browser)'."
             }
 
         is AuthenticationFailedException -> {

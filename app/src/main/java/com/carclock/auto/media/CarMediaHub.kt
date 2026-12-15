@@ -344,7 +344,7 @@ object CarMediaHub {
                 app = app,
                 sessionOnly = true,
                 connecting = false,
-                error = "Spotify blocks third-party MediaBrowser. Add your Spotify Client ID and tap 'Sign In with Spotify (Browser)' in CarClock Auto on your phone, or use Play/Pause/Skip below.",
+                error = "Spotify blocks third-party MediaBrowser. Add your Spotify Client ID and tap 'Sign In with Spotify (Browser)' in Rumbo Auto on your phone, or use Play/Pause/Skip below.",
                 stack = listOf(BrowseNode(mediaId = "__session__", title = app.label)),
             )
             return

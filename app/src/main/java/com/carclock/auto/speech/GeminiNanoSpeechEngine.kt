@@ -188,7 +188,7 @@ object GeminiNanoSpeechEngine {
         val appCtx = context.applicationContext
         val carMic = CarMicBridge.current()
         if (carMic == null && ContextCompat.checkSelfPermission(appCtx, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            main.post { onError("Grant Microphone permission in CarClock Auto first") }
+            main.post { onError("Grant Microphone permission in Rumbo Auto first") }
             return
         }
 
@@ -405,7 +405,7 @@ object GeminiNanoSpeechEngine {
         if (carMic != null && !useCarMicPipe &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED
         ) {
-            return "" to "Grant Microphone permission in CarClock Auto first"
+            return "" to "Grant Microphone permission in Rumbo Auto first"
         }
 
         val sourceLabel = if (useCarMicPipe) "Car Microphone" else "Phone Microphone"

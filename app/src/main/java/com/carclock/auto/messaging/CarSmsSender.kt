@@ -100,7 +100,7 @@ object CarSmsSender {
         if (number.isEmpty()) return Result.failure(IllegalArgumentException("Recipient phone number is empty"))
         if (message.isEmpty()) return Result.failure(IllegalArgumentException("Message text is empty"))
         if (!hasSendSmsPermission(context)) {
-            return Result.failure(SecurityException("Grant Send SMS permission in CarClock Auto first"))
+            return Result.failure(SecurityException("Grant Send SMS permission in Rumbo Auto first"))
         }
 
         return runCatching {

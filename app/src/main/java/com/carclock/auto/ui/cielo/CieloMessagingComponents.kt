@@ -674,7 +674,7 @@ internal fun CieloMessagesCard(
                         text = if (listenerEnabled) {
                             "SMS & WhatsApp ready • ${speechStatus.speechMode.shortLabel}"
                         } else {
-                            "Enable Notification Access in CarClock Auto"
+                            "Enable Notification Access in Rumbo Auto"
                         },
                         color = tokens.textSecondary,
                         fontSize = CieloType.Label,
@@ -1005,7 +1005,7 @@ internal fun CieloMessagingWindow(
                                 )
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = "Enable Notification Access in CarClock Auto on your phone to surface SMS & WhatsApp messages here.",
+                                    text = "Enable Notification Access in Rumbo Auto on your phone to surface SMS & WhatsApp messages here.",
                                     color = tokens.textSecondary,
                                     fontSize = CieloType.Label,
                                     textAlign = TextAlign.Center,

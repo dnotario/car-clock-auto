@@ -392,7 +392,7 @@ private fun MediaAppGridView(
                 val sub = actionStatus ?: if (sessionAccessGranted) {
                     "MediaBrowser library apps & active MediaSession controls"
                 } else {
-                    "Enable Notification Access in CarClock Auto for all active players"
+                    "Enable Notification Access in Rumbo Auto for all active players"
                 }
                 if (!compact || actionStatus != null) {
                     Text(
@@ -493,7 +493,7 @@ private fun MediaAppGridView(
                         textAlign = TextAlign.Center,
                     )
                     Text(
-                        text = "Start audio in any player or enable Notification Access in CarClock Auto.",
+                        text = "Start audio in any player or enable Notification Access in Rumbo Auto.",
                         color = palette.secondaryText,
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center,

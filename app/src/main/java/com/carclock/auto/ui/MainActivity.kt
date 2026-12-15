@@ -624,7 +624,7 @@ private fun CompanionScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         Text(
-            text = "CarClock Auto",
+            text = "Rumbo Auto",
             style = MaterialTheme.typography.headlineMedium,
             color = Color(0xFFF8FAFC),
             fontWeight = FontWeight.Bold,
@@ -2049,7 +2049,7 @@ private fun CompanionScreen(
                     scope.launch {
                         val pem = withContext(Dispatchers.IO) { certStore.exportActiveCertPem() }
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm.setPrimaryClip(ClipData.newPlainText("CarClock TLS Certificate PEM", pem))
+                        cm.setPrimaryClip(ClipData.newPlainText("Rumbo Auto TLS Certificate PEM", pem))
                         certMessage = "Copied active certificate PEM to clipboard."
                     }
                 }) {
@@ -2078,7 +2078,7 @@ private fun CompanionScreen(
                     enabled = logs.isNotEmpty(),
                     onClick = {
                         val cm = context.getSystemService(ClipboardManager::class.java)
-                        cm.setPrimaryClip(ClipData.newPlainText("CarClock Auto Log", logs.joinToString("\n")))
+                        cm.setPrimaryClip(ClipData.newPlainText("Rumbo Auto Log", logs.joinToString("\n")))
                     },
                 ) {
                     Text("Copy Log")

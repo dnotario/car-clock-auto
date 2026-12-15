@@ -641,14 +641,14 @@ object CarVoiceAssistant {
         // Fall back to starting a brand-new SMS via Contacts + SmsManager
         if (!CarSmsSender.hasContactsPermission(context) && recipient.any { it.isLetter() }) {
             showError(
-                "Grant Contacts permission in CarClock Auto to text $recipient",
+                "Grant Contacts permission in Rumbo Auto to text $recipient",
                 detail = "Phone app → Voice Assistant card",
             )
             return
         }
         if (!CarSmsSender.hasSendSmsPermission(context)) {
             showError(
-                "Grant Send SMS permission in CarClock Auto first",
+                "Grant Send SMS permission in Rumbo Auto first",
                 detail = "Phone app → Voice Assistant card",
             )
             return
