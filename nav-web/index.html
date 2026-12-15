@@ -192,11 +192,17 @@
           <svg class="turn-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
             <path d="m6 9 6 6 6-6" />
           </svg>
+          <div class="turn-progress-track" aria-hidden="true">
+            <div id="turn-progress-fill" class="turn-progress-fill"></div>
+          </div>
         </button>
 
-        <div id="then-pill" class="gmaps-then-pill hidden">
-          <span>Then</span>
-          <span id="then-icon" class="then-icon"></span>
+        <div class="turn-sub-pills">
+          <div id="then-pill" class="gmaps-then-pill hidden">
+            <span>Then</span>
+            <span id="then-icon" class="then-icon"></span>
+          </div>
+          <div id="lane-pill" class="gmaps-lane-pill hidden" aria-label="Lane guidance"></div>
         </div>
 
         <!-- Expandable Turn-by-Turn Steps Sheet -->
@@ -367,9 +373,15 @@
         <span>Recenter</span>
       </button>
 
-      <div id="speed-circle" class="surface speed-circle hidden" aria-label="Current speed">
-        <div id="speed-value" class="speed-num">0</div>
-        <div class="speed-unit">mph</div>
+      <div class="speed-cluster">
+        <div id="speed-limit-sign" class="speed-limit-sign hidden" aria-label="Speed limit">
+          <div class="speed-limit-caption">SPEED<br />LIMIT</div>
+          <div id="speed-limit-value" class="speed-limit-num">25</div>
+        </div>
+        <div id="speed-circle" class="surface speed-circle hidden" aria-label="Current speed">
+          <div id="speed-value" class="speed-num">0</div>
+          <div class="speed-unit">mph</div>
+        </div>
       </div>
     </aside>
 
@@ -506,6 +518,8 @@
               <polygon points="3 11 22 2 13 21 11 13 3 11" />
             </svg>
           </button>
+
+          <span class="map-actions-sep" aria-hidden="true"></span>
 
           <button id="btn-zoom-in" class="map-action-btn" title="Zoom in (+)" aria-label="Zoom in">
             <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
