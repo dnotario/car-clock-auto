@@ -1596,7 +1596,8 @@ window.NavBridge = {
     root.style.setProperty('--hud-inset-right', `${r}px`);
     root.style.setProperty('--hud-inset-bottom', `${b}px`);
     root.style.setProperty('--hud-inset-left', `${l}px`);
-    document.body.dataset.cieloMode = t > 0 || r > 0 || b > 0 || l > 0 ? 'true' : 'false';
+    syncCieloSafeViewport();
+    applyCameraViewOffset(0, false);
   },
   async search(query, autoPreview = false) {
     const q = String(query || '').trim();
@@ -1645,17 +1646,29 @@ const hudInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 let currentViewOffsetX = 0;
 let currentViewOffsetY = 0;
 
+function syncCieloSafeViewport() {
+  const w = window.innerWidth || 0;
+  const h = window.innerHeight || 0;
+  const usableW = Math.max(0, w - hudInsets.left - hudInsets.right);
+  const usableH = Math.max(0, h - hudInsets.top - hudInsets.bottom);
+  const cieloActive = hudInsets.top > 0 || hudInsets.right > 0 || hudInsets.bottom > 0 || hudInsets.left > 0;
+  document.body.dataset.cieloMode = cieloActive ? 'true' : 'false';
+  document.body.dataset.cieloCorridor = usableW < 470 ? 'narrow' : 'wide';
+  // Hide Drive3D HUD chrome whenever the unobstructed inset box has too little room to house
+  // top + bottom navigation controls cleanly (e.g., full-height portrait app overlay).
+  document.body.dataset.cieloHudHidden = cieloActive && (usableW < 220 || usableH < 260) ? 'true' : 'false';
+}
+
 function applyCameraViewOffset(dt, snap) {
   const w = window.innerWidth;
   const h = window.innerHeight;
   if (w <= 0 || h <= 0) return;
 
-  // Optically re-center the 3D vehicle & route inside the unobstructed map corridor
-  // when floating Cielo cards or overlapping windows occupy part of the display.
-  const maxX = w * 0.28;
-  const maxY = h * 0.24;
+  // Optically re-center the 3D vehicle & route strictly inside the unobstructed safe-inset box.
+  const maxX = w * 0.34;
+  const maxY = h * 0.32;
   const targetX = Math.max(-maxX, Math.min(maxX, (hudInsets.right - hudInsets.left) * 0.5));
-  const targetY = Math.max(0, Math.min(maxY, (hudInsets.bottom - hudInsets.top * 0.25) * 0.42));
+  const targetY = Math.max(-maxY, Math.min(maxY, (hudInsets.bottom - hudInsets.top) * 0.5));
 
   const alpha = snap ? 1 : Math.min(1, dt * 7.5);
   currentViewOffsetX += (targetX - currentViewOffsetX) * alpha;
@@ -1683,6 +1696,7 @@ function syncViewportSize() {
   if (w <= 0 || h <= 0) return;
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
+  syncCieloSafeViewport();
   applyCameraViewOffset(0, true);
   renderer.setSize(w, h);
 }

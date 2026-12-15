@@ -432,11 +432,23 @@ internal fun formatRelativeTime(timeMs: Long, nowMs: Long = System.currentTimeMi
 }
 
 /**
+ * Determines whether Cielo should use its horizontal side-by-side layout (left rail + full-height
+ * live 3D map corridor + right card/window) vs. narrow portrait stacking (bottom dock).
+ *
+ * Uses horizontal side-by-side on both landscape car displays (`>= 600dp` wide and wider than tall)
+ * AND square / foldable inner displays (`>= 640dp` wide, covering Pixel Fold & Galaxy Z Fold even
+ * with larger Android Display Size settings), where vertical stacking cannot fit both top/bottom
+ * Drive3D nav cards and a bottom sheet.
+ */
+internal fun isCieloWideLayout(widthDp: Int, heightDp: Int): Boolean =
+    widthDp >= 640 || (widthDp >= 600 && widthDp > heightDp)
+
+/**
  * Pure spatial layout calculation for Cielo's dynamic map safe insets (in dp).
  *
  * The 3D map canvas always fills 100% edge-to-edge behind all floating Cielo surfaces; these
- * insets tell Drive3D both where to place its floating HUD pills AND how much optical camera
- * view-offset to apply so the 3D vehicle & route stay centered in the visible corridor.
+ * insets tell Drive3D the exact unobstructed rectangle where ALL map HUD pills and the optical
+ * camera center must live so zero Cielo overlays ever collide with navigation cards.
  */
 internal fun computeCieloMapInsets(
     isWideLayout: Boolean,
@@ -449,6 +461,7 @@ internal fun computeCieloMapInsets(
     windowWidthDp: Int,
     headsUpVisible: Boolean,
     voiceBarVisible: Boolean,
+    viewportHeightDp: Int = 720,
 ): CarNavHub.MapSafeInsets {
     val top = if (headsUpVisible) 108 else 0
     return if (isWideLayout) {
@@ -461,13 +474,20 @@ internal fun computeCieloMapInsets(
         val bottom = if (voiceBarVisible) 104 else 0
         CarNavHub.MapSafeInsets(topDp = top, rightDp = right, bottomDp = bottom, leftDp = left)
     } else {
-        val baseBottom = dockHeightDp + 18
-        val extraBottom = when {
-            openWindow != CieloOverlayWindow.NONE -> (deckHeightDp * 1.7f).roundToInt()
-            deckVisible -> deckHeightDp + 10
-            else -> 0
+        // In narrow portrait mode, an expanded app window occupies the full area above the bottom
+        // dock because vertical space cannot fit both top+bottom Drive3D nav cards and a full sheet.
+        // Reporting full viewportHeightDp hides Drive3D HUD behind the modal cleanly.
+        if (openWindow != CieloOverlayWindow.NONE) {
+            return CarNavHub.MapSafeInsets(
+                topDp = top,
+                rightDp = 0,
+                bottomDp = viewportHeightDp.coerceAtLeast(dockHeightDp + 18),
+                leftDp = 0,
+            )
         }
-        val voiceExtra = if (voiceBarVisible) 66 else 0
+        val baseBottom = dockHeightDp + 18
+        val extraBottom = if (deckVisible) deckHeightDp + 14 else 0
+        val voiceExtra = if (voiceBarVisible) 88 else 0
         CarNavHub.MapSafeInsets(
             topDp = top,
             rightDp = 0,

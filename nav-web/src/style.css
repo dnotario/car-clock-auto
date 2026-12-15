@@ -1706,15 +1706,28 @@ html[data-theme='night'] body[data-cielo-mode='true'] {
   --eta-green: #4ade80;
 }
 
+body[data-cielo-mode='true'][data-cielo-hud-hidden='true'] .hud-top-left,
+body[data-cielo-mode='true'][data-cielo-hud-hidden='true'] .hud-top-right,
+body[data-cielo-mode='true'][data-cielo-hud-hidden='true'] .hud-bottom-left,
+body[data-cielo-mode='true'][data-cielo-hud-hidden='true'] .hud-bottom-bar,
+body[data-cielo-mode='true'][data-cielo-hud-hidden='true'] .layers-popover {
+  display: none !important;
+  pointer-events: none;
+}
+
 body[data-cielo-mode='true'] .hud-top-left {
   top: calc(14px + var(--hud-inset-top));
   left: calc(14px + var(--hud-inset-left));
   width: min(464px, calc(100vw - 98px - var(--hud-inset-left) - var(--hud-inset-right)));
+  max-height: calc(100vh - 28px - var(--hud-inset-top) - var(--hud-inset-bottom));
 }
 
 body[data-cielo-mode='true'] .hud-top-right {
   top: calc(14px + var(--hud-inset-top));
   right: calc(10px + var(--hud-inset-right));
+  max-height: calc(100vh - 28px - var(--hud-inset-top) - var(--hud-inset-bottom));
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 
 body[data-cielo-mode='true'] .hud-bottom-left {
@@ -1722,14 +1735,30 @@ body[data-cielo-mode='true'] .hud-bottom-left {
   left: calc(14px + var(--hud-inset-left));
 }
 
-/* Shift bottom arrival bar cleanly right of the 82px speedometer so it never collides even with an open 590px window */
+/* Keep bottom bar strictly centered inside the usable safe-inset corridor by default (Route Preview & narrow corridors) */
 body[data-cielo-mode='true'] .hud-bottom-bar {
   bottom: calc(14px + var(--hud-inset-bottom));
+  left: calc(50% + (var(--hud-inset-left) - var(--hud-inset-right)) / 2);
+  width: min(460px, calc(100vw - 28px - var(--hud-inset-left) - var(--hud-inset-right)));
+  max-height: calc(100vh - 28px - var(--hud-inset-top) - var(--hud-inset-bottom));
+}
+
+/* During active navigation in a wide corridor (>= 470px), shift arrival bar cleanly right of the 82px speedometer */
+body[data-cielo-mode='true'][data-ux-state='navigating'][data-cielo-corridor='wide'] .hud-bottom-bar {
   left: calc(50% + (var(--hud-inset-left) + 96px - var(--hud-inset-right)) / 2);
   width: min(440px, calc(100vw - 124px - var(--hud-inset-left) - var(--hud-inset-right)));
 }
 
-/* True Android Auto / CarPlay Turn Card typography (42px distance, 28px street, 21px maneuver) */
+/* Keep layers popover strictly inside the safe-inset box */
+body[data-cielo-mode='true'] .layers-popover {
+  top: calc(14px + var(--hud-inset-top));
+  right: calc(78px + var(--hud-inset-right));
+  max-width: calc(100vw - 98px - var(--hud-inset-left) - var(--hud-inset-right));
+  max-height: calc(100vh - 28px - var(--hud-inset-top) - var(--hud-inset-bottom));
+  overflow-y: auto;
+}
+
+/* True Android Auto / CarPlay Turn Card typography (42px distance, 28px street, 20px maneuver) */
 body[data-cielo-mode='true'] .gmaps-turn-card {
   border-radius: 26px;
   padding: 16px 20px;
@@ -1771,6 +1800,55 @@ body[data-cielo-mode='true'] .gmaps-then-pill {
   font-size: 18px;
   font-weight: 750;
   gap: 8px;
+}
+
+/* Car-scale Route Preview Header & Sheet inside Cielo safe insets */
+body[data-cielo-mode='true'] .preview-header {
+  border-radius: 22px;
+  padding: 12px 14px 12px 10px;
+  gap: 10px;
+}
+
+body[data-cielo-mode='true'] .track-text {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .track-text.muted {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+body[data-cielo-mode='true'] .preview-sheet {
+  border-radius: 24px;
+  padding: 16px 18px;
+  gap: 12px;
+}
+
+body[data-cielo-mode='true'] .preview-dest-title {
+  font-size: 23px;
+  font-weight: 800;
+}
+
+body[data-cielo-mode='true'] .preview-dest-sub {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+body[data-cielo-mode='true'] .preview-eta-main {
+  font-size: 28px;
+  font-weight: 800;
+}
+
+body[data-cielo-mode='true'] .preview-eta-sub {
+  font-size: 15px;
+  font-weight: 650;
+}
+
+body[data-cielo-mode='true'] .btn-start-cta {
+  height: 54px;
+  font-size: 19px;
+  font-weight: 800;
 }
 
 /* Car-tapable 54px-target frosted vertical map controls capsule */
@@ -1828,7 +1906,7 @@ body[data-cielo-mode='true'] .zoom-btn svg {
   height: 26px;
 }
 
-/* True Android Auto / CarPlay Speedometer (36px speed) & Arrival ETA Bar (34px ETA / 20px sub) */
+/* True Android Auto / CarPlay Speedometer (36px speed) & Arrival ETA Bar (34px ETA / 19px sub) */
 body[data-cielo-mode='true'] .speed-circle {
   width: 82px;
   height: 82px;
@@ -1873,6 +1951,94 @@ body[data-cielo-mode='true'] .end-pill-btn {
   font-size: 20px;
   font-weight: 800;
 }
+
+/* Narrow Cielo safe-inset corridor (< 470px wide, e.g., square foldable split or portrait phone):
+   keep EVERY map control strictly inside the inset box with zero horizontal collision. */
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .hud-top-left {
+  width: calc(100vw - 84px - var(--hud-inset-left) - var(--hud-inset-right));
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .fab-btn {
+  width: 46px;
+  height: 46px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .fab-btn svg,
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .zoom-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .zoom-pill,
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .zoom-btn {
+  width: 46px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .zoom-btn {
+  height: 40px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .gmaps-turn-card {
+  padding: 12px 14px;
+  gap: 11px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .gmaps-turn-dist {
+  font-size: 32px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .gmaps-turn-road {
+  font-size: 21px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .gmaps-turn-sub {
+  font-size: 16px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .hud-bottom-left {
+  bottom: calc(114px + var(--hud-inset-bottom));
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .speed-circle {
+  width: 66px;
+  height: 66px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .speed-num {
+  font-size: 27px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .trip-sheet {
+  padding: 9px 10px 9px 16px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .trip-eta-main {
+  font-size: 26px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .trip-eta-sub {
+  font-size: 15px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .end-pill-btn {
+  height: 48px;
+  padding: 0 18px;
+  font-size: 17px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .preview-dest-title {
+  font-size: 19px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .preview-eta-main {
+  font-size: 22px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-start-cta {
+  height: 48px;
+  font-size: 17px;
+}
+
 
 
 
