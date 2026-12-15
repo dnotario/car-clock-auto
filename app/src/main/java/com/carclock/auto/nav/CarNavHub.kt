@@ -36,6 +36,20 @@ object CarNavHub {
         val bottomDp: Int = 0,
         val leftDp: Int = 0,
     ) {
+        operator fun plus(other: MapSafeInsets): MapSafeInsets = MapSafeInsets(
+            topDp = topDp.coerceAtLeast(0) + other.topDp.coerceAtLeast(0),
+            rightDp = rightDp.coerceAtLeast(0) + other.rightDp.coerceAtLeast(0),
+            bottomDp = bottomDp.coerceAtLeast(0) + other.bottomDp.coerceAtLeast(0),
+            leftDp = leftDp.coerceAtLeast(0) + other.leftDp.coerceAtLeast(0),
+        )
+
+        fun maxWith(other: MapSafeInsets): MapSafeInsets = MapSafeInsets(
+            topDp = maxOf(topDp.coerceAtLeast(0), other.topDp.coerceAtLeast(0)),
+            rightDp = maxOf(rightDp.coerceAtLeast(0), other.rightDp.coerceAtLeast(0)),
+            bottomDp = maxOf(bottomDp.coerceAtLeast(0), other.bottomDp.coerceAtLeast(0)),
+            leftDp = maxOf(leftDp.coerceAtLeast(0), other.leftDp.coerceAtLeast(0)),
+        )
+
         fun toBridgeScript(): String =
             "window.NavBridge&&window.NavBridge.setSafeInsets(" +
                 "${topDp.coerceAtLeast(0)},${rightDp.coerceAtLeast(0)}," +

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -612,6 +613,81 @@ class CieloScreenshotTest {
                         .width(450.dp)
                         .fillMaxHeight(),
                 )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo7PhoneCameraCutoutSafeInsets() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_phone_cutout.png")
+
+        captureScene("cielo_7_phone_camera_cutout.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                // Simulated physical phone camera punch-hole inside the 56dp left display cutout zone
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .size(28.dp)
+                        .background(Color.Black, androidx.compose.foundation.shape.CircleShape),
+                )
+
+                // Safe-inset padded UI container (56dp left cutout honored — zero UI enters cutout zone)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            androidx.compose.foundation.layout.PaddingValues.Absolute(
+                                left = 56.dp,
+                            ),
+                        ),
+                ) {
+                    CieloFloatingRail(
+                        vertical = true,
+                        openWindow = CieloOverlayWindow.NONE,
+                        deckVisible = true,
+                        isPlaying = true,
+                        unreadCount = threads.size,
+                        voiceListening = false,
+                        voiceModeIsReply = false,
+                        tokens = tokens,
+                        compact = false,
+                        onMapsClick = {},
+                        onMediaClick = {},
+                        onMessagesClick = {},
+                        onVoiceClick = {},
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 14.dp)
+                            .width(88.dp),
+                    )
+
+                    CieloWideDashboardColumn(
+                        nowPlaying = nowPlaying,
+                        activeSessions = sessions,
+                        mediaActionStatus = null,
+                        threads = threads,
+                        speakingThreadKey = null,
+                        listenerEnabled = true,
+                        speechStatus = speech,
+                        tokens = tokens,
+                        compact = false,
+                        onHideColumn = {},
+                        onOpenMediaWindow = {},
+                        onOpenMessagingWindow = {},
+                        onToggleReadThread = {},
+                        onVoiceReplyThread = {},
+                        onMarkRead = {},
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                            .width(418.dp)
+                            .fillMaxHeight(),
+                    )
+                }
             }
         }
     }

@@ -65,6 +65,7 @@ internal fun WebAppBrowserOverlay(
     palette: ClockPalette,
     compact: Boolean,
     paused: Boolean,
+    displaySafeInsets: com.carclock.auto.nav.CarNavHub.MapSafeInsets = com.carclock.auto.nav.CarNavHub.MapSafeInsets.Zero,
     onClose: () -> Unit,
 ) {
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -107,7 +108,15 @@ internal fun WebAppBrowserOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0A101E)),
+            .background(Color(0xFF0A101E))
+            .padding(
+                androidx.compose.foundation.layout.PaddingValues.Absolute(
+                    left = displaySafeInsets.leftDp.dp,
+                    top = displaySafeInsets.topDp.dp,
+                    right = displaySafeInsets.rightDp.dp,
+                    bottom = displaySafeInsets.bottomDp.dp,
+                ),
+            ),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Optional car-friendly PWA toolbar (hidden in immersive full-screen mode)

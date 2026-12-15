@@ -653,6 +653,7 @@ internal fun CieloParkModeOverlay(
     carState: CarUiState,
     nightMode: Boolean,
     compact: Boolean,
+    displaySafeInsets: com.carclock.auto.nav.CarNavHub.MapSafeInsets = com.carclock.auto.nav.CarNavHub.MapSafeInsets.Zero,
     onReturnToCielo: () -> Unit,
     onExitToCar: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -684,6 +685,14 @@ internal fun CieloParkModeOverlay(
         modifier = modifier
             .fillMaxSize()
             .background(bgBrush)
+            .padding(
+                androidx.compose.foundation.layout.PaddingValues.Absolute(
+                    left = displaySafeInsets.leftDp.dp,
+                    top = displaySafeInsets.topDp.dp,
+                    right = displaySafeInsets.rightDp.dp,
+                    bottom = displaySafeInsets.bottomDp.dp,
+                ),
+            )
             .padding(if (compact) 16.dp else 28.dp),
     ) {
         // Top-left status badge

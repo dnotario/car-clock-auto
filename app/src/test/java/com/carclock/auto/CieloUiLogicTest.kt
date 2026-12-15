@@ -166,6 +166,32 @@ class CieloUiLogicTest {
     }
 
     @Test
+    fun composesDisplayCutoutInsetsWithCieloHudInsets() {
+        val phoneCutout = CarNavHub.MapSafeInsets(topDp = 0, rightDp = 0, bottomDp = 16, leftDp = 56)
+        val carCutout = CarNavHub.MapSafeInsets(topDp = 32, rightDp = 0, bottomDp = 0, leftDp = 40)
+        val mergedDisplay = phoneCutout.maxWith(carCutout)
+        assertEquals(CarNavHub.MapSafeInsets(topDp = 32, rightDp = 0, bottomDp = 16, leftDp = 56), mergedDisplay)
+
+        val cieloLocal = computeCieloMapInsets(
+            isWideLayout = true,
+            railWidthDp = 88,
+            dockHeightDp = 82,
+            deckVisible = true,
+            deckWidthDp = 436,
+            deckHeightDp = 240,
+            openWindow = CieloOverlayWindow.NONE,
+            windowWidthDp = 590,
+            headsUpVisible = false,
+            voiceBarVisible = false,
+        )
+        val total = mergedDisplay + cieloLocal
+        assertEquals(32, total.topDp)
+        assertEquals(56 + 88 + 18, total.leftDp)
+        assertEquals(436 + 18, total.rightDp)
+        assertEquals(16, total.bottomDp)
+    }
+
+    @Test
     fun enforcesWcagContrastAndChannelAccentsAcrossLightAndDarkModesWithExtremeArtworkSeeds() {
         val extremeSeeds = listOf(
             null,

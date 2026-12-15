@@ -1700,6 +1700,7 @@ function syncCieloSafeViewport() {
   const cieloActive = hudInsets.top > 0 || hudInsets.right > 0 || hudInsets.bottom > 0 || hudInsets.left > 0;
   document.body.dataset.cieloMode = cieloActive ? 'true' : 'false';
   document.body.dataset.cieloCorridor = usableW < 470 ? 'narrow' : 'wide';
+  document.body.dataset.cieloPill = usableW >= 660 ? 'single' : 'stacked';
   // Hide Drive3D HUD chrome whenever the unobstructed inset box has too little room to house
   // top + bottom navigation controls cleanly (e.g., full-height portrait app overlay).
   document.body.dataset.cieloHudHidden = cieloActive && (usableW < 220 || usableH < 260) ? 'true' : 'false';
@@ -1713,8 +1714,14 @@ function applyCameraViewOffset(dt, snap) {
   // Optically re-center the 3D vehicle & route strictly inside the unobstructed safe-inset box.
   const maxX = w * 0.34;
   const maxY = h * 0.32;
+  const stackedPillLift =
+    document.body.dataset.cieloMode === 'true' &&
+    document.body.dataset.cieloPill === 'stacked' &&
+    (uxState === 'navigating' || uxState === 'along-route')
+      ? 36
+      : 0;
   const targetX = Math.max(-maxX, Math.min(maxX, (hudInsets.right - hudInsets.left) * 0.5));
-  const targetY = Math.max(-maxY, Math.min(maxY, (hudInsets.bottom - hudInsets.top) * 0.5));
+  const targetY = Math.max(-maxY, Math.min(maxY, (hudInsets.bottom + stackedPillLift - hudInsets.top) * 0.5));
 
   const alpha = snap ? 1 : Math.min(1, dt * 7.5);
   currentViewOffsetX += (targetX - currentViewOffsetX) * alpha;
