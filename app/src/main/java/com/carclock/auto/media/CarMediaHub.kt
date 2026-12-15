@@ -1288,6 +1288,178 @@ object CarMediaHub {
         openSpotifyAppLocked(appCtx, spotifyEntry)
     }
 
+    /** Explicitly resumes media playback (never accidentally pauses if already playing). */
+    fun play() {
+        onUserPlaybackRequested?.invoke()
+        main.post {
+            postActionStatus("Playing…")
+            if (shouldUseSpotifyRemoteLocked() && SpotifyRemoteBridge.play()) {
+                return@post
+            }
+            val ctrl = currentActiveControllerLocked()
+            if (ctrl != null) {
+                runCatching { ctrl.transportControls.play() }
+                    .onFailure { sendMediaButton(ctrl, KeyEvent.KEYCODE_MEDIA_PLAY) }
+                val state = ctrl.playbackState?.state ?: PlaybackState.STATE_NONE
+                if (state == PlaybackState.STATE_NONE || state == PlaybackState.STATE_STOPPED) {
+                    sendMediaButton(ctrl, KeyEvent.KEYCODE_MEDIA_PLAY)
+                }
+            } else {
+                dispatchGlobalMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY)
+            }
+        }
+    }
+
+    /** Explicitly pauses media playback (never accidentally resumes if already paused). */
+    fun pause() {
+        main.post {
+            postActionStatus("Paused")
+            if (shouldUseSpotifyRemoteLocked() && SpotifyRemoteBridge.pause()) {
+                return@post
+            }
+            val ctrl = currentActiveControllerLocked()
+            if (ctrl != null) {
+                runCatching { ctrl.transportControls.pause() }
+                    .onFailure { sendMediaButton(ctrl, KeyEvent.KEYCODE_MEDIA_PAUSE) }
+            } else {
+                dispatchGlobalMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE)
+            }
+        }
+    }
+
+    /**
+     * Executes a voice music request such as `"Daft Punk"`, `"Bohemian Rhapsody"`, or
+     * `"workout playlist"` using:
+     * 1. Spotify Web API search + playback when Spotify OAuth is connected (and the active
+     *    controller isn't explicitly another non-Spotify media app),
+     * 2. Active `MediaController.TransportControls.playFromSearch(query, extras)` for YouTube
+     *    Music, Apple Music, Pocket Casts, or Spotify sessions,
+     * 3. Android `MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH` fallback if no session is active.
+     */
+    fun playByVoiceQuery(
+        context: Context,
+        query: String,
+        mediaType: String? = null,
+        onResult: (success: Boolean, statusMessage: String) -> Unit,
+    ) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            play()
+            main.post { onResult(true, "Resuming music") }
+            return
+        }
+        val appCtx = context.applicationContext
+        appContext = appCtx
+        SpotifyAppRemoteConfig.ensureLoaded(appCtx)
+        onUserPlaybackRequested?.invoke()
+
+        main.post {
+            val ctrl = currentActiveControllerLocked()
+            val hasSpotifyWeb = SpotifyAppRemoteConfig.config.value.hasWebSession
+            val preferSpotifyWeb = hasSpotifyWeb && (
+                ctrl == null ||
+                    SpotifyAppRemoteConfig.isSpotifyPackage(ctrl.packageName) ||
+                    preferredPackage == null ||
+                    SpotifyAppRemoteConfig.isSpotifyPackage(preferredPackage)
+                )
+
+            if (preferSpotifyWeb) {
+                postActionStatus("Searching Spotify for \"$cleanQuery\"…")
+                SpotifyWebApi.searchAndPlay(appCtx, cleanQuery, mediaType) { ok, msg ->
+                    if (ok) {
+                        postActionStatus(msg)
+                        onResult(true, msg)
+                    } else if (ctrl != null && dispatchPlayFromSearch(ctrl, cleanQuery, mediaType)) {
+                        val label = resolveAppLabel(appCtx, ctrl.packageName)
+                        val fallbackMsg = "Playing \"$cleanQuery\" on $label"
+                        postActionStatus(fallbackMsg)
+                        onResult(true, fallbackMsg)
+                    } else {
+                        postActionStatus(msg)
+                        onResult(false, msg)
+                    }
+                }
+                return@post
+            }
+
+            if (ctrl != null && dispatchPlayFromSearch(ctrl, cleanQuery, mediaType)) {
+                val label = resolveAppLabel(appCtx, ctrl.packageName)
+                val msg = "Playing \"$cleanQuery\" on $label"
+                postActionStatus(msg)
+                onResult(true, msg)
+                return@post
+            }
+
+            if (hasSpotifyWeb) {
+                postActionStatus("Searching Spotify for \"$cleanQuery\"…")
+                SpotifyWebApi.searchAndPlay(appCtx, cleanQuery, mediaType) { ok, msg ->
+                    postActionStatus(msg)
+                    onResult(ok, msg)
+                }
+                return@post
+            }
+
+            // Final fallback: broadcast standard Android voice media search intent
+            val launched = runCatching {
+                val intent = android.content.Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                    putExtra(android.app.SearchManager.QUERY, cleanQuery)
+                    putExtras(buildPlayFromSearchExtras(cleanQuery, mediaType))
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                appCtx.startActivity(intent)
+                true
+            }.getOrDefault(false)
+
+            if (launched) {
+                val msg = "Playing \"$cleanQuery\"…"
+                postActionStatus(msg)
+                onResult(true, msg)
+            } else {
+                val msg = "Open a music app or connect Spotify to play \"$cleanQuery\""
+                postActionStatus(msg)
+                onResult(false, msg)
+            }
+        }
+    }
+
+    private fun dispatchPlayFromSearch(
+        ctrl: MediaController,
+        query: String,
+        mediaType: String?,
+    ): Boolean = runCatching {
+        val extras = buildPlayFromSearchExtras(query, mediaType)
+        ctrl.transportControls.playFromSearch(query, extras)
+        AppLog.i("Dispatched playFromSearch(\"$query\", type=${mediaType ?: "any"}) to ${ctrl.packageName}")
+        true
+    }.onFailure { e ->
+        AppLog.w("playFromSearch failed on ${ctrl.packageName}: ${e.message}")
+    }.getOrDefault(false)
+
+    internal fun buildPlayFromSearchExtras(query: String, mediaType: String?): Bundle = Bundle().apply {
+        putString(android.app.SearchManager.QUERY, query)
+        when (mediaType?.trim()?.lowercase().orEmpty()) {
+            "artist" -> {
+                putString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, android.provider.MediaStore.Audio.Artists.ENTRY_CONTENT_TYPE)
+                putString(android.provider.MediaStore.EXTRA_MEDIA_ARTIST, query)
+            }
+            "album" -> {
+                putString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, android.provider.MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE)
+                putString(android.provider.MediaStore.EXTRA_MEDIA_ALBUM, query)
+            }
+            "playlist" -> {
+                putString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/playlist")
+                putString("android.intent.extra.playlist", query)
+            }
+            "track", "song" -> {
+                putString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, android.provider.MediaStore.Audio.Media.ENTRY_CONTENT_TYPE)
+                putString(android.provider.MediaStore.EXTRA_MEDIA_TITLE, query)
+            }
+            else -> {
+                putString(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+            }
+        }
+    }
+
     /** Pauses active media playback when the car revokes audio focus. Main thread. Returns true if it was playing. */
     fun pauseForCarFocus(): Boolean {
         val ctrl = currentActiveControllerLocked()
