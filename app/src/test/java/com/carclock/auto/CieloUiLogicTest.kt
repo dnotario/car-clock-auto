@@ -235,10 +235,10 @@ class CieloUiLogicTest {
                 val t = cieloTokens(nightMode = nightMode, artworkSeed = seed)
                 val opaqueCard = t.cardSurface.copy(alpha = 1f)
                 assertEquals(nightMode, t.isDark)
-                // Stained-glass panels must remain translucent (0.55..0.80) so live blurred 3D scenery shines through
-                assertTrue(t.railSurface.alpha in 0.55f..0.75f)
-                assertTrue(t.cardSurface.alpha in 0.55f..0.75f)
-                assertTrue(t.windowSurface.alpha in 0.60f..0.80f)
+                // Stained-glass panels must remain translucent (0.42..0.68) so live blurred 3D scenery shines through
+                assertTrue(t.railSurface.alpha in 0.42f..0.64f)
+                assertTrue(t.cardSurface.alpha in 0.42f..0.64f)
+                assertTrue(t.windowSurface.alpha in 0.48f..0.70f)
                 assertTrue(
                     "Primary text must satisfy WCAG AAA+ (>= 11:1) for night=$nightMode seed=$seed",
                     wcagContrastRatio(t.textPrimary, opaqueCard) >= 11.0f,
