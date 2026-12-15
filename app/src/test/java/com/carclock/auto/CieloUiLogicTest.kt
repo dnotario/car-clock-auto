@@ -192,6 +192,33 @@ class CieloUiLogicTest {
     }
 
     @Test
+    fun formatsHostCapabilitiesAndLiveSearchInputBridgeScriptsSafely() {
+        val capsJs = CarNavHub.hostCapabilitiesBridgeScript(carProjection = true, drivingRestricted = false)
+        assertEquals(
+            "window.NavBridge&&window.NavBridge.setHostCapabilities&&window.NavBridge.setHostCapabilities({carProjection:true,drivingRestricted:false});",
+            capsJs,
+        )
+
+        CarNavHub.clearForTests()
+        CarNavHub.updateLiveSearchQuery("destination", "Philz's Coffee")
+        val live = CarNavHub.liveSearchInput.value!!
+        assertEquals("destination", live.mode)
+        assertEquals("Philz's Coffee", live.query)
+        assertFalse(live.submit)
+        val liveJs = CarNavHub.searchInputBridgeScript(live)
+        assertTrue(liveJs.contains("setSearchQuery('destination','Philz\\'s Coffee',false)"))
+
+        assertTrue(CarNavHub.submitSearchQuery("along-route", "Shell Gas"))
+        val submitted = CarNavHub.liveSearchInput.value!!
+        assertEquals("along-route", submitted.mode)
+        assertTrue(submitted.submit)
+        val submitJs = CarNavHub.searchInputBridgeScript(submitted)
+        assertTrue(submitJs.contains("setSearchQuery('along-route','Shell Gas',true)"))
+        CarNavHub.consumeLiveSearchInput(submitted.id)
+        assertEquals(null, CarNavHub.liveSearchInput.value)
+    }
+
+    @Test
     fun enforcesWcagContrastAndChannelAccentsAcrossLightAndDarkModesWithExtremeArtworkSeeds() {
         val extremeSeeds = listOf(
             null,

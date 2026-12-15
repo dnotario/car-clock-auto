@@ -94,6 +94,24 @@
               <path d="M18 6 6 18M6 6l12 12" />
             </svg>
           </button>
+          <button id="btn-search-voice" class="icon-btn car-voice-btn hidden" title="Voice search" aria-label="Voice destination search">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="2" width="6" height="11" rx="3" />
+              <path d="M5 10a7 7 0 0 0 14 0M12 17v5M8 22h8" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Car-screen callout when running on VirtualDisplay (no on-screen IME on car projection) -->
+        <div id="car-kbd-callout" class="car-kbd-callout hidden" role="status">
+          <div class="car-kbd-copy">
+            <div id="car-kbd-title" class="car-kbd-title">Keyboard opened on your phone</div>
+            <div id="car-kbd-sub" class="car-kbd-sub">No keyboard on car display — type on your phone or use Voice.</div>
+          </div>
+          <div class="car-kbd-actions">
+            <button id="btn-car-open-phone-kbd" class="car-kbd-btn primary" type="button">Open on Phone</button>
+            <button id="btn-car-voice-search" class="car-kbd-btn" type="button">Voice</button>
+          </div>
         </div>
 
         <div id="search-idle-body" class="search-sheet-body">
@@ -224,6 +242,14 @@
                 <path d="M18 6 6 18M6 6l12 12" />
               </svg>
             </button>
+          </div>
+
+          <div id="car-along-kbd-callout" class="car-kbd-callout compact hidden" role="status">
+            <div id="car-along-kbd-title" class="car-kbd-sub">No keyboard on car display — tap to type on phone or pick a category.</div>
+            <div class="car-kbd-actions">
+              <button id="btn-along-open-phone-kbd" class="car-kbd-btn primary" type="button">Open on Phone</button>
+              <button id="btn-along-voice-search" class="car-kbd-btn" type="button">Voice</button>
+            </div>
           </div>
 
           <div class="along-cats" role="list">

@@ -1,0 +1,406 @@
+package com.carclock.auto.ui
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.NotificationCompat
+import com.carclock.auto.AppLog
+import com.carclock.auto.R
+import com.carclock.auto.nav.CarNavHub
+import kotlinx.coroutines.delay
+
+/**
+ * Lightweight phone keyboard handoff screen launched when the user taps destination search on the
+ * projected car display (where Android's VirtualDisplay has no soft keyboard).
+ *
+ * Every keystroke mirrors live into Drive3D on the car screen via [CarNavHub.updateLiveSearchQuery],
+ * and submitting sends the final destination/along-route query and dismisses immediately.
+ */
+class PhoneKeyboardActivity : ComponentActivity() {
+
+    private val activeMode = mutableStateOf(MODE_DESTINATION)
+    private val initialText = mutableStateOf("")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON,
+            )
+        }
+        applyIntentExtras(intent)
+        cancelFallbackNotification(this)
+
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF38BDF8))) {
+                PhoneCarKeyboardScreen(
+                    mode = activeMode.value,
+                    initialQuery = initialText.value,
+                    onQueryChanged = { q ->
+                        CarNavHub.updateLiveSearchQuery(activeMode.value, q)
+                    },
+                    onSubmit = { q ->
+                        val trimmed = q.trim()
+                        if (trimmed.isNotEmpty()) {
+                            CarNavHub.submitSearchQuery(activeMode.value, trimmed)
+                        }
+                        finish()
+                    },
+                    onClose = { finish() },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        applyIntentExtras(intent)
+        cancelFallbackNotification(this)
+    }
+
+    private fun applyIntentExtras(intent: Intent?) {
+        val mode = intent?.getStringExtra(EXTRA_MODE)
+        activeMode.value = if (mode == MODE_ALONG_ROUTE) MODE_ALONG_ROUTE else MODE_DESTINATION
+        initialText.value = intent?.getStringExtra(EXTRA_INITIAL_QUERY).orEmpty()
+    }
+
+    companion object {
+        const val MODE_DESTINATION = "destination"
+        const val MODE_ALONG_ROUTE = "along-route"
+        private const val EXTRA_MODE = "mode"
+        private const val EXTRA_INITIAL_QUERY = "initial_query"
+        private const val NOTIF_CHANNEL_ID = "car_keyboard_handoff"
+        private const val NOTIF_ID = 4209
+
+        fun createIntent(context: Context, mode: String, initialQuery: String): Intent =
+            Intent(context, PhoneKeyboardActivity::class.java)
+                .putExtra(EXTRA_MODE, if (mode == MODE_ALONG_ROUTE) MODE_ALONG_ROUTE else MODE_DESTINATION)
+                .putExtra(EXTRA_INITIAL_QUERY, initialQuery)
+                .addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                        Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                )
+
+        /**
+         * Opens [PhoneKeyboardActivity] directly on the phone display. If Android's background
+         * activity launch restrictions block direct launch, posts a high-priority tap-to-type
+         * notification so the user can open the keyboard in 1 tap.
+         */
+        fun launchOrNotify(context: Context, mode: String, initialQuery: String = ""): Boolean {
+            val appCtx = context.applicationContext
+            val intent = createIntent(appCtx, mode, initialQuery)
+            val started = runCatching {
+                appCtx.startActivity(intent)
+                true
+            }.onFailure { e ->
+                AppLog.w("Direct phone keyboard launch blocked (${e.message}); posting tap-to-type notification")
+            }.getOrDefault(false)
+
+            // Always ensure a fallback notification is available if direct launch failed
+            if (!started) {
+                postFallbackNotification(appCtx, mode, intent)
+            }
+            return started
+        }
+
+        private fun postFallbackNotification(context: Context, mode: String, intent: Intent) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val ch = NotificationChannel(
+                    NOTIF_CHANNEL_ID,
+                    "Car Screen Keyboard",
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Tap to type destinations on your phone for the car display"
+                }
+                nm.createNotificationChannel(ch)
+            }
+            val pending = PendingIntent.getActivity(
+                context,
+                NOTIF_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val title = if (mode == MODE_ALONG_ROUTE) {
+                "Type stop along route for Car Screen"
+            } else {
+                "Type destination for Car Screen"
+            }
+            val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setContentTitle(title)
+                .setContentText("Tap here to open your phone keyboard and search live on the car screen.")
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_NAVIGATION)
+                .setAutoCancel(true)
+                .setContentIntent(pending)
+                .build()
+            runCatching { nm.notify(NOTIF_ID, notif) }
+        }
+
+        private fun cancelFallbackNotification(context: Context) {
+            runCatching {
+                context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneCarKeyboardScreen(
+    mode: String,
+    initialQuery: String,
+    onQueryChanged: (String) -> Unit,
+    onSubmit: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    var fieldValue by remember(initialQuery, mode) {
+        mutableStateOf(TextFieldValue(text = initialQuery, selection = TextRange(initialQuery.length)))
+    }
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(mode, initialQuery) {
+        delay(80L)
+        runCatching { focusRequester.requestFocus() }
+        keyboardController?.show()
+    }
+
+    val isAlong = mode == PhoneKeyboardActivity.MODE_ALONG_ROUTE
+    val quickCategories = remember {
+        listOf(
+            "Gas" to "gas station",
+            "Coffee" to "coffee",
+            "Food" to "restaurant",
+            "EV Charge" to "ev charging",
+            "Parking" to "parking",
+            "Grocery" to "grocery",
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF0A1224), Color(0xFF050811))))
+            .safeDrawingPadding()
+            .imePadding()
+            .padding(20.dp),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Header with clear car-screen handoff callout
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFF38BDF8).copy(alpha = 0.16f))
+                            .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = CarIcons.Navigation,
+                            contentDescription = null,
+                            tint = Color(0xFF7DD3FC),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = if (isAlong) "Search Along Route" else "Car Destination Keyboard",
+                            color = Color(0xFFF8FAFC),
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "Mirrors live to your car screen as you type",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1E293B))
+                        .clickable(onClick = onClose),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CarIcons.Close,
+                        contentDescription = "Close",
+                        tint = Color(0xFFE2E8F0),
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = fieldValue,
+                onValueChange = { updated ->
+                    fieldValue = updated
+                    onQueryChanged(updated.text)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = if (isAlong) {
+                            "Coffee, gas, restaurants along route…"
+                        } else {
+                            "Type address, place, or category…"
+                        },
+                        color = Color(0xFF94A3B8),
+                    )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color(0xFFF8FAFC),
+                    unfocusedTextColor = Color(0xFFF8FAFC),
+                    focusedBorderColor = Color(0xFF38BDF8),
+                    unfocusedBorderColor = Color(0xFF334155),
+                    focusedContainerColor = Color(0xFF0F172A),
+                    unfocusedContainerColor = Color(0xFF0F172A),
+                    cursorColor = Color(0xFF38BDF8),
+                ),
+                shape = RoundedCornerShape(18.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onSubmit(fieldValue.text) },
+                ),
+            )
+
+            // Quick 1-tap category pills
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                quickCategories.forEach { (label, query) ->
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(Color(0xFF1E293B))
+                            .border(1.dp, Color(0xFF334155), CircleShape)
+                            .clickable {
+                                fieldValue = TextFieldValue(query, TextRange(query.length))
+                                onQueryChanged(query)
+                                onSubmit(query)
+                            }
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Button(
+                    onClick = { onSubmit(fieldValue.text) },
+                    enabled = fieldValue.text.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF0EA5E9),
+                        contentColor = Color(0xFF04101C),
+                    ),
+                ) {
+                    Text(
+                        text = if (isAlong) "Search Along Route on Car" else "Search on Car Screen",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}

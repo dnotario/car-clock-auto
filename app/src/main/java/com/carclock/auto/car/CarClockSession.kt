@@ -845,6 +845,7 @@ class CarClockSession(
                         ClockCarScreen(
                             state = uiState.value,
                             displaySafeInsets = carSafeInsets,
+                            isCarProjection = true,
                             onExitToCar = ::exitToCar,
                             onTestCarAudio = ::playTestTone,
                             onRequestAudioCapture = { ProjectionService.requestAudioCapturePrompt(context) },

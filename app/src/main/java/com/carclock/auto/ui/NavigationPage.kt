@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -96,9 +97,12 @@ internal fun NavigationPage(
     voiceCancelToken: Long = 0L,
     palette: ClockPalette,
     compact: Boolean,
+    isCarProjection: Boolean = false,
+    drivingRestricted: Boolean = false,
     safeInsets: CarNavHub.MapSafeInsets = CarNavHub.MapSafeInsets.Zero,
     glassRegions: List<CarNavHub.GlassRegion> = emptyList(),
     showVoiceBanner: Boolean = true,
+    onRequestVoiceSearch: (() -> Unit)? = null,
     onVoiceListeningChanged: (Boolean) -> Unit = {},
     onVoiceStateChanged: (phase: NavVoicePhase, micLevel: Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
@@ -111,10 +115,14 @@ internal fun NavigationPage(
     var bridgeReadyToken by remember { mutableLongStateOf(0L) }
     val gpsFix by CarNavHub.gpsFix.collectAsState()
     val pendingDest by CarNavHub.pendingDestination.collectAsState()
+    val liveSearchInput by CarNavHub.liveSearchInput.collectAsState()
     val navSourceUrl by CarNavHub.navSourceUrl.collectAsState()
     val navReloadToken by CarNavHub.navReloadToken.collectAsState()
     val recenterGpsToken by CarNavHub.recenterGpsToken.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
+    val latestDrivingRestricted by rememberUpdatedState(drivingRestricted)
+    val latestCarProjection by rememberUpdatedState(isCarProjection)
+    val latestVoiceSearchRequest by rememberUpdatedState(onRequestVoiceSearch)
 
     var loadedSourceUrl by remember { mutableStateOf<String?>(null) }
     var loadedReloadToken by remember { mutableLongStateOf(-1L) }
@@ -291,6 +299,28 @@ internal fun NavigationPage(
         wv.evaluateJavascript(CarNavHub.glassRegionsBridgeScript(glassRegions), null)
     }
 
+    // Tell Drive3D whether it is running on the projected car screen (no VirtualDisplay IME) and driving state
+    LaunchedEffect(isCarProjection, drivingRestricted, pageReady, bridgeReadyToken, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        wv.evaluateJavascript(
+            CarNavHub.hostCapabilitiesBridgeScript(
+                carProjection = isCarProjection,
+                drivingRestricted = drivingRestricted,
+            ),
+            null,
+        )
+    }
+
+    // Mirror live keystrokes & submissions from PhoneKeyboardActivity straight into Drive3D search
+    LaunchedEffect(liveSearchInput, pageReady, bridgeReadyToken, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        val sync = liveSearchInput ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        wv.evaluateJavascript(CarNavHub.searchInputBridgeScript(sync), null)
+        CarNavHub.consumeLiveSearchInput(sync.id)
+    }
+
     // Stream live car & phone GPS fixes straight into Drive3D (replays automatically once bridgeReadyToken fires)
     LaunchedEffect(gpsFix, pageReady, bridgeReadyToken, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
@@ -437,6 +467,35 @@ internal fun NavigationPage(
                                 mainHandler.post {
                                     pageReady = true
                                     bridgeReadyToken++
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun openPhoneKeyboard(mode: String?, initialQuery: String?) {
+                                mainHandler.post {
+                                    if (!latestCarProjection || latestDrivingRestricted) return@post
+                                    val safeMode = if (mode == PhoneKeyboardActivity.MODE_ALONG_ROUTE) {
+                                        PhoneKeyboardActivity.MODE_ALONG_ROUTE
+                                    } else {
+                                        PhoneKeyboardActivity.MODE_DESTINATION
+                                    }
+                                    PhoneKeyboardActivity.launchOrNotify(
+                                        context = ctx,
+                                        mode = safeMode,
+                                        initialQuery = initialQuery.orEmpty(),
+                                    )
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun startVoiceSearch() {
+                                mainHandler.post {
+                                    val cb = latestVoiceSearchRequest
+                                    if (cb != null) {
+                                        cb()
+                                    } else {
+                                        startVoiceDestinationSearch()
+                                    }
                                 }
                             }
                         },
