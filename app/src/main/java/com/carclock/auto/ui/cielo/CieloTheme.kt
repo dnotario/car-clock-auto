@@ -17,6 +17,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.nav.CarNavHub
 import kotlin.math.max
 import kotlin.math.min
@@ -86,21 +88,47 @@ internal data class CieloTokens(
 
 /** Optical corner concentricity tokens (`outer - padding ≈ inner`). */
 internal object CieloShape {
-    val RailRadius = 28.dp
+    val RailRadius = 30.dp
     val WindowRadius = 28.dp
-    val CardRadius = 24.dp
-    val BannerRadius = 24.dp
+    val CardRadius = 26.dp
+    val BannerRadius = 26.dp
     val TileRadius = 18.dp
     val ArtRadius = 16.dp
-    val PillRadius = 14.dp
+    val PillRadius = 16.dp
 }
 
-/** Automotive touch-target guardrails aligned with CarPlay (44pt+) and Android Auto (48dp+). */
+/**
+ * Automotive touch-target guardrails aligned with Android Auto (`56dp` standard / `62dp+` hero)
+ * and Apple CarPlay (`44pt+` at automotive viewing scale) for reliable no-look tapping on bumpy roads.
+ */
 internal object CieloTouch {
-    val CompactTarget = 44.dp
-    val StandardTarget = 48.dp
-    val PrimaryTarget = 52.dp
-    val MinSpacing = 8.dp
+    val CompactTarget = 52.dp
+    val StandardTarget = 56.dp
+    val PrimaryTarget = 62.dp
+    val MinSpacing = 10.dp
+}
+
+/**
+ * Automotive typography scale benchmarked to Android Auto Car App Library & Apple CarPlay HIG
+ * at arm's-length viewing distance (60–80cm):
+ * - Zero sub-14sp readable prose or metadata anywhere in Cielo
+ * - Crisp 3-tier hierarchy (Hero / Title / Body) plus car-legible Action, Label, and Meta tokens
+ */
+internal object CieloType {
+    val Hero = 23.sp
+    val HeroCompact = 18.sp
+    val Title = 20.sp
+    val BannerTitle = 19.sp
+    val TitleCompact = 17.sp
+    val BodyLarge = 18.sp
+    val Body = 17.sp
+    val BodyCompact = 15.sp
+    val Action = 16.sp
+    val ActionCompact = 14.sp
+    val Label = 15.sp
+    val LabelCompact = 14.sp
+    val Meta = 14.sp
+    val RailBadge = 12.sp
 }
 
 internal object CieloMotion {
@@ -146,8 +174,11 @@ internal fun Modifier.cieloTactileClickable(
 
 /**
  * Builds Material 3 Expressive Cielo tokens for Light or Dark mode, optionally harmonizing
- * surface/accent tints with the current media artwork's extracted seed color while guaranteeing
- * WCAG AAA (≥ 7:1) primary text and WCAG AA (≥ 4.5:1) secondary & button contrast.
+ * surface/accent tints with the current media artwork's extracted seed color while guaranteeing:
+ * - Primary text ≥ 11.5:1 (Dark) / ≥ 13:1 (Light) (WCAG AAA, glare-capped in Night mode)
+ * - Secondary text ≥ 7.2:1 (WCAG AAA)
+ * - Muted metadata ≥ 5.2:1 (WCAG AA+)
+ * - Primary CTA & tonal containers ≥ 5.5:1
  */
 internal fun cieloTokens(
     nightMode: Boolean,
@@ -162,53 +193,54 @@ internal fun cieloTokens(
 
     return if (nightMode) {
         val opaqueCardBase = if (artworkSeed != null) {
-            lerp(Color(0xFF131822), rawPrimary, 0.09f)
+            lerp(Color(0xFF131924), rawPrimary, 0.08f)
         } else {
-            Color(0xFF131822)
+            Color(0xFF131924)
         }
         val opaqueWindowBase = if (artworkSeed != null) {
             lerp(Color(0xFF10151F), rawPrimary, 0.05f)
         } else {
             Color(0xFF10151F)
         }
-        val primary = ensureContrast(rawPrimary, opaqueCardBase, minRatio = 5.5f, preferLight = true)
+        val primary = ensureContrast(rawPrimary, opaqueCardBase, minRatio = 6.0f, preferLight = true)
         val onPrimary = if (wcagContrastRatio(Color(0xFF050D1E), primary) >= wcagContrastRatio(Color.White, primary)) {
             Color(0xFF050D1E)
         } else {
             Color.White
         }
-        val primaryContainer = lerp(Color(0xFF172B4A), primary, 0.18f)
-        val onPrimaryContainer = ensureContrast(Color(0xFFEAF2FF), primaryContainer, minRatio = 7.5f, preferLight = true)
-        val textPrimary = ensureContrast(Color(0xFFF3F6FC), opaqueCardBase, minRatio = 10.0f, preferLight = true)
-        val textSecondary = ensureContrast(Color(0xFFB4C0D4), opaqueCardBase, minRatio = 5.2f, preferLight = true)
+        val primaryContainer = lerp(Color(0xFF182D4F), primary, 0.16f)
+        val onPrimaryContainer = ensureContrast(Color(0xFFEEF4FF), primaryContainer, minRatio = 7.8f, preferLight = true)
+        val textPrimary = ensureContrast(Color(0xFFF2F6FC), opaqueCardBase, minRatio = 11.5f, preferLight = true)
+        val textSecondary = ensureContrast(Color(0xFFC5D1E4), opaqueCardBase, minRatio = 7.2f, preferLight = true)
+        val textMuted = ensureContrast(Color(0xFF9AA9C2), opaqueCardBase, minRatio = 5.2f, preferLight = true)
 
         CieloTokens(
             isDark = true,
-            railSurface = Color(0xFF131822).copy(alpha = 0.93f),
-            cardSurface = opaqueCardBase.copy(alpha = 0.92f),
-            cardSurfaceElevated = lerp(Color(0xFF1C2433), primary, 0.08f).copy(alpha = 0.95f),
-            windowSurface = opaqueWindowBase.copy(alpha = 0.95f),
-            tonalContainer = Color(0xFF232C3D),
-            tonalContainerActive = primary.copy(alpha = 0.24f),
-            outline = Color.White.copy(alpha = 0.14f),
-            outlineSubtle = Color.White.copy(alpha = 0.08f),
-            glassRim = Color.White.copy(alpha = 0.16f),
+            railSurface = Color(0xFF131924).copy(alpha = 0.94f),
+            cardSurface = opaqueCardBase.copy(alpha = 0.93f),
+            cardSurfaceElevated = lerp(Color(0xFF1C2536), primary, 0.07f).copy(alpha = 0.96f),
+            windowSurface = opaqueWindowBase.copy(alpha = 0.96f),
+            tonalContainer = Color(0xFF253044),
+            tonalContainerActive = primary.copy(alpha = 0.26f),
+            outline = Color.White.copy(alpha = 0.16f),
+            outlineSubtle = Color.White.copy(alpha = 0.09f),
+            glassRim = Color.White.copy(alpha = 0.18f),
             primary = primary,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
             onPrimaryContainer = onPrimaryContainer,
             textPrimary = textPrimary,
             textSecondary = textSecondary,
-            textMuted = ensureContrast(Color(0xFF8B99B0), opaqueCardBase, minRatio = 4.5f, preferLight = true),
-            playingGreen = Color(0xFF4ADE80),
+            textMuted = textMuted,
+            playingGreen = ensureContrast(Color(0xFF4ADE80), opaqueCardBase, minRatio = 6.5f, preferLight = true),
             messageBadgeBg = Color(0xFFEF4444),
             messageBadgeText = Color.White,
-            scrim = Color.Black.copy(alpha = 0.34f),
-            shadowAmbient = Color.Black.copy(alpha = 0.60f),
+            scrim = Color.Black.copy(alpha = 0.36f),
+            shadowAmbient = Color.Black.copy(alpha = 0.62f),
         )
     } else {
         val opaqueCardBase = if (artworkSeed != null) {
-            lerp(Color(0xFFF7F9FD), rawPrimary, 0.05f)
+            lerp(Color(0xFFF7F9FD), rawPrimary, 0.045f)
         } else {
             Color(0xFFF7F9FD)
         }
@@ -217,42 +249,62 @@ internal fun cieloTokens(
         } else {
             Color(0xFFFAFBFD)
         }
-        val primary = ensureContrast(rawPrimary, opaqueCardBase, minRatio = 5.0f, preferLight = false)
+        val primary = ensureContrast(rawPrimary, opaqueCardBase, minRatio = 5.5f, preferLight = false)
         val onPrimary = if (wcagContrastRatio(Color.White, primary) >= wcagContrastRatio(Color(0xFF050D1E), primary)) {
             Color.White
         } else {
             Color(0xFF050D1E)
         }
-        val primaryContainer = lerp(Color(0xFFD6E5FE), primary, 0.16f)
-        val onPrimaryContainer = ensureContrast(Color(0xFF041E49), primaryContainer, minRatio = 7.2f, preferLight = false)
-        val textPrimary = ensureContrast(Color(0xFF0F172A), opaqueCardBase, minRatio = 10.0f, preferLight = false)
-        val textSecondary = ensureContrast(Color(0xFF3E4A5E), opaqueCardBase, minRatio = 5.2f, preferLight = false)
+        val primaryContainer = lerp(Color(0xFFD6E6FF), primary, 0.14f)
+        val onPrimaryContainer = ensureContrast(Color(0xFF041D47), primaryContainer, minRatio = 7.5f, preferLight = false)
+        val textPrimary = ensureContrast(Color(0xFF0B1324), opaqueCardBase, minRatio = 13.0f, preferLight = false)
+        val textSecondary = ensureContrast(Color(0xFF334155), opaqueCardBase, minRatio = 7.2f, preferLight = false)
+        val textMuted = ensureContrast(Color(0xFF475569), opaqueCardBase, minRatio = 5.4f, preferLight = false)
 
         CieloTokens(
             isDark = false,
-            railSurface = Color(0xFFFAFCFF).copy(alpha = 0.95f),
-            cardSurface = opaqueCardBase.copy(alpha = 0.94f),
-            cardSurfaceElevated = lerp(Color(0xFFFFFFFF), primary, 0.04f).copy(alpha = 0.97f),
-            windowSurface = opaqueWindowBase.copy(alpha = 0.96f),
-            tonalContainer = Color(0xFFE7EEF8),
+            railSurface = Color(0xFFFBFCFF).copy(alpha = 0.96f),
+            cardSurface = opaqueCardBase.copy(alpha = 0.95f),
+            cardSurfaceElevated = lerp(Color(0xFFFFFFFF), primary, 0.035f).copy(alpha = 0.98f),
+            windowSurface = opaqueWindowBase.copy(alpha = 0.97f),
+            tonalContainer = Color(0xFFE4ECF7),
             tonalContainerActive = primary.copy(alpha = 0.16f),
-            outline = Color(0xFF0F172A).copy(alpha = 0.13f),
-            outlineSubtle = Color(0xFF0F172A).copy(alpha = 0.07f),
-            glassRim = Color.White.copy(alpha = 0.90f),
+            outline = Color(0xFF0F172A).copy(alpha = 0.17f),
+            outlineSubtle = Color(0xFF0F172A).copy(alpha = 0.09f),
+            glassRim = Color.White.copy(alpha = 0.94f),
             primary = primary,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
             onPrimaryContainer = onPrimaryContainer,
             textPrimary = textPrimary,
             textSecondary = textSecondary,
-            textMuted = ensureContrast(Color(0xFF525F74), opaqueCardBase, minRatio = 4.5f, preferLight = false),
-            playingGreen = Color(0xFF15803D),
+            textMuted = textMuted,
+            playingGreen = ensureContrast(Color(0xFF15803D), opaqueCardBase, minRatio = 5.0f, preferLight = false),
             messageBadgeBg = Color(0xFFDC2626),
             messageBadgeText = Color.White,
-            scrim = Color(0xFF0F172A).copy(alpha = 0.20f),
-            shadowAmbient = Color(0xFF0F172A).copy(alpha = 0.22f),
+            scrim = Color(0xFF0F172A).copy(alpha = 0.22f),
+            shadowAmbient = Color(0xFF0F172A).copy(alpha = 0.24f),
         )
     }
+}
+
+/**
+ * Returns a mode-harmonized channel accent color (WhatsApp emerald / SMS blue) that is
+ * mathematically guaranteed to achieve WCAG AA (`≥ 4.8:1`) against [tokens.cardSurface] in
+ * both bright daylight Light Mode and low-glare Dark Mode.
+ */
+internal fun channelAccentForMode(
+    channel: CarMessageStore.ChannelType,
+    tokens: CieloTokens,
+): Color {
+    val raw = Color(channel.accentArgb)
+    val surfaceOpaque = tokens.cardSurface.copy(alpha = 1f)
+    return ensureContrast(
+        foreground = raw,
+        background = surfaceOpaque,
+        minRatio = 4.8f,
+        preferLight = tokens.isDark,
+    )
 }
 
 /** Computes WCAG 2.1 relative luminance for an sRGB [Color]. */
@@ -396,15 +448,15 @@ internal fun computeCieloMapInsets(
     headsUpVisible: Boolean,
     voiceBarVisible: Boolean,
 ): CarNavHub.MapSafeInsets {
-    val top = if (headsUpVisible) 82 else 0
+    val top = if (headsUpVisible) 94 else 0
     return if (isWideLayout) {
-        val left = railWidthDp + 16
+        val left = railWidthDp + 18
         val right = when {
             openWindow != CieloOverlayWindow.NONE -> windowWidthDp + 18
             deckVisible -> deckWidthDp + 18
-            else -> 48 // Space for the collapsed edge peek pill
+            else -> 56 // Space for the collapsed edge peek pill
         }
-        val bottom = if (voiceBarVisible) 78 else 0
+        val bottom = if (voiceBarVisible) 88 else 0
         CarNavHub.MapSafeInsets(topDp = top, rightDp = right, bottomDp = bottom, leftDp = left)
     } else {
         val baseBottom = dockHeightDp + 18
@@ -413,7 +465,7 @@ internal fun computeCieloMapInsets(
             deckVisible -> deckHeightDp + 10
             else -> 0
         }
-        val voiceExtra = if (voiceBarVisible) 58 else 0
+        val voiceExtra = if (voiceBarVisible) 66 else 0
         CarNavHub.MapSafeInsets(
             topDp = top,
             rightDp = 0,

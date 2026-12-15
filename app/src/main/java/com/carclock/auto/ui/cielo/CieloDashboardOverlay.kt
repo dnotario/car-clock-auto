@@ -341,16 +341,16 @@ internal fun CieloDashboardOverlay(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideLayout = maxWidth >= 600.dp && maxWidth > maxHeight
         val compact = maxHeight < 460.dp || maxWidth < 860.dp
-        val railWidthDp = if (compact) 62 else 70
-        val dockHeightDp = if (compact) 60 else 68
+        val railWidthDp = if (compact) 68 else 78
+        val dockHeightDp = if (compact) 66 else 74
         val deckWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.32f).toInt().coerceIn(272, 336)
+            (maxWidth.value * 0.34f).toInt().coerceIn(308, 388)
         } else {
             (maxWidth.value - 24f).toInt().coerceAtLeast(248)
         }
-        val deckHeightDp = if (compact) 182 else 204
+        val deckHeightDp = if (compact) 196 else 224
         val windowWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.54f).toInt().coerceIn(370, 530)
+            (maxWidth.value * 0.56f).toInt().coerceIn(400, 560)
         } else {
             (maxWidth.value - 24f).toInt().coerceAtLeast(280)
         }
@@ -390,7 +390,7 @@ internal fun CieloDashboardOverlay(
             when {
                 openWindow != CieloOverlayWindow.NONE -> windowWidthDp + 28
                 deckVisible -> deckWidthDp + 28
-                else -> 58
+                else -> 68
             }
         } else {
             12
@@ -409,7 +409,7 @@ internal fun CieloDashboardOverlay(
                 .align(Alignment.TopCenter)
                 .padding(
                     top = 14.dp,
-                    start = if (isWideLayout) (railWidthDp + 30).dp else 12.dp,
+                    start = if (isWideLayout) (railWidthDp + 32).dp else 12.dp,
                     end = corridorRightPad.dp,
                 ),
         ) {
@@ -831,7 +831,7 @@ internal fun CieloDashboardOverlay(
             modifier = if (isWideLayout) {
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = (railWidthDp + 30).dp, bottom = 14.dp, end = 16.dp)
+                    .padding(start = (railWidthDp + 32).dp, bottom = 14.dp, end = 16.dp)
             } else {
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -1062,20 +1062,20 @@ private fun CieloRailButton(
         if (isVoiceAction && !selected) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(1.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = iconTint,
-                    modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
                 )
                 Text(
                     text = if (voiceReplyHint) "MSG" else "NAV",
                     color = tokens.primary,
-                    fontSize = 8.sp,
+                    fontSize = CieloType.RailBadge,
                     fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 9.sp,
+                    lineHeight = 13.sp,
                 )
             }
         } else {
@@ -1083,7 +1083,7 @@ private fun CieloRailButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+                modifier = Modifier.size(if (compact) 25.dp else 28.dp),
             )
         }
 
@@ -1092,10 +1092,10 @@ private fun CieloRailButton(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(7.dp)
-                    .size(8.dp)
+                    .size(10.dp)
                     .clip(CircleShape)
                     .background(tokens.playingGreen)
-                    .border(1.dp, tokens.railSurface, CircleShape),
+                    .border(1.5.dp, tokens.railSurface, CircleShape),
             )
         }
 
@@ -1106,15 +1106,15 @@ private fun CieloRailButton(
                     .padding(3.dp)
                     .clip(CircleShape)
                     .background(tokens.messageBadgeBg)
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = if (badgeCount > 9) "9+" else "$badgeCount",
                     color = tokens.messageBadgeText,
                     style = TextStyle(
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = CieloType.RailBadge,
+                        fontWeight = FontWeight.ExtraBold,
                         fontFeatureSettings = "tnum",
                     ),
                 )
@@ -1126,8 +1126,8 @@ private fun CieloRailButton(
 /**
  * Full-height harmonized right dashboard column for wide/landscape car displays (matching
  * CarPlay Dashboard & Android Auto Cielo spatial composition with zero right-side empty hole):
- * - Top card (`55%` height): Hero Media card with artwork glow, seekbar, transport, and integrated hide trigger
- * - Bottom card (`45%` height): Live Messages triage card always glanceable with zero extra taps
+ * - Top card (`54%` height): Hero Media card with artwork glow, seekbar, transport, and integrated hide trigger
+ * - Bottom card (`46%` height): Live Messages triage card always glanceable with zero extra taps
  * - Live 1:1 horizontal swipe-right gesture anywhere on the column collapses both cards into [CieloEdgePeekPill].
  */
 @Composable
@@ -1203,7 +1203,7 @@ internal fun CieloWideDashboardColumn(
             onOpenMediaWindow = onOpenMediaWindow,
             onCollapseColumn = onHideColumn,
             modifier = Modifier
-                .weight(0.55f)
+                .weight(0.54f)
                 .fillMaxWidth(),
         )
 
@@ -1220,7 +1220,7 @@ internal fun CieloWideDashboardColumn(
             onMarkRead = onMarkRead,
             onOpenMessagingWindow = onOpenMessagingWindow,
             modifier = Modifier
-                .weight(0.45f)
+                .weight(0.46f)
                 .fillMaxWidth(),
         )
     }
@@ -1322,12 +1322,12 @@ internal fun CieloSwipeableCardDeck(
         verticalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
         horizontalAlignment = Alignment.End,
     ) {
-        // Car-safe Cielo floating deck pill bar (all targets >= 44dp height)
+        // Car-safe Cielo floating deck pill bar (all targets >= 52dp height)
         Row(
             modifier = Modifier
                 .clip(CircleShape)
                 .background(tokens.railSurface)
-                .border(1.dp, tokens.outline, CircleShape)
+                .border(1.25.dp, tokens.outline, CircleShape)
                 .padding(horizontal = 6.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1358,7 +1358,7 @@ internal fun CieloSwipeableCardDeck(
                     imageVector = if (isWideLayout) CarIcons.ChevronRight else CarIcons.Close,
                     contentDescription = "Hide card for full-screen map",
                     tint = tokens.textSecondary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -1425,14 +1425,14 @@ private fun CieloDeckTabChip(
             .clip(CircleShape)
             .background(if (selected) tokens.primaryContainer else Color.Transparent)
             .cieloTactileClickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         if (dotColor != null) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(8.dp)
                     .clip(CircleShape)
                     .background(dotColor),
             )
@@ -1441,8 +1441,8 @@ private fun CieloDeckTabChip(
             text = label,
             color = if (selected) tokens.onPrimaryContainer else tokens.textSecondary,
             style = TextStyle(
-                fontSize = 12.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontSize = CieloType.Label,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                 fontFeatureSettings = "tnum",
             ),
             maxLines = 1,
@@ -1467,15 +1467,15 @@ internal fun CieloEdgePeekPill(
         animationSpec = CieloMotion.snappySpring(),
         label = "cieloPeekPull",
     )
-    val shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+    val shape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp, topEnd = 10.dp, bottomEnd = 10.dp)
     Column(
         modifier = Modifier
-            .defaultMinSize(minWidth = CieloTouch.CompactTarget, minHeight = 76.dp)
+            .defaultMinSize(minWidth = CieloTouch.CompactTarget, minHeight = 88.dp)
             .graphicsLayer { translationX = animatedPull }
             .shadow(14.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
             .clip(shape)
             .background(tokens.railSurface)
-            .border(1.dp, tokens.outline, shape)
+            .border(1.25.dp, tokens.outline, shape)
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { pullX = 0f },
@@ -1488,7 +1488,7 @@ internal fun CieloEdgePeekPill(
                 )
             }
             .cieloTactileClickable(onClick = onExpand)
-            .padding(horizontal = 10.dp, vertical = 14.dp),
+            .padding(horizontal = 12.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -1496,7 +1496,7 @@ internal fun CieloEdgePeekPill(
             imageVector = CarIcons.ChevronLeft,
             contentDescription = "Show Media & Messages card",
             tint = tokens.primary,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(24.dp),
         )
         if (isPlaying) {
             CieloPlayingEqualizer(color = tokens.playingGreen)
@@ -1506,14 +1506,14 @@ internal fun CieloEdgePeekPill(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(tokens.messageBadgeBg)
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 Text(
                     text = if (unreadCount > 9) "9+" else "$unreadCount",
                     color = tokens.messageBadgeText,
                     style = TextStyle(
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = CieloType.RailBadge,
+                        fontWeight = FontWeight.ExtraBold,
                         fontFeatureSettings = "tnum",
                     ),
                 )
@@ -1554,31 +1554,31 @@ internal fun CieloEdgeVoiceBar(
             tokens.primary,
         ),
     )
-    val shape = RoundedCornerShape(24.dp)
+    val shape = RoundedCornerShape(28.dp)
 
     Row(
         modifier = Modifier
-            .widthIn(max = 480.dp)
+            .widthIn(max = 540.dp)
             .shadow(18.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
             .clip(shape)
             .background(tokens.cardSurfaceElevated)
             .border(1.75.dp, glowBrush, shape)
-            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp),
+            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // Animated expressive 4-bar waveform
         Row(
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val baseLevel = if (phase is NavVoicePhase.Streaming) micLevel.coerceIn(0.2f, 1f) else 0.55f
             repeat(4) { i ->
                 val wave = ((sin(wavePhase + i * 1.1f) + 1f) * 0.5f)
-                val barHeight = (6f + (18f * baseLevel * (0.45f + 0.55f * wave))).dp
+                val barHeight = (8f + (20f * baseLevel * (0.45f + 0.55f * wave))).dp
                 Box(
                     modifier = Modifier
-                        .width(3.5.dp)
+                        .width(4.dp)
                         .height(barHeight)
                         .clip(CircleShape)
                         .background(if (i % 2 == 0) tokens.primary else Color(0xFF9B72CB)),
@@ -1586,7 +1586,7 @@ internal fun CieloEdgeVoiceBar(
             }
         }
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             Text(
                 text = when (phase) {
                     is NavVoicePhase.Streaming -> if (phase.liveText.isNotBlank()) "“${phase.liveText}”" else "Speak destination…"
@@ -1596,8 +1596,8 @@ internal fun CieloEdgeVoiceBar(
                     NavVoicePhase.Idle -> ""
                 },
                 color = tokens.textPrimary,
-                fontSize = if (compact) 13.sp else 14.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = if (compact) CieloType.BodyCompact else CieloType.Body,
+                fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -1612,7 +1612,8 @@ internal fun CieloEdgeVoiceBar(
                 Text(
                     text = sub,
                     color = tokens.textSecondary,
-                    fontSize = 11.sp,
+                    fontSize = CieloType.Meta,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1622,17 +1623,17 @@ internal fun CieloEdgeVoiceBar(
         if (phase is NavVoicePhase.Streaming) {
             Box(
                 modifier = Modifier
-                    .defaultMinSize(minHeight = CieloTouch.CompactTarget)
+                    .defaultMinSize(minWidth = 60.dp, minHeight = CieloTouch.CompactTarget)
                     .clip(CircleShape)
                     .background(tokens.primary)
                     .cieloTactileClickable(onClick = onFinishEarly)
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "Go",
                     color = tokens.onPrimary,
-                    fontSize = 13.sp,
+                    fontSize = CieloType.Action,
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -1650,8 +1651,8 @@ internal fun CieloEdgeVoiceBar(
                 Icon(
                     imageVector = CarIcons.Close,
                     contentDescription = "Cancel voice",
-                    tint = tokens.textSecondary,
-                    modifier = Modifier.size(17.dp),
+                    tint = tokens.textPrimary,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }

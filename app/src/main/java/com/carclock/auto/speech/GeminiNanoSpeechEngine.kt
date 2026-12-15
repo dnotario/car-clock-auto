@@ -18,6 +18,7 @@ import android.speech.SpeechRecognizer as AndroidSpeechRecognizer
 import androidx.core.content.ContextCompat
 import androidx.core.content.pm.PackageInfoCompat
 import com.carclock.auto.AppLog
+import com.carclock.auto.audio.CarAudioFocusCoordinator
 import com.google.mlkit.genai.common.DownloadStatus
 import com.google.mlkit.genai.common.FeatureStatus
 import com.google.mlkit.genai.common.audio.AudioSource
@@ -189,46 +190,55 @@ object GeminiNanoSpeechEngine {
 
         cancelDictation()
 
+        // Pause music immediately and interrupt any active message TTS or nav prompt so the mic hears only the driver.
+        CarAudioFocusCoordinator.acquireVoiceInput(appCtx)
+
         activeDictationJob = scope.launch {
             val startedMs = SystemClock.elapsedRealtime()
-            val ready = ensureInitialized(appCtx, allowDownload = true, forceRecheck = false)
-            val mode = activeSpeechMode
-            val mlKitRecognizer = speechClient
-            if (!ready || mode == SpeechMode.NONE) {
-                val msg = _status.value.detail.ifBlank { "Speech Recognition is unavailable on this device" }
-                main.post { onError(msg) }
-                return@launch
-            }
+            val (rawTranscript, streamError, mode) = try {
+                val ready = ensureInitialized(appCtx, allowDownload = true, forceRecheck = false)
+                val activeMode = activeSpeechMode
+                val mlKitRecognizer = speechClient
+                if (!ready || activeMode == SpeechMode.NONE) {
+                    val msg = _status.value.detail.ifBlank { "Speech Recognition is unavailable on this device" }
+                    main.post { onError(msg) }
+                    return@launch
+                }
 
-            val (rawTranscript, streamError) = when (mode) {
-                SpeechMode.ADVANCED, SpeechMode.BASIC -> {
-                    val recognizer = mlKitRecognizer
-                    if (recognizer == null) {
-                        "" to "ML Kit SpeechRecognizer was not initialized"
-                    } else {
-                        runMlKitDictation(
-                            recognizer = recognizer,
-                            mode = mode,
+                val (raw, err) = when (activeMode) {
+                    SpeechMode.ADVANCED, SpeechMode.BASIC -> {
+                        val recognizer = mlKitRecognizer
+                        if (recognizer == null) {
+                            "" to "ML Kit SpeechRecognizer was not initialized"
+                        } else {
+                            runMlKitDictation(
+                                recognizer = recognizer,
+                                mode = activeMode,
+                                carMic = carMic,
+                                onStarted = onStarted,
+                                onLevel = onLevel,
+                                onPartial = onPartial,
+                            )
+                        }
+                    }
+
+                    SpeechMode.ANDROID_ON_DEVICE, SpeechMode.ANDROID_PLATFORM -> {
+                        runAndroidSpeechDictation(
+                            context = appCtx,
+                            mode = activeMode,
                             carMic = carMic,
                             onStarted = onStarted,
                             onLevel = onLevel,
                             onPartial = onPartial,
                         )
                     }
-                }
 
-                SpeechMode.ANDROID_ON_DEVICE, SpeechMode.ANDROID_PLATFORM -> {
-                    runAndroidSpeechDictation(
-                        context = appCtx,
-                        mode = mode,
-                        carMic = carMic,
-                        onStarted = onStarted,
-                        onLevel = onLevel,
-                        onPartial = onPartial,
-                    )
+                    SpeechMode.NONE -> "" to "Speech Recognition is unavailable on this device"
                 }
-
-                SpeechMode.NONE -> "" to "Speech Recognition is unavailable on this device"
+                Triple(raw, err, activeMode)
+            } finally {
+                // Microphone is closed — restore music cleanly even if cancelled or errored.
+                CarAudioFocusCoordinator.releaseVoiceInput()
             }
 
             if (rawTranscript.isBlank()) {
@@ -625,6 +635,7 @@ object GeminiNanoSpeechEngine {
         activeStopAction = null
         activeDictationJob?.cancel()
         activeDictationJob = null
+        CarAudioFocusCoordinator.releaseVoiceInput()
     }
 
     /** Releases ML Kit GenAI clients. */

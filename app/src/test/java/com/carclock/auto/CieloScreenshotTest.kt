@@ -223,7 +223,7 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(start = 14.dp)
-                        .width(70.dp),
+                        .width(78.dp),
                 )
 
                 CieloWideDashboardColumn(
@@ -245,7 +245,7 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
-                        .width(336.dp)
+                        .width(388.dp)
                         .fillMaxHeight(),
                 )
             }
@@ -273,7 +273,7 @@ class CieloScreenshotTest {
                     onDismiss = {},
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 14.dp, start = 100.dp, end = 364.dp),
+                        .padding(top = 14.dp, start = 110.dp, end = 416.dp),
                 )
 
                 CieloFloatingRail(
@@ -293,7 +293,7 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(start = 14.dp)
-                        .width(70.dp),
+                        .width(78.dp),
                 )
 
                 CieloWideDashboardColumn(
@@ -315,7 +315,7 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
-                        .width(336.dp)
+                        .width(388.dp)
                         .fillMaxHeight(),
                 )
             }
@@ -366,7 +366,7 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(start = 14.dp)
-                        .width(70.dp),
+                        .width(78.dp),
                 )
 
                 CieloMediaWindow(
@@ -390,14 +390,14 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
-                        .width(530.dp)
+                        .width(560.dp)
                         .fillMaxHeight(),
                 )
 
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 100.dp, bottom = 14.dp),
+                        .padding(start = 110.dp, bottom = 14.dp),
                 ) {
                     CieloEdgeVoiceBar(
                         phase = NavVoicePhase.Streaming(
@@ -441,7 +441,7 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .padding(start = 14.dp)
-                        .width(70.dp),
+                        .width(78.dp),
                 )
 
                 CieloMessagingWindow(
@@ -476,7 +476,7 @@ class CieloScreenshotTest {
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
-                        .width(530.dp)
+                        .width(560.dp)
                         .fillMaxHeight(),
                 )
             }

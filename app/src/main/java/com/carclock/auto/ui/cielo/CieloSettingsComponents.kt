@@ -111,7 +111,7 @@ internal fun CieloSettingsWindow(
             .shadow(24.dp, windowShape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
             .clip(windowShape)
             .background(tokens.windowSurface)
-            .border(1.dp, tokens.outline, windowShape)
+            .border(1.25.dp, tokens.outline, windowShape)
             .padding(if (compact) 14.dp else 18.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
     ) {
@@ -119,11 +119,11 @@ internal fun CieloSettingsWindow(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(if (compact) 36.dp else 40.dp)
+                    .size(if (compact) 42.dp else 48.dp)
                     .clip(CircleShape)
                     .background(tokens.primaryContainer),
                 contentAlignment = Alignment.Center,
@@ -132,7 +132,7 @@ internal fun CieloSettingsWindow(
                     imageVector = CarIcons.Settings,
                     contentDescription = null,
                     tint = tokens.onPrimaryContainer,
-                    modifier = Modifier.size(if (compact) 18.dp else 21.dp),
+                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
                 )
             }
 
@@ -140,7 +140,7 @@ internal fun CieloSettingsWindow(
                 Text(
                     text = "Settings",
                     color = tokens.textPrimary,
-                    fontSize = if (compact) 17.sp else 20.sp,
+                    fontSize = if (compact) CieloType.HeroCompact else CieloType.Hero,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                 )
@@ -152,10 +152,10 @@ internal fun CieloSettingsWindow(
                 }
                 Text(
                     text = statusSummary,
-                    color = if (carState.drivingRestricted) Color(0xFFF59E0B) else tokens.playingGreen,
+                    color = if (carState.drivingRestricted) Color(0xFFD97706) else tokens.playingGreen,
                     style = TextStyle(
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = CieloType.Label,
+                        fontWeight = FontWeight.Bold,
                         fontFeatureSettings = "tnum",
                     ),
                     maxLines = 1,
@@ -174,7 +174,7 @@ internal fun CieloSettingsWindow(
                     imageVector = CarIcons.Close,
                     contentDescription = "Close Settings",
                     tint = tokens.textPrimary,
-                    modifier = Modifier.size(19.dp),
+                    modifier = Modifier.size(24.dp),
                 )
             }
         }
@@ -209,7 +209,7 @@ internal fun CieloSettingsWindow(
                         icon = CarIcons.ExitToApp,
                         title = "Exit to Car",
                         subtitle = "Native screen",
-                        accent = Color(0xFFF59E0B),
+                        accent = Color(0xFFD97706),
                         tokens = tokens,
                         compact = compact,
                         onClick = onExitToCar,
@@ -222,7 +222,7 @@ internal fun CieloSettingsWindow(
             CieloSettingsSection(title = "Display Theme", tokens = tokens) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                 ) {
                     for (option in CieloThemeOverride.entries) {
                         val selected = themeOverride == option
@@ -238,26 +238,26 @@ internal fun CieloSettingsWindow(
                                 .clip(RoundedCornerShape(CieloShape.PillRadius))
                                 .background(if (selected) tokens.primaryContainer else tokens.tonalContainer)
                                 .border(
-                                    width = 1.dp,
+                                    width = 1.25.dp,
                                     color = if (selected) tokens.primary else tokens.outlineSubtle,
                                     shape = RoundedCornerShape(CieloShape.PillRadius),
                                 )
                                 .cieloTactileClickable { onSelectTheme(option) }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
                         ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
                                 tint = if (selected) tokens.onPrimaryContainer else tokens.textSecondary,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(20.dp),
                             )
                             Text(
                                 text = option.label,
                                 color = if (selected) tokens.onPrimaryContainer else tokens.textPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = CieloType.Action,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                 maxLines = 1,
                             )
                         }
@@ -272,9 +272,9 @@ internal fun CieloSettingsWindow(
                     audioStatus.startsWith("Test chime sent", ignoreCase = true)
                 Text(
                     text = audioStatus.ifBlank { if (audioCaptureAuthorized) "USB Audio Ready" else "Media Capture not authorized" },
-                    color = if (audioHealthy) tokens.playingGreen else Color(0xFFF59E0B),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    color = if (audioHealthy) tokens.playingGreen else Color(0xFFD97706),
+                    fontSize = CieloType.Label,
+                    fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -282,7 +282,8 @@ internal fun CieloSettingsWindow(
                     Text(
                         text = "BT: $btMediaStatus",
                         color = tokens.textSecondary,
-                        fontSize = 11.sp,
+                        fontSize = CieloType.Meta,
+                        fontWeight = FontWeight.Medium,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -290,7 +291,7 @@ internal fun CieloSettingsWindow(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                 ) {
                     if (onTestCarAudio != null) {
                         CieloSettingsPillButton(
@@ -316,7 +317,7 @@ internal fun CieloSettingsWindow(
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                 ) {
                     CieloSettingsToggleChip(
                         label = if (mutePhoneSpeaker) "Mute Phone: On" else "Mute Phone: Off",
@@ -352,22 +353,22 @@ internal fun CieloSettingsWindow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         if (gpsFix != null) {
                             val accText = gpsFix.accuracyM?.let { " ±${it.toInt()}m" } ?: ""
                             val ageLabel = formatRelativeTime(gpsFix.timestampMs).ifEmpty { "Now" }
                             Text(
                                 text = "${gpsFix.source.label}$accText • $ageLabel",
                                 color = tokens.playingGreen,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                fontSize = CieloType.Label,
+                                fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                             )
                             Text(
                                 text = String.format(Locale.US, "%.5f, %.5f", gpsFix.lat, gpsFix.lon),
                                 color = tokens.textSecondary,
                                 style = TextStyle(
-                                    fontSize = 12.sp,
+                                    fontSize = CieloType.Meta,
                                     fontFamily = FontFamily.Monospace,
                                     fontFeatureSettings = "tnum",
                                 ),
@@ -376,14 +377,14 @@ internal fun CieloSettingsWindow(
                         } else {
                             Text(
                                 text = "Waiting for GPS lock…",
-                                color = Color(0xFFF59E0B),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFFD97706),
+                                fontSize = CieloType.Label,
+                                fontWeight = FontWeight.Bold,
                             )
                             Text(
                                 text = "Uses car head-unit GPS & phone location",
                                 color = tokens.textSecondary,
-                                fontSize = 11.sp,
+                                fontSize = CieloType.Meta,
                             )
                         }
                     }
@@ -411,12 +412,13 @@ internal fun CieloSettingsWindow(
                         Text(
                             text = "Shift into Park to launch full-screen web apps.",
                             color = tokens.textMuted,
-                            fontSize = 12.sp,
+                            fontSize = CieloType.Meta,
+                            fontWeight = FontWeight.Medium,
                         )
                     } else {
                         FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                            verticalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                         ) {
                             webApps.take(6).forEach { app ->
                                 Row(
@@ -429,21 +431,21 @@ internal fun CieloSettingsWindow(
                                             onCloseWindow()
                                             onOpenWebApp(app)
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 ) {
                                     Icon(
                                         imageVector = CarIcons.Globe,
                                         contentDescription = null,
                                         tint = tokens.primary,
-                                        modifier = Modifier.size(15.dp),
+                                        modifier = Modifier.size(19.dp),
                                     )
                                     Text(
                                         text = app.name,
                                         color = tokens.textPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontSize = CieloType.Label,
+                                        fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -464,7 +466,7 @@ internal fun CieloSettingsWindow(
                 Text(
                     text = infoParts.joinToString("  •  "),
                     color = tokens.textMuted,
-                    fontSize = 11.sp,
+                    fontSize = CieloType.Meta,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(horizontal = 4.dp),
@@ -487,15 +489,15 @@ private fun CieloSettingsSection(
             .clip(shape)
             .background(tokens.cardSurfaceElevated)
             .border(1.dp, tokens.outlineSubtle, shape)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text(
             text = title,
             color = tokens.textSecondary,
-            fontSize = 11.sp,
+            fontSize = CieloType.Meta,
             fontWeight = FontWeight.Bold,
-            letterSpacing = 0.6.sp,
+            letterSpacing = 0.5.sp,
         )
         content()
     }
@@ -515,18 +517,18 @@ private fun CieloSettingsActionTile(
     val shape = RoundedCornerShape(CieloShape.TileRadius)
     Row(
         modifier = modifier
-            .defaultMinSize(minHeight = if (compact) 58.dp else 66.dp)
+            .defaultMinSize(minHeight = if (compact) 64.dp else 72.dp)
             .clip(shape)
             .background(tokens.cardSurfaceElevated)
-            .border(1.25.dp, accent.copy(alpha = 0.45f), shape)
+            .border(1.25.dp, accent.copy(alpha = 0.50f), shape)
             .cieloTactileClickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
             modifier = Modifier
-                .size(if (compact) 36.dp else 40.dp)
+                .size(if (compact) 42.dp else 48.dp)
                 .clip(CircleShape)
                 .background(accent.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center,
@@ -535,14 +537,14 @@ private fun CieloSettingsActionTile(
                 imageVector = icon,
                 contentDescription = null,
                 tint = accent,
-                modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                modifier = Modifier.size(if (compact) 21.dp else 24.dp),
             )
         }
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
                 color = tokens.textPrimary,
-                fontSize = if (compact) 14.sp else 15.sp,
+                fontSize = if (compact) CieloType.Action else CieloType.BodyLarge,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -550,7 +552,8 @@ private fun CieloSettingsActionTile(
             Text(
                 text = subtitle,
                 color = tokens.textSecondary,
-                fontSize = 11.sp,
+                fontSize = CieloType.Meta,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -574,21 +577,21 @@ private fun CieloSettingsPillButton(
             .clip(shape)
             .background(if (highlighted) tokens.primary else tokens.tonalContainer)
             .cieloTactileClickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = if (highlighted) tokens.onPrimary else tokens.textPrimary,
-            modifier = Modifier.size(16.dp),
+            modifier = Modifier.size(20.dp),
         )
         Text(
             text = label,
             color = if (highlighted) tokens.onPrimary else tokens.textPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = CieloType.Label,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -610,26 +613,26 @@ private fun CieloSettingsToggleChip(
             .clip(shape)
             .background(if (checked) tokens.primaryContainer else tokens.tonalContainer)
             .border(
-                width = 1.dp,
+                width = 1.25.dp,
                 color = if (checked) tokens.primary.copy(alpha = 0.6f) else tokens.outlineSubtle,
                 shape = shape,
             )
             .cieloTactileClickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(10.dp)
                 .clip(CircleShape)
                 .background(if (checked) tokens.playingGreen else tokens.textMuted),
         )
         Text(
             text = label,
             color = if (checked) tokens.onPrimaryContainer else tokens.textSecondary,
-            fontSize = 12.sp,
-            fontWeight = if (checked) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = CieloType.Label,
+            fontWeight = if (checked) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -684,16 +687,16 @@ internal fun CieloParkModeOverlay(
                 .align(Alignment.TopStart)
                 .clip(CircleShape)
                 .background(tokens.railSurface)
-                .border(1.dp, tokens.outline, CircleShape)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .border(1.25.dp, tokens.outline, CircleShape)
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = if (carState.drivingRestricted) CarIcons.DirectionsCar else CarIcons.LocalParking,
                 contentDescription = null,
-                tint = if (carState.drivingRestricted) Color(0xFFF59E0B) else tokens.playingGreen,
-                modifier = Modifier.size(18.dp),
+                tint = if (carState.drivingRestricted) Color(0xFFD97706) else tokens.playingGreen,
+                modifier = Modifier.size(22.dp),
             )
             Text(
                 text = buildString {
@@ -702,7 +705,7 @@ internal fun CieloParkModeOverlay(
                     if (spd != null && spd > 0) append("  •  $spd km/h")
                 },
                 color = tokens.textPrimary,
-                fontSize = 13.sp,
+                fontSize = CieloType.Action,
                 fontWeight = FontWeight.Bold,
             )
         }

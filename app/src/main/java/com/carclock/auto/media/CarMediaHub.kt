@@ -875,6 +875,29 @@ object CarMediaHub {
         }
     }
 
+    /** Thread-safe snapshot check used by [com.carclock.auto.audio.CarAudioFocusCoordinator]. */
+    fun isPlaybackActive(): Boolean =
+        _nowPlaying.value?.isPlaying == true ||
+            (SpotifyRemoteBridge.isConnected() && SpotifyRemoteBridge.playerSnapshot.value?.isPlaying == true)
+
+    /** Thread-safe pause invoked when message TTS or voice dictation starts. */
+    fun pauseForSpeechInteraction() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            pauseForCarFocus()
+        } else {
+            main.post { pauseForCarFocus() }
+        }
+    }
+
+    /** Thread-safe resume invoked after message TTS or voice dictation completes (if we paused music). */
+    fun resumeAfterSpeechInteraction() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            resumeAfterCarFocus()
+        } else {
+            main.post { resumeAfterCarFocus() }
+        }
+    }
+
     /** Handles steering-wheel / head-unit hardware media keys without touching the phone screen. */
     fun handleMediaKey(keyCode: Int): Boolean = when (keyCode) {
         KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
