@@ -96,6 +96,9 @@ object CarMediaHub {
     private val _nowPlaying = MutableStateFlow<PlaybackSnapshot?>(null)
     val nowPlaying: StateFlow<PlaybackSnapshot?> = _nowPlaying.asStateFlow()
 
+    private val _activeSessions = MutableStateFlow<List<PlaybackSnapshot>>(emptyList())
+    val activeSessions: StateFlow<List<PlaybackSnapshot>> = _activeSessions.asStateFlow()
+
     private val _sessionAccessGranted = MutableStateFlow(false)
     val sessionAccessGranted: StateFlow<Boolean> = _sessionAccessGranted.asStateFlow()
 
@@ -117,6 +120,7 @@ object CarMediaHub {
     private var browsableApps: List<MediaAppEntry> = emptyList()
     private var sessionListenerRegistered = false
     private var preferredPackage: String? = null
+    private var pinnedSessionPackage: String? = null
 
     private val activeControllers = LinkedHashMap<MediaSession.Token, TrackedSession>()
     private var browser: MediaBrowser? = null
@@ -1119,6 +1123,30 @@ object CarMediaHub {
         _mediaApps.value = MediaAppDiscovery.mergeMediaApps(browsableApps, sessionEntries)
     }
 
+    /**
+     * Switches the active Now Playing media card to a specific active session package (used by
+     * Cielo's swipe/tap media session switcher without launching any phone activity).
+     */
+    fun selectSession(packageName: String) {
+        main.post {
+            preferredPackage = packageName
+            pinnedSessionPackage = packageName
+            selectNowPlaying()
+        }
+    }
+
+    /** Cycles between currently active media sessions (`delta = +1` next, `-1` previous). */
+    fun cycleSession(delta: Int) {
+        main.post {
+            val sessions = _activeSessions.value
+            val currentPkg = _nowPlaying.value?.packageName ?: preferredPackage
+            val targetPkg = nextSessionPackage(sessions, currentPkg, delta) ?: return@post
+            preferredPackage = targetPkg
+            pinnedSessionPackage = targetPkg
+            selectNowPlaying()
+        }
+    }
+
     private fun selectNowPlaying() {
         val candidates = ArrayList<PlaybackSnapshot>()
         SpotifyRemoteBridge.playerSnapshot.value?.takeIf { SpotifyRemoteBridge.isConnected() }?.let { spotifySnap ->
@@ -1138,7 +1166,12 @@ object CarMediaHub {
                 candidates += tracked.snapshot
             }
         }
-        val next = selectPrimarySnapshot(candidates, preferredPackage)
+        _activeSessions.value = candidates.toList()
+        val pinned = pinnedSessionPackage?.let { pkg -> candidates.firstOrNull { it.packageName == pkg } }
+        if (pinned == null) {
+            pinnedSessionPackage = null
+        }
+        val next = pinned ?: selectPrimarySnapshot(candidates, preferredPackage)
         _nowPlaying.value = next
         onNowPlayingUpdated?.invoke(next)
     }
@@ -1241,5 +1274,22 @@ object CarMediaHub {
             ?: snapshots.firstOrNull { it.isPlaying }
             ?: snapshots.firstOrNull { it.packageName == preferredPackage }
             ?: snapshots.first()
+    }
+
+    /**
+     * Pure helper: computes the next active session package when cycling through multiple
+     * active media sessions (`delta = +1` forward, `-1` backward).
+     */
+    fun nextSessionPackage(
+        snapshots: List<PlaybackSnapshot>,
+        currentPackage: String?,
+        delta: Int,
+    ): String? {
+        if (snapshots.size < 2 || delta == 0) return snapshots.firstOrNull()?.packageName
+        val currentIdx = snapshots.indexOfFirst { it.packageName == currentPackage }.let {
+            if (it >= 0) it else 0
+        }
+        val nextIdx = Math.floorMod(currentIdx + delta, snapshots.size)
+        return snapshots[nextIdx].packageName
     }
 }

@@ -1,0 +1,508 @@
+package com.carclock.auto
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.unit.dp
+import com.carclock.auto.media.CarMediaHub
+import com.carclock.auto.media.MediaAppDiscovery
+import com.carclock.auto.messaging.CarMessageStore.ChannelType
+import com.carclock.auto.messaging.CarMessageStore.ConversationThread
+import com.carclock.auto.messaging.CarMessageStore.MessageLine
+import com.carclock.auto.speech.GeminiNanoSpeechEngine
+import com.carclock.auto.ui.CieloDeckCard
+import com.carclock.auto.ui.CieloEdgeVoiceBar
+import com.carclock.auto.ui.CieloFloatingRail
+import com.carclock.auto.ui.CieloMediaWindow
+import com.carclock.auto.ui.CieloMessageHeadsUpBanner
+import com.carclock.auto.ui.CieloMessagingWindow
+import com.carclock.auto.ui.CieloOverlayWindow
+import com.carclock.auto.ui.CieloSwipeableCardDeck
+import com.carclock.auto.ui.CieloVoiceReplyPhase
+import com.carclock.auto.ui.CieloWideDashboardColumn
+import com.carclock.auto.ui.NavVoicePhase
+import com.carclock.auto.ui.cieloTokens
+import com.carclock.auto.ui.extractArtworkSeedColor
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.io.FileOutputStream
+
+/**
+ * Headless JVM Robolectric Native-Graphics Compose screenshot test that renders the real
+ * Jetpack Compose Cielo UI composables at 1280x720 car head-unit resolution directly over
+ * real Drive3D 3D map frames (when `-Dcielo.maps.dir=...` and `-Dcielo.screenshots.dir=...`
+ * are provided).
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w1280dp-h720dp-mdpi")
+class CieloScreenshotTest {
+
+    @get:Rule
+    val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    private val mapsDir: File? get() = System.getProperty("cielo.maps.dir")?.let(::File)
+    private val outDir: File? get() = System.getProperty("cielo.screenshots.dir")?.let(::File)
+
+    private fun loadMapBg(fileName: String): ImageBitmap? {
+        val f = mapsDir?.let { File(it, fileName) } ?: return null
+        if (!f.isFile) return null
+        return BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap()
+    }
+
+    private fun makeAlbumArt(topColor: Int, bottomColor: Int, accentColor: Int): ImageBitmap {
+        val bmp = Bitmap.createBitmap(128, 128, Bitmap.Config.ARGB_8888)
+        val c = Canvas(bmp)
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        p.shader = LinearGradient(0f, 0f, 128f, 128f, topColor, bottomColor, Shader.TileMode.CLAMP)
+        c.drawRect(0f, 0f, 128f, 128f, p)
+        p.shader = null
+        p.color = accentColor
+        c.drawCircle(86f, 44f, 34f, p)
+        p.color = 0x55FFFFFF
+        c.drawCircle(44f, 88f, 24f, p)
+        return bmp.asImageBitmap()
+    }
+
+    private fun sampleData(): Triple<List<CarMediaHub.PlaybackSnapshot>, List<ConversationThread>, GeminiNanoSpeechEngine.EngineStatus> {
+        val now = System.currentTimeMillis()
+        val art1 = makeAlbumArt(0xFF1D4ED8.toInt(), 0xFF0F172A.toInt(), 0xFF38BDF8.toInt())
+        val art2 = makeAlbumArt(0xFF9333EA.toInt(), 0xFF311042.toInt(), 0xFFF472B6.toInt())
+
+        val spotifySnap = CarMediaHub.PlaybackSnapshot(
+            packageName = "com.spotify.music",
+            appLabel = "Spotify",
+            title = "Midnight City",
+            subtitle = "M83 • Spotify",
+            artist = "M83",
+            album = "Hurry Up, We're Dreaming",
+            isPlaying = true,
+            canSkipPrevious = true,
+            canSkipNext = true,
+            artwork = art1,
+            durationMs = 244_000L,
+            positionMs = 112_000L,
+        )
+        val podcastSnap = CarMediaHub.PlaybackSnapshot(
+            packageName = "au.com.shiftyjelly.pocketcasts",
+            appLabel = "Pocket Casts",
+            title = "Designing Car Interfaces",
+            subtitle = "Waveform • Pocket Casts",
+            artist = "Waveform",
+            isPlaying = false,
+            canSkipPrevious = true,
+            canSkipNext = true,
+            artwork = art2,
+            durationMs = 2_400_000L,
+            positionMs = 780_000L,
+        )
+
+        val threads = listOf(
+            ConversationThread(
+                key = "wa-maya",
+                packageName = "com.whatsapp",
+                appLabel = "WhatsApp",
+                channel = ChannelType.WHATSAPP,
+                title = "Maya Lin",
+                isGroup = false,
+                messages = listOf(
+                    MessageLine("Maya Lin", "Hey! Are we still meeting near Coit Tower?", now - 180_000L, fromUser = false),
+                    MessageLine("You", "Yep, just left downtown!", now - 90_000L, fromUser = true),
+                    MessageLine("Maya Lin", "Awesome — grab a spot on Kearny St, parking is open right now!", now - 15_000L, fromUser = false),
+                ),
+                lastTimeMs = now - 15_000L,
+                canReply = true,
+                canMarkRead = true,
+            ),
+            ConversationThread(
+                key = "sms-alex",
+                packageName = "com.google.android.apps.messaging",
+                appLabel = "Messages",
+                channel = ChannelType.SMS,
+                title = "Alex Rivera",
+                isGroup = false,
+                messages = listOf(
+                    MessageLine("Alex Rivera", "Let me know when you're 5 minutes out.", now - 420_000L, fromUser = false),
+                ),
+                lastTimeMs = now - 420_000L,
+                canReply = true,
+                canMarkRead = true,
+            ),
+        )
+        val speech = GeminiNanoSpeechEngine.EngineStatus(
+            phase = GeminiNanoSpeechEngine.EnginePhase.READY,
+            speechMode = GeminiNanoSpeechEngine.SpeechMode.ADVANCED,
+            detail = "Gemini Nano Ready",
+        )
+        return Triple(listOf(spotifySnap, podcastSnap), threads, speech)
+    }
+
+    private fun captureScene(fileName: String, content: @Composable () -> Unit) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    content()
+                }
+            }
+        }
+        repeat(6) {
+            composeRule.mainClock.advanceTimeByFrame()
+            Shadows.shadowOf(composeRule.activity.mainLooper).idle()
+        }
+        composeRule.mainClock.advanceTimeBy(360L)
+        Shadows.shadowOf(composeRule.activity.mainLooper).idle()
+
+        val rootView = composeRule.activity.window.decorView.findViewById<android.view.View>(android.R.id.content)
+        val w = rootView.width.coerceAtLeast(1280)
+        val h = rootView.height.coerceAtLeast(720)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        rootView.draw(canvas)
+
+        assertTrue("Captured bitmap should be non-empty", bitmap.width > 0 && bitmap.height > 0)
+        outDir?.let { dir ->
+            dir.mkdirs()
+            val outFile = File(dir, fileName)
+            FileOutputStream(outFile).use { fos ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo1NightDashboardMedia() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_night_deck.png")
+
+        captureScene("cielo_1_night_dashboard_media.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(70.dp),
+                )
+
+                CieloWideDashboardColumn(
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    mediaActionStatus = null,
+                    threads = threads,
+                    speakingThreadKey = null,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onMarkRead = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(336.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo2DayLightModeHeadsUpAndMessagesCard() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = false, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_day_deck.png")
+
+        captureScene("cielo_2_day_light_mode_headsup.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFFE5EDF5)) {
+                CieloMessageHeadsUpBanner(
+                    thread = threads.first(),
+                    isSpeakingThisThread = true,
+                    autoDismissDurationMs = 8_500L,
+                    tokens = tokens,
+                    compact = false,
+                    onToggleListen = {},
+                    onVoiceReply = {},
+                    onOpenThread = {},
+                    onDismiss = {},
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 14.dp, start = 100.dp, end = 364.dp),
+                )
+
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = true,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(70.dp),
+                )
+
+                CieloWideDashboardColumn(
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    mediaActionStatus = null,
+                    threads = threads,
+                    speakingThreadKey = threads.first().key,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onMarkRead = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(336.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo3NightOverlappingMediaWindowAndEdgeVoiceBar() {
+        val (sessions, threads, _) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_night_window.png")
+
+        val spotifyApp = MediaAppDiscovery.MediaAppEntry(
+            packageName = "com.spotify.music",
+            label = "Spotify",
+            hasActiveSession = true,
+            isPlaying = true,
+            isCarMedia = true,
+        )
+        val browserState = CarMediaHub.BrowserState(
+            app = spotifyApp,
+            stack = listOf(CarMediaHub.BrowseNode("root", "Your Library")),
+            items = listOf(
+                CarMediaHub.BrowseItem("pl1", "Night Drive Synthwave", "Playlist • 42 tracks", isBrowsable = true, isPlayable = false, icon = nowPlaying.artwork),
+                CarMediaHub.BrowseItem("tr1", "Midnight City", "M83 • Hurry Up, We're Dreaming", isBrowsable = false, isPlayable = true, icon = nowPlaying.artwork),
+                CarMediaHub.BrowseItem("tr2", "Nightcall", "Kavinsky • OutRun", isBrowsable = false, isPlayable = true),
+                CarMediaHub.BrowseItem("pl2", "Pacific Coast Highway", "Playlist • 28 tracks", isBrowsable = true, isPlayable = false),
+            ),
+        )
+
+        captureScene("cielo_3_night_media_window.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.MEDIA,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = true,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(70.dp),
+                )
+
+                CieloMediaWindow(
+                    apps = listOf(spotifyApp),
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    browserState = browserState,
+                    sessionAccessGranted = true,
+                    spotifyConfigured = true,
+                    actionStatus = null,
+                    isWideLayout = true,
+                    tokens = tokens,
+                    compact = false,
+                    onRefresh = {},
+                    onSelectApp = {},
+                    onSelectSession = {},
+                    onOpenFolder = {},
+                    onPlayItem = {},
+                    onNavigateUp = {},
+                    onCloseWindow = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(530.dp)
+                        .fillMaxHeight(),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 100.dp, bottom = 14.dp),
+                ) {
+                    CieloEdgeVoiceBar(
+                        phase = NavVoicePhase.Streaming(
+                            sourceLabel = "Car Mic",
+                            modeLabel = "Gemini Nano",
+                            liveText = "Navigate to Golden Gate Bridge",
+                        ),
+                        micLevel = 0.72f,
+                        tokens = tokens,
+                        compact = false,
+                        onFinishEarly = {},
+                        onCancel = {},
+                    )
+                }
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo4DayDrivingMessagingWindowWithNanoDraft() {
+        val (sessions, threads, speech) = sampleData()
+        val tokens = cieloTokens(nightMode = false, artworkSeed = null)
+        val mapBg = loadMapBg("map_day_window.png")
+
+        captureScene("cielo_4_day_messaging_driving.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFFE5EDF5)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.MESSAGING,
+                    deckVisible = true,
+                    isPlaying = sessions.first().isPlaying,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = true,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(70.dp),
+                )
+
+                CieloMessagingWindow(
+                    threads = threads,
+                    channelFilter = null,
+                    openThread = threads.first(),
+                    speakingThreadKey = null,
+                    drivingRestricted = true,
+                    isWideLayout = true,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    voiceReplyPhase = CieloVoiceReplyPhase.DraftReady(
+                        threadKey = threads.first().key,
+                        threadTitle = threads.first().title,
+                        text = "On my way, should be there in 6 minutes!",
+                        cleanedByNano = true,
+                    ),
+                    micLevel = 0f,
+                    feedbackBanner = null,
+                    tokens = tokens,
+                    compact = false,
+                    onSelectFilter = {},
+                    onOpenThread = {},
+                    onBackToInbox = {},
+                    onToggleReadThread = {},
+                    onMarkRead = {},
+                    onStartVoiceReply = {},
+                    onFinishVoiceReply = {},
+                    onCancelVoiceReply = {},
+                    onSendReply = { _, _ -> },
+                    onCloseWindow = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(530.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun SceneFrame(
+        mapBg: ImageBitmap?,
+        fallbackBg: Color,
+        content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(fallbackBg),
+        ) {
+            if (mapBg != null) {
+                Image(
+                    bitmap = mapBg,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            content()
+        }
+    }
+}

@@ -20,6 +20,10 @@ html[data-theme='day'] {
   --eta-green: #12804a;
   --shadow-sm: 0 3px 10px rgba(15, 23, 42, 0.12), 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-md: 0 10px 30px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
+  --hud-inset-top: 0px;
+  --hud-inset-right: 0px;
+  --hud-inset-bottom: 0px;
+  --hud-inset-left: 0px;
 }
 
 html[data-theme='night'] {
@@ -148,14 +152,18 @@ html[data-theme='night'] body {
    ===================================================================== */
 .hud-top-left {
   position: fixed;
-  top: 16px;
-  left: 16px;
+  top: calc(16px + var(--hud-inset-top));
+  left: calc(16px + var(--hud-inset-left));
   z-index: 25;
   display: flex;
   flex-direction: column;
   gap: 10px;
-  width: min(416px, calc(100vw - 84px));
+  width: min(416px, calc(100vw - 84px - var(--hud-inset-left) - var(--hud-inset-right)));
   pointer-events: none;
+  transition:
+    top 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    left 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    width 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
 .hud-top-left > * {
@@ -833,13 +841,16 @@ html[data-theme='night'] .btn-add-stop {
    ===================================================================== */
 .hud-top-right {
   position: fixed;
-  top: 16px;
-  right: 16px;
+  top: calc(16px + var(--hud-inset-top));
+  right: calc(16px + var(--hud-inset-right));
   z-index: 25;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+  transition:
+    top 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    right 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
 .fab-stack {
@@ -1132,13 +1143,16 @@ html[data-theme='night'] .fab-btn.active {
    ===================================================================== */
 .hud-bottom-left {
   position: fixed;
-  bottom: 22px;
-  left: 16px;
+  bottom: calc(22px + var(--hud-inset-bottom));
+  left: calc(16px + var(--hud-inset-left));
   z-index: 20;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   gap: 10px;
+  transition:
+    bottom 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    left 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
 .recenter-pill {
@@ -1188,16 +1202,20 @@ html[data-theme='night'] .fab-btn.active {
    ===================================================================== */
 .hud-bottom-bar {
   position: fixed;
-  bottom: 20px;
-  left: 50%;
+  bottom: calc(20px + var(--hud-inset-bottom));
+  left: calc(50% + (var(--hud-inset-left) - var(--hud-inset-right)) / 2);
   transform: translateX(-50%);
   z-index: 25;
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  width: min(440px, calc(100vw - 32px));
+  width: min(440px, calc(100vw - 32px - var(--hud-inset-left) - var(--hud-inset-right)));
   pointer-events: none;
+  transition:
+    bottom 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    left 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    width 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
 .hud-bottom-bar > * {
@@ -1584,25 +1602,25 @@ html[data-theme='night'] .fab-btn.active {
    ===================================================================== */
 @media (max-width: 680px) {
   .hud-top-left {
-    top: 12px;
-    left: 12px;
-    width: calc(100vw - 24px);
+    top: calc(12px + var(--hud-inset-top));
+    left: calc(12px + var(--hud-inset-left));
+    width: calc(100vw - 24px - var(--hud-inset-left) - var(--hud-inset-right));
     z-index: 30;
   }
 
   /* Native Apple/Google Maps mobile layout: dock right FAB rail cleanly below the top bar/turn card */
   .hud-top-right {
-    top: 114px;
-    right: 12px;
+    top: calc(114px + var(--hud-inset-top));
+    right: calc(12px + var(--hud-inset-right));
     z-index: 24;
   }
 
   body[data-ux-state='navigating'] .hud-top-right {
-    top: 132px;
+    top: calc(132px + var(--hud-inset-top));
   }
 
   body[data-ux-state='preview'] .hud-top-right {
-    top: 94px;
+    top: calc(94px + var(--hud-inset-top));
   }
 
   /* Hide right FAB rail while full-width Search or Search Along Route sheets are open */
@@ -1620,17 +1638,17 @@ html[data-theme='night'] .fab-btn.active {
 
   .layers-popover {
     top: auto;
-    bottom: 14px;
-    left: 12px;
-    right: 12px;
+    bottom: calc(14px + var(--hud-inset-bottom));
+    left: calc(12px + var(--hud-inset-left));
+    right: calc(12px + var(--hud-inset-right));
     width: auto;
     max-height: 76vh;
     overflow-y: auto;
   }
 
   .hud-bottom-left {
-    bottom: 90px;
-    left: 12px;
+    bottom: calc(90px + var(--hud-inset-bottom));
+    left: calc(12px + var(--hud-inset-left));
   }
 
   .speed-circle {
@@ -1643,8 +1661,8 @@ html[data-theme='night'] .fab-btn.active {
   }
 
   .hud-bottom-bar {
-    bottom: 14px;
-    width: calc(100vw - 24px);
+    bottom: calc(14px + var(--hud-inset-bottom));
+    width: calc(100vw - 24px - var(--hud-inset-left) - var(--hud-inset-right));
   }
 
   .nav-trip-wrap {
@@ -1664,3 +1682,71 @@ html[data-theme='night'] .fab-btn.active {
     font-size: 14.5px;
   }
 }
+
+/* =====================================================================
+   CIELO SPATIAL MODE — UNIFIED MAP CAPSULE & 14px DATUM ALIGNMENT
+   ===================================================================== */
+body[data-cielo-mode='true'] .hud-top-left {
+  top: calc(14px + var(--hud-inset-top));
+  left: calc(14px + var(--hud-inset-left));
+}
+
+body[data-cielo-mode='true'] .hud-top-right {
+  top: calc(14px + var(--hud-inset-top));
+  right: calc(10px + var(--hud-inset-right));
+}
+
+body[data-cielo-mode='true'] .hud-bottom-left {
+  bottom: calc(14px + var(--hud-inset-bottom));
+  left: calc(14px + var(--hud-inset-left));
+}
+
+body[data-cielo-mode='true'] .hud-bottom-bar {
+  bottom: calc(14px + var(--hud-inset-bottom));
+}
+
+/* Consolidate loose map FABs into one crisp frosted vertical capsule (zero scattered dots) */
+body[data-cielo-mode='true'] .fab-stack {
+  background: var(--surface);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md), var(--glass-rim);
+  border-radius: 24px;
+  padding: 4px;
+  gap: 2px;
+  align-items: center;
+}
+
+body[data-cielo-mode='true'] .fab-btn {
+  width: 38px;
+  height: 38px;
+  border: none;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: none;
+}
+
+body[data-cielo-mode='true'] .fab-btn:hover {
+  background: var(--surface-subtle);
+}
+
+body[data-cielo-mode='true'] .zoom-pill {
+  width: 38px;
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: none;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  box-shadow: none;
+  margin-top: 2px;
+  padding-top: 2px;
+}
+
+body[data-cielo-mode='true'] .zoom-btn {
+  width: 38px;
+  height: 34px;
+}
+

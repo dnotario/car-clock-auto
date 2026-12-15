@@ -1,0 +1,1581 @@
+package com.carclock.auto.ui
+
+import android.os.Handler
+import android.os.Looper
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.carclock.auto.media.CarMediaHub
+import com.carclock.auto.media.CarMediaNotificationListener
+import com.carclock.auto.media.SpotifyAppRemoteConfig
+import com.carclock.auto.messaging.CarMessageSpeaker
+import com.carclock.auto.messaging.CarMessageStore
+import com.carclock.auto.messaging.CarMessageStore.ChannelType
+import com.carclock.auto.messaging.CarMessageStore.ConversationThread
+import com.carclock.auto.nav.CarNavHub
+import com.carclock.auto.speech.GeminiNanoSpeechEngine
+import kotlinx.coroutines.delay
+import kotlin.math.abs
+import kotlin.math.sin
+
+private const val HEADS_UP_AUTO_DISMISS_MS = 8_500L
+
+/**
+ * Spatial Android Auto **Cielo** UI overlay rendered directly over the edge-to-edge 3D Drive3D
+ * map ([NavigationPage]).
+ *
+ * Strictly focused on the 3 core driving domains:
+ * 1. **Maps rendering** — full-bleed edge-to-edge 3D map with dynamic safe HUD insets, optical
+ *    camera re-centering, and edge-pinned hands-free voice destination search
+ * 2. **Media rendering** — artwork-tinted Material 3 Expressive floating card (morphing play/pause,
+ *    glanceable seekbar, playing equalizer, multi-session switching) + overlapping Media window
+ * 3. **Messaging management** — swipe-dismissible incoming heads-up banner with live TTS Stop,
+ *    glanceable Messages deck card, driving-adapted overlapping Inbox & Thread window, Quick
+ *    Replies, and Gemini Nano hands-free voice replies
+ */
+@Composable
+internal fun CieloDashboardOverlay(
+    nightMode: Boolean,
+    drivingRestricted: Boolean,
+    navVoicePhase: NavVoicePhase,
+    navVoiceMicLevel: Float,
+    onTriggerNavVoice: () -> Unit,
+    onFinishNavVoice: () -> Unit,
+    onCancelNavVoice: () -> Unit,
+    onSafeInsetsChanged: (CarNavHub.MapSafeInsets) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+
+    val mediaApps by CarMediaHub.mediaApps.collectAsState()
+    val nowPlaying by CarMediaHub.nowPlaying.collectAsState()
+    val activeSessions by CarMediaHub.activeSessions.collectAsState()
+    val browserState by CarMediaHub.browserState.collectAsState()
+    val sessionAccessGranted by CarMediaHub.sessionAccessGranted.collectAsState()
+    val mediaActionStatus by CarMediaHub.actionStatus.collectAsState()
+    val spotifyConfig by SpotifyAppRemoteConfig.config.collectAsState()
+
+    val threads by CarMessageStore.conversations.collectAsState()
+    val speakingThreadKey by CarMessageSpeaker.speakingThreadKey.collectAsState()
+    val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
+    val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
+
+    // Spatial Cielo windowing & card deck state
+    var activeDeckCard by remember { mutableStateOf(CieloDeckCard.MEDIA) }
+    var deckVisible by remember { mutableStateOf(true) }
+    var openWindow by remember { mutableStateOf(CieloOverlayWindow.NONE) }
+
+    // Messaging state
+    var channelFilter by remember { mutableStateOf<ChannelType?>(null) }
+    var openThreadKey by remember { mutableStateOf<String?>(null) }
+    var voiceReplyPhase by remember { mutableStateOf<CieloVoiceReplyPhase>(CieloVoiceReplyPhase.Idle) }
+    var replyMicLevel by remember { mutableFloatStateOf(0f) }
+    var msgFeedback by remember { mutableStateOf<Pair<String, Color>?>(null) }
+
+    // Incoming heads-up banner state (fires when a new or updated message arrives)
+    var lastSeenMessageSig by remember {
+        mutableStateOf(threads.firstOrNull()?.let { "${it.key}:${it.lastTimeMs}" })
+    }
+    var headsUpThreadKey by remember { mutableStateOf<String?>(null) }
+
+    // Dynamic Material 3 Expressive seed color extracted from current album artwork
+    val artworkSeed = remember(nowPlaying?.artwork) {
+        extractArtworkSeedColor(nowPlaying?.artwork)
+    }
+    val tokens = remember(nightMode, artworkSeed) {
+        cieloTokens(nightMode = nightMode, artworkSeed = artworkSeed)
+    }
+
+    LaunchedEffect(Unit) {
+        CarMediaHub.refresh(context)
+        GeminiNanoSpeechEngine.prepareAsync(context)
+    }
+
+    LaunchedEffect(threads) {
+        val newest = threads.firstOrNull()
+        val sig = newest?.let { "${it.key}:${it.lastTimeMs}" }
+        if (sig != null && sig != lastSeenMessageSig) {
+            lastSeenMessageSig = sig
+            if (openWindow != CieloOverlayWindow.MESSAGING || openThreadKey != newest.key) {
+                headsUpThreadKey = newest.key
+            }
+        } else if (sig == null) {
+            lastSeenMessageSig = null
+            headsUpThreadKey = null
+        }
+    }
+
+    // Pause heads-up auto-dismiss while the driver is actively listening to that message aloud
+    val isSpeakingHeadsUp = headsUpThreadKey != null && speakingThreadKey == headsUpThreadKey
+    LaunchedEffect(headsUpThreadKey, isSpeakingHeadsUp) {
+        if (headsUpThreadKey != null && !isSpeakingHeadsUp) {
+            delay(HEADS_UP_AUTO_DISMISS_MS)
+            headsUpThreadKey = null
+        }
+    }
+
+    LaunchedEffect(msgFeedback) {
+        if (msgFeedback != null) {
+            delay(3_600L)
+            msgFeedback = null
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            if (voiceReplyPhase is CieloVoiceReplyPhase.Streaming) {
+                GeminiNanoSpeechEngine.cancelDictation()
+            }
+            CarMessageSpeaker.stop()
+            onSafeInsetsChanged(CarNavHub.MapSafeInsets.Zero)
+        }
+    }
+
+    val openThread = threads.firstOrNull { it.key == openThreadKey }
+    val headsUpThread = headsUpThreadKey?.let { key -> threads.firstOrNull { it.key == key } }
+    val listenerEnabled = listenerConnected || CarMediaNotificationListener.isEnabled(context)
+
+    fun toggleReadThread(thread: ConversationThread) {
+        if (speakingThreadKey == thread.key) {
+            CarMessageSpeaker.stop()
+            msgFeedback = "Stopped reading" to tokens.textSecondary
+        } else {
+            CarMessageSpeaker.readThread(context, thread)
+            msgFeedback = "Reading ${thread.title}…" to tokens.primary
+        }
+    }
+
+    fun startVoiceReplyFor(thread: ConversationThread) {
+        if (voiceReplyPhase is CieloVoiceReplyPhase.Streaming) {
+            GeminiNanoSpeechEngine.finishDictation()
+            return
+        }
+        if (voiceReplyPhase is CieloVoiceReplyPhase.Polishing) return
+
+        CarMessageSpeaker.stop()
+        headsUpThreadKey = null
+        openThreadKey = thread.key
+        openWindow = CieloOverlayWindow.MESSAGING
+        replyMicLevel = 0f
+        voiceReplyPhase = CieloVoiceReplyPhase.Streaming(
+            threadKey = thread.key,
+            threadTitle = thread.title,
+            sourceLabel = "Opening microphone…",
+            modeLabel = speechStatus.speechMode.shortLabel,
+            liveText = "",
+        )
+        GeminiNanoSpeechEngine.startDictation(
+            context = context,
+            onStarted = { sourceLabel, modeLabel ->
+                mainHandler.post {
+                    voiceReplyPhase = CieloVoiceReplyPhase.Streaming(
+                        threadKey = thread.key,
+                        threadTitle = thread.title,
+                        sourceLabel = sourceLabel,
+                        modeLabel = modeLabel,
+                        liveText = "",
+                    )
+                }
+            },
+            onLevel = { lvl -> mainHandler.post { replyMicLevel = lvl } },
+            onPartial = { live ->
+                mainHandler.post {
+                    val cur = voiceReplyPhase
+                    if (cur is CieloVoiceReplyPhase.Streaming) {
+                        voiceReplyPhase = cur.copy(liveText = live)
+                    }
+                }
+            },
+            onCleaningUp = { raw ->
+                mainHandler.post {
+                    replyMicLevel = 0f
+                    voiceReplyPhase = CieloVoiceReplyPhase.Polishing(
+                        threadKey = thread.key,
+                        threadTitle = thread.title,
+                        rawText = raw,
+                    )
+                }
+            },
+            onResult = { res ->
+                mainHandler.post {
+                    replyMicLevel = 0f
+                    voiceReplyPhase = CieloVoiceReplyPhase.DraftReady(
+                        threadKey = thread.key,
+                        threadTitle = thread.title,
+                        text = res.text,
+                        cleanedByNano = res.cleanedByGeminiNano,
+                    )
+                }
+            },
+            onError = { err ->
+                mainHandler.post {
+                    replyMicLevel = 0f
+                    voiceReplyPhase = CieloVoiceReplyPhase.Error(
+                        threadKey = thread.key,
+                        message = err,
+                    )
+                }
+            },
+        )
+    }
+
+    fun cancelVoiceReply() {
+        GeminiNanoSpeechEngine.cancelDictation()
+        replyMicLevel = 0f
+        voiceReplyPhase = CieloVoiceReplyPhase.Idle
+    }
+
+    fun sendReplyTo(thread: ConversationThread, replyText: String) {
+        val ok = CarMessageStore.sendReply(context, thread.key, replyText)
+        if (ok) {
+            voiceReplyPhase = CieloVoiceReplyPhase.Idle
+            msgFeedback = "Sent via ${thread.channel.label}" to tokens.playingGreen
+        } else {
+            msgFeedback = "Could not send reply to ${thread.appLabel}" to Color(0xFFF87171)
+        }
+    }
+
+    // Hardware Back button hierarchy: active voice -> inner folder/thread -> floating window
+    BackHandler(enabled = openWindow != CieloOverlayWindow.NONE || voiceReplyPhase !is CieloVoiceReplyPhase.Idle) {
+        when {
+            voiceReplyPhase !is CieloVoiceReplyPhase.Idle -> cancelVoiceReply()
+            openWindow == CieloOverlayWindow.MEDIA && browserState.app != null -> CarMediaHub.navigateUp()
+            openWindow == CieloOverlayWindow.MESSAGING && openThread != null -> openThreadKey = null
+            else -> openWindow = CieloOverlayWindow.NONE
+        }
+    }
+
+    val navVoiceActive = navVoicePhase !is NavVoicePhase.Idle
+    val replyVoiceActive = voiceReplyPhase is CieloVoiceReplyPhase.Streaming ||
+        voiceReplyPhase is CieloVoiceReplyPhase.Polishing
+
+    // Determine clear contextual target for the floating rail's Voice action
+    val railVoiceReplyTarget = openThread ?: threads.firstOrNull().takeIf {
+        it != null && it.canReply && (
+            openWindow == CieloOverlayWindow.MESSAGING ||
+                (openWindow == CieloOverlayWindow.NONE && deckVisible && activeDeckCard == CieloDeckCard.MESSAGING)
+            )
+    }
+    val voiceModeIsReply = railVoiceReplyTarget != null && railVoiceReplyTarget.canReply
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWideLayout = maxWidth >= 600.dp && maxWidth > maxHeight
+        val compact = maxHeight < 460.dp || maxWidth < 860.dp
+        val railWidthDp = if (compact) 62 else 70
+        val dockHeightDp = if (compact) 60 else 68
+        val deckWidthDp = if (isWideLayout) {
+            (maxWidth.value * 0.32f).toInt().coerceIn(272, 336)
+        } else {
+            (maxWidth.value - 24f).toInt().coerceAtLeast(248)
+        }
+        val deckHeightDp = if (compact) 182 else 204
+        val windowWidthDp = if (isWideLayout) {
+            (maxWidth.value * 0.54f).toInt().coerceIn(370, 530)
+        } else {
+            (maxWidth.value - 24f).toInt().coerceAtLeast(280)
+        }
+
+        // Continuously keep Drive3D HUD safe insets & optical camera view-offset synced with Cielo chrome
+        val computedInsets = remember(
+            isWideLayout,
+            railWidthDp,
+            dockHeightDp,
+            deckVisible,
+            deckWidthDp,
+            deckHeightDp,
+            openWindow,
+            windowWidthDp,
+            headsUpThread != null,
+            navVoiceActive,
+        ) {
+            computeCieloMapInsets(
+                isWideLayout = isWideLayout,
+                railWidthDp = railWidthDp,
+                dockHeightDp = dockHeightDp,
+                deckVisible = deckVisible,
+                deckWidthDp = deckWidthDp,
+                deckHeightDp = deckHeightDp,
+                openWindow = openWindow,
+                windowWidthDp = windowWidthDp,
+                headsUpVisible = headsUpThread != null,
+                voiceBarVisible = navVoiceActive,
+            )
+        }
+        LaunchedEffect(computedInsets) {
+            onSafeInsetsChanged(computedInsets)
+        }
+
+        // 1. TOP-CENTER OF MAP CORRIDOR: Floating Heads-Up Incoming Message Banner (never overlaps right column)
+        val corridorRightPad = if (isWideLayout) {
+            when {
+                openWindow != CieloOverlayWindow.NONE -> windowWidthDp + 28
+                deckVisible -> deckWidthDp + 28
+                else -> 58
+            }
+        } else {
+            12
+        }
+        AnimatedVisibility(
+            visible = headsUpThread != null,
+            enter = slideInVertically(
+                initialOffsetY = { -it - 24 },
+                animationSpec = CieloMotion.expressiveSpring(),
+            ) + fadeIn(),
+            exit = slideOutVertically(
+                targetOffsetY = { -it - 24 },
+                animationSpec = CieloMotion.snappySpring(),
+            ) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(
+                    top = 14.dp,
+                    start = if (isWideLayout) (railWidthDp + 30).dp else 12.dp,
+                    end = corridorRightPad.dp,
+                ),
+        ) {
+            headsUpThread?.let { incoming ->
+                CieloMessageHeadsUpBanner(
+                    thread = incoming,
+                    isSpeakingThisThread = speakingThreadKey == incoming.key,
+                    autoDismissDurationMs = HEADS_UP_AUTO_DISMISS_MS,
+                    tokens = tokens,
+                    compact = compact,
+                    onToggleListen = { toggleReadThread(incoming) },
+                    onVoiceReply = { startVoiceReplyFor(incoming) },
+                    onOpenThread = {
+                        headsUpThreadKey = null
+                        openThreadKey = incoming.key
+                        openWindow = CieloOverlayWindow.MESSAGING
+                    },
+                    onDismiss = { headsUpThreadKey = null },
+                )
+            }
+        }
+
+        // 2. FLOATING TASKBAR RAIL (Left vertical capsule on wide car displays, bottom dock on portrait)
+        val railVoiceListening = navVoiceActive || replyVoiceActive
+        if (isWideLayout) {
+            CieloFloatingRail(
+                vertical = true,
+                openWindow = openWindow,
+                deckVisible = deckVisible,
+                isPlaying = nowPlaying?.isPlaying == true,
+                unreadCount = threads.size,
+                voiceListening = railVoiceListening,
+                voiceModeIsReply = voiceModeIsReply,
+                tokens = tokens,
+                compact = compact,
+                onMapsClick = {
+                    if (openWindow != CieloOverlayWindow.NONE) {
+                        openWindow = CieloOverlayWindow.NONE
+                    } else {
+                        deckVisible = !deckVisible
+                    }
+                },
+                onMediaClick = {
+                    if (openWindow == CieloOverlayWindow.MEDIA) {
+                        openWindow = CieloOverlayWindow.NONE
+                        activeDeckCard = CieloDeckCard.MEDIA
+                        deckVisible = true
+                    } else {
+                        activeDeckCard = CieloDeckCard.MEDIA
+                        openWindow = CieloOverlayWindow.MEDIA
+                    }
+                },
+                onMessagesClick = {
+                    if (openWindow == CieloOverlayWindow.MESSAGING) {
+                        openWindow = CieloOverlayWindow.NONE
+                        activeDeckCard = CieloDeckCard.MESSAGING
+                        deckVisible = true
+                    } else {
+                        activeDeckCard = CieloDeckCard.MESSAGING
+                        openWindow = CieloOverlayWindow.MESSAGING
+                    }
+                },
+                onVoiceClick = {
+                    val target = railVoiceReplyTarget
+                    if (target != null && target.canReply) {
+                        startVoiceReplyFor(target)
+                    } else {
+                        onTriggerNavVoice()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 14.dp)
+                    .width(railWidthDp.dp),
+            )
+        } else {
+            CieloFloatingRail(
+                vertical = false,
+                openWindow = openWindow,
+                deckVisible = deckVisible,
+                isPlaying = nowPlaying?.isPlaying == true,
+                unreadCount = threads.size,
+                voiceListening = railVoiceListening,
+                voiceModeIsReply = voiceModeIsReply,
+                tokens = tokens,
+                compact = compact,
+                onMapsClick = {
+                    if (openWindow != CieloOverlayWindow.NONE) {
+                        openWindow = CieloOverlayWindow.NONE
+                    } else {
+                        deckVisible = !deckVisible
+                    }
+                },
+                onMediaClick = {
+                    if (openWindow == CieloOverlayWindow.MEDIA) {
+                        openWindow = CieloOverlayWindow.NONE
+                        activeDeckCard = CieloDeckCard.MEDIA
+                        deckVisible = true
+                    } else {
+                        activeDeckCard = CieloDeckCard.MEDIA
+                        openWindow = CieloOverlayWindow.MEDIA
+                    }
+                },
+                onMessagesClick = {
+                    if (openWindow == CieloOverlayWindow.MESSAGING) {
+                        openWindow = CieloOverlayWindow.NONE
+                        activeDeckCard = CieloDeckCard.MESSAGING
+                        deckVisible = true
+                    } else {
+                        activeDeckCard = CieloDeckCard.MESSAGING
+                        openWindow = CieloOverlayWindow.MESSAGING
+                    }
+                },
+                onVoiceClick = {
+                    val target = railVoiceReplyTarget
+                    if (target != null && target.canReply) {
+                        startVoiceReplyFor(target)
+                    } else {
+                        onTriggerNavVoice()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp, start = 12.dp, end = 12.dp)
+                    .height(dockHeightDp.dp),
+            )
+        }
+
+        // 3. FLOATING DASHBOARD COLUMN (Full-height stacked Media + Messages on wide screens — zero hole!)
+        val showDeck = openWindow == CieloOverlayWindow.NONE && deckVisible
+        val showEdgePeek = openWindow == CieloOverlayWindow.NONE && !deckVisible && isWideLayout
+
+        AnimatedVisibility(
+            visible = showDeck,
+            enter = if (isWideLayout) {
+                slideInHorizontally(
+                    initialOffsetX = { it + 32 },
+                    animationSpec = CieloMotion.expressiveSpring(),
+                ) + fadeIn()
+            } else {
+                slideInVertically(
+                    initialOffsetY = { it + 32 },
+                    animationSpec = CieloMotion.expressiveSpring(),
+                ) + fadeIn()
+            },
+            exit = if (isWideLayout) {
+                slideOutHorizontally(
+                    targetOffsetX = { it + 32 },
+                    animationSpec = CieloMotion.snappySpring(),
+                ) + fadeOut()
+            } else {
+                slideOutVertically(
+                    targetOffsetY = { it + 32 },
+                    animationSpec = CieloMotion.snappySpring(),
+                ) + fadeOut()
+            },
+            modifier = if (isWideLayout) {
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                    .width(deckWidthDp.dp)
+                    .fillMaxHeight()
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        bottom = (dockHeightDp + 18).dp,
+                    )
+                    .fillMaxWidth()
+            },
+        ) {
+            if (isWideLayout) {
+                CieloWideDashboardColumn(
+                    nowPlaying = nowPlaying,
+                    activeSessions = activeSessions,
+                    mediaActionStatus = mediaActionStatus,
+                    threads = threads,
+                    speakingThreadKey = speakingThreadKey,
+                    listenerEnabled = listenerEnabled,
+                    speechStatus = speechStatus,
+                    tokens = tokens,
+                    compact = compact,
+                    onHideColumn = { deckVisible = false },
+                    onOpenMediaWindow = { openWindow = CieloOverlayWindow.MEDIA },
+                    onOpenMessagingWindow = { thread ->
+                        openThreadKey = thread?.key
+                        openWindow = CieloOverlayWindow.MESSAGING
+                    },
+                    onToggleReadThread = { thread -> toggleReadThread(thread) },
+                    onVoiceReplyThread = { thread -> startVoiceReplyFor(thread) },
+                    onMarkRead = { thread ->
+                        CarMessageSpeaker.stop()
+                        CarMessageStore.markAsRead(thread.key)
+                        msgFeedback = "Marked as read" to tokens.playingGreen
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                CieloSwipeableCardDeck(
+                    activeCard = activeDeckCard,
+                    isWideLayout = false,
+                    nowPlaying = nowPlaying,
+                    activeSessions = activeSessions,
+                    mediaActionStatus = mediaActionStatus,
+                    threads = threads,
+                    speakingThreadKey = speakingThreadKey,
+                    listenerEnabled = listenerEnabled,
+                    speechStatus = speechStatus,
+                    tokens = tokens,
+                    compact = compact,
+                    onSwitchCard = { next -> activeDeckCard = next },
+                    onHideDeck = { deckVisible = false },
+                    onOpenMediaWindow = { openWindow = CieloOverlayWindow.MEDIA },
+                    onOpenMessagingWindow = { thread ->
+                        openThreadKey = thread?.key
+                        openWindow = CieloOverlayWindow.MESSAGING
+                    },
+                    onToggleReadThread = { thread -> toggleReadThread(thread) },
+                    onVoiceReplyThread = { thread -> startVoiceReplyFor(thread) },
+                    onMarkRead = { thread ->
+                        CarMessageSpeaker.stop()
+                        CarMessageStore.markAsRead(thread.key)
+                        msgFeedback = "Marked as read" to tokens.playingGreen
+                    },
+                )
+            }
+        }
+
+        // Collapsed Edge Peek Pill (live drag-to-pull or tap to spring dashboard column back)
+        AnimatedVisibility(
+            visible = showEdgePeek,
+            enter = slideInHorizontally(
+                initialOffsetX = { it },
+                animationSpec = CieloMotion.expressiveSpring(),
+            ) + fadeIn(),
+            exit = slideOutHorizontally(
+                targetOffsetX = { it },
+                animationSpec = CieloMotion.snappySpring(),
+            ) + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 6.dp),
+        ) {
+            CieloEdgePeekPill(
+                isPlaying = nowPlaying?.isPlaying == true,
+                unreadCount = threads.size,
+                tokens = tokens,
+                onExpand = { deckVisible = true },
+            )
+        }
+
+        // 4. OVERLAPPING FLOATING APP WINDOWS (Same 14dp vertical anchor — zero layout jump!)
+        AnimatedVisibility(
+            visible = openWindow != CieloOverlayWindow.NONE,
+            enter = if (isWideLayout) {
+                slideInHorizontally(
+                    initialOffsetX = { it / 2 },
+                    animationSpec = CieloMotion.expressiveSpring(),
+                ) + fadeIn()
+            } else {
+                slideInVertically(
+                    initialOffsetY = { it / 2 },
+                    animationSpec = CieloMotion.expressiveSpring(),
+                ) + fadeIn()
+            },
+            exit = if (isWideLayout) {
+                slideOutHorizontally(
+                    targetOffsetX = { it / 2 },
+                    animationSpec = CieloMotion.snappySpring(),
+                ) + fadeOut()
+            } else {
+                slideOutVertically(
+                    targetOffsetY = { it / 2 },
+                    animationSpec = CieloMotion.snappySpring(),
+                ) + fadeOut()
+            },
+            modifier = if (isWideLayout) {
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                    .width(windowWidthDp.dp)
+                    .fillMaxHeight()
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        bottom = (dockHeightDp + 18).dp,
+                    )
+                    .fillMaxWidth()
+                    .fillMaxHeight(0.60f)
+            },
+        ) {
+            when (openWindow) {
+                CieloOverlayWindow.MEDIA -> CieloMediaWindow(
+                    apps = mediaApps,
+                    nowPlaying = nowPlaying,
+                    activeSessions = activeSessions,
+                    browserState = browserState,
+                    sessionAccessGranted = sessionAccessGranted,
+                    spotifyConfigured = spotifyConfig.isConfigured,
+                    actionStatus = mediaActionStatus,
+                    isWideLayout = isWideLayout,
+                    tokens = tokens,
+                    compact = compact,
+                    onRefresh = { CarMediaHub.refresh(context) },
+                    onSelectApp = { CarMediaHub.openMediaApp(context, it) },
+                    onSelectSession = { CarMediaHub.selectSession(it) },
+                    onOpenFolder = { CarMediaHub.openFolder(it) },
+                    onPlayItem = { CarMediaHub.playItem(it) },
+                    onNavigateUp = { CarMediaHub.navigateUp() },
+                    onCloseWindow = { openWindow = CieloOverlayWindow.NONE },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                CieloOverlayWindow.MESSAGING -> CieloMessagingWindow(
+                    threads = threads,
+                    channelFilter = channelFilter,
+                    openThread = openThread,
+                    speakingThreadKey = speakingThreadKey,
+                    drivingRestricted = drivingRestricted,
+                    isWideLayout = isWideLayout,
+                    listenerEnabled = listenerEnabled,
+                    speechStatus = speechStatus,
+                    voiceReplyPhase = voiceReplyPhase,
+                    micLevel = replyMicLevel,
+                    feedbackBanner = msgFeedback,
+                    tokens = tokens,
+                    compact = compact,
+                    onSelectFilter = { channelFilter = it },
+                    onOpenThread = { thread ->
+                        cancelVoiceReply()
+                        openThreadKey = thread.key
+                    },
+                    onBackToInbox = {
+                        cancelVoiceReply()
+                        openThreadKey = null
+                    },
+                    onToggleReadThread = { thread -> toggleReadThread(thread) },
+                    onMarkRead = { thread ->
+                        cancelVoiceReply()
+                        CarMessageSpeaker.stop()
+                        CarMessageStore.markAsRead(thread.key)
+                        openThreadKey = null
+                        msgFeedback = "Marked as read" to tokens.playingGreen
+                    },
+                    onStartVoiceReply = { thread -> startVoiceReplyFor(thread) },
+                    onFinishVoiceReply = { GeminiNanoSpeechEngine.finishDictation() },
+                    onCancelVoiceReply = { cancelVoiceReply() },
+                    onSendReply = { thread, text -> sendReplyTo(thread, text) },
+                    onCloseWindow = {
+                        cancelVoiceReply()
+                        openWindow = CieloOverlayWindow.NONE
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                CieloOverlayWindow.NONE -> Unit
+            }
+        }
+
+        // 5. EDGE-PINNED GEMINI-STYLE VOICE WAVEFORM BAR (for hands-free map voice destination search)
+        AnimatedVisibility(
+            visible = navVoiceActive,
+            enter = slideInVertically(
+                initialOffsetY = { it + 24 },
+                animationSpec = CieloMotion.expressiveSpring(),
+            ) + fadeIn(),
+            exit = slideOutVertically(
+                targetOffsetY = { it + 24 },
+                animationSpec = CieloMotion.snappySpring(),
+            ) + fadeOut(),
+            modifier = if (isWideLayout) {
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = (railWidthDp + 30).dp, bottom = 14.dp, end = 16.dp)
+            } else {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 12.dp,
+                        end = 12.dp,
+                        bottom = (dockHeightDp + 16).dp,
+                    )
+            },
+        ) {
+            CieloEdgeVoiceBar(
+                phase = navVoicePhase,
+                micLevel = navVoiceMicLevel,
+                tokens = tokens,
+                compact = compact,
+                onFinishEarly = onFinishNavVoice,
+                onCancel = onCancelNavVoice,
+            )
+        }
+    }
+}
+
+/**
+ * Floating Material 3 Expressive Taskbar / Rail anchored cleanly along the driver's edge over
+ * the edge-to-edge 3D map. Strictly exposes only Maps, Media, Messaging, and context-aware Voice.
+ */
+@Composable
+internal fun CieloFloatingRail(
+    vertical: Boolean,
+    openWindow: CieloOverlayWindow,
+    deckVisible: Boolean,
+    isPlaying: Boolean,
+    unreadCount: Int,
+    voiceListening: Boolean,
+    voiceModeIsReply: Boolean,
+    tokens: CieloTokens,
+    compact: Boolean,
+    onMapsClick: () -> Unit,
+    onMediaClick: () -> Unit,
+    onMessagesClick: () -> Unit,
+    onVoiceClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val railBg by animateColorAsState(
+        targetValue = tokens.railSurface,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloRailBg",
+    )
+    val railShape = RoundedCornerShape(CieloShape.RailRadius)
+    val itemMod = Modifier
+        .shadow(
+            elevation = 18.dp,
+            shape = railShape,
+            ambientColor = tokens.shadowAmbient,
+            spotColor = tokens.shadowAmbient,
+        )
+        .clip(railShape)
+        .background(railBg)
+        .border(1.dp, tokens.outline, railShape)
+        .padding(if (compact) 6.dp else 8.dp)
+
+    if (vertical) {
+        Column(
+            modifier = modifier.then(itemMod),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            CieloRailButton(
+                icon = CarIcons.Navigation,
+                contentDescription = if (openWindow != CieloOverlayWindow.NONE) "Maps" else if (deckVisible) "Full-screen Map" else "Show Cards",
+                selected = openWindow == CieloOverlayWindow.NONE,
+                tokens = tokens,
+                compact = compact,
+                onClick = onMapsClick,
+            )
+            CieloRailButton(
+                icon = CarIcons.MusicNote,
+                contentDescription = "Media",
+                selected = openWindow == CieloOverlayWindow.MEDIA,
+                showPlayingDot = isPlaying,
+                tokens = tokens,
+                compact = compact,
+                onClick = onMediaClick,
+            )
+            CieloRailButton(
+                icon = CarIcons.Chat,
+                contentDescription = "Messages",
+                selected = openWindow == CieloOverlayWindow.MESSAGING,
+                badgeCount = unreadCount,
+                tokens = tokens,
+                compact = compact,
+                onClick = onMessagesClick,
+            )
+            Box(
+                modifier = Modifier
+                    .width(28.dp)
+                    .height(1.dp)
+                    .background(tokens.outlineSubtle),
+            )
+            CieloRailButton(
+                icon = CarIcons.Mic,
+                contentDescription = if (voiceModeIsReply) "Voice reply to message" else "Voice destination search",
+                selected = voiceListening,
+                isVoiceAction = true,
+                voiceReplyHint = voiceModeIsReply,
+                tokens = tokens,
+                compact = compact,
+                onClick = onVoiceClick,
+            )
+        }
+    } else {
+        Row(
+            modifier = modifier.then(itemMod),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CieloRailButton(
+                icon = CarIcons.Navigation,
+                contentDescription = "Maps",
+                selected = openWindow == CieloOverlayWindow.NONE,
+                tokens = tokens,
+                compact = compact,
+                onClick = onMapsClick,
+            )
+            CieloRailButton(
+                icon = CarIcons.MusicNote,
+                contentDescription = "Media",
+                selected = openWindow == CieloOverlayWindow.MEDIA,
+                showPlayingDot = isPlaying,
+                tokens = tokens,
+                compact = compact,
+                onClick = onMediaClick,
+            )
+            CieloRailButton(
+                icon = CarIcons.Chat,
+                contentDescription = "Messages",
+                selected = openWindow == CieloOverlayWindow.MESSAGING,
+                badgeCount = unreadCount,
+                tokens = tokens,
+                compact = compact,
+                onClick = onMessagesClick,
+            )
+            Box(
+                modifier = Modifier
+                    .height(26.dp)
+                    .width(1.dp)
+                    .background(tokens.outlineSubtle),
+            )
+            CieloRailButton(
+                icon = CarIcons.Mic,
+                contentDescription = if (voiceModeIsReply) "Voice reply" else "Voice destination",
+                selected = voiceListening,
+                isVoiceAction = true,
+                voiceReplyHint = voiceModeIsReply,
+                tokens = tokens,
+                compact = compact,
+                onClick = onVoiceClick,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CieloRailButton(
+    icon: ImageVector,
+    contentDescription: String,
+    selected: Boolean,
+    tokens: CieloTokens,
+    compact: Boolean,
+    showPlayingDot: Boolean = false,
+    badgeCount: Int = 0,
+    isVoiceAction: Boolean = false,
+    voiceReplyHint: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val bg by animateColorAsState(
+        targetValue = when {
+            isVoiceAction && selected -> Color(0xFFEF4444)
+            selected -> tokens.primaryContainer
+            isVoiceAction -> tokens.tonalContainer.copy(alpha = 0.65f)
+            else -> Color.Transparent
+        },
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloRailBtnBg",
+    )
+    val iconTint by animateColorAsState(
+        targetValue = when {
+            isVoiceAction && selected -> Color.White
+            selected -> tokens.onPrimaryContainer
+            isVoiceAction -> tokens.primary
+            else -> tokens.textSecondary
+        },
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloRailBtnTint",
+    )
+    val corner by animateDpAsState(
+        targetValue = if (selected) 16.dp else 26.dp,
+        animationSpec = CieloMotion.expressiveSpring(),
+        label = "cieloRailBtnCorner",
+    )
+    val btnSize = if (compact) CieloTouch.StandardTarget else CieloTouch.PrimaryTarget
+
+    Box(
+        modifier = Modifier
+            .size(btnSize)
+            .clip(RoundedCornerShape(corner))
+            .background(bg)
+            .cieloTactileClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (isVoiceAction && !selected) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = iconTint,
+                    modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+                )
+                Text(
+                    text = if (voiceReplyHint) "MSG" else "NAV",
+                    color = tokens.primary,
+                    fontSize = 8.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    lineHeight = 9.sp,
+                )
+            }
+        } else {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = iconTint,
+                modifier = Modifier.size(if (compact) 22.dp else 24.dp),
+            )
+        }
+
+        if (showPlayingDot) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(7.dp)
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(tokens.playingGreen)
+                    .border(1.dp, tokens.railSurface, CircleShape),
+            )
+        }
+
+        if (badgeCount > 0) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(3.dp)
+                    .clip(CircleShape)
+                    .background(tokens.messageBadgeBg)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (badgeCount > 9) "9+" else "$badgeCount",
+                    color = tokens.messageBadgeText,
+                    style = TextStyle(
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Full-height harmonized right dashboard column for wide/landscape car displays (matching
+ * CarPlay Dashboard & Android Auto Cielo spatial composition with zero right-side empty hole):
+ * - Top card (`55%` height): Hero Media card with artwork glow, seekbar, transport, and integrated hide trigger
+ * - Bottom card (`45%` height): Live Messages triage card always glanceable with zero extra taps
+ * - Live 1:1 horizontal swipe-right gesture anywhere on the column collapses both cards into [CieloEdgePeekPill].
+ */
+@Composable
+internal fun CieloWideDashboardColumn(
+    nowPlaying: CarMediaHub.PlaybackSnapshot?,
+    activeSessions: List<CarMediaHub.PlaybackSnapshot>,
+    mediaActionStatus: String?,
+    threads: List<ConversationThread>,
+    speakingThreadKey: String?,
+    listenerEnabled: Boolean,
+    speechStatus: GeminiNanoSpeechEngine.EngineStatus,
+    tokens: CieloTokens,
+    compact: Boolean,
+    onHideColumn: () -> Unit,
+    onOpenMediaWindow: () -> Unit,
+    onOpenMessagingWindow: (ConversationThread?) -> Unit,
+    onToggleReadThread: (ConversationThread) -> Unit,
+    onVoiceReplyThread: (ConversationThread) -> Unit,
+    onMarkRead: (ConversationThread) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var dragX by remember { mutableFloatStateOf(0f) }
+    val animatedDragX by animateFloatAsState(
+        targetValue = dragX,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloWideColumnDragX",
+    )
+
+    Column(
+        modifier = modifier
+            .graphicsLayer {
+                translationX = animatedDragX.coerceAtLeast(0f)
+                alpha = (1f - (animatedDragX / 260f).coerceIn(0f, 0.55f))
+            }
+            .pointerInput(Unit) {
+                var totalDx = 0f
+                var totalDy = 0f
+                detectDragGestures(
+                    onDragStart = {
+                        totalDx = 0f
+                        totalDy = 0f
+                        dragX = 0f
+                    },
+                    onDrag = { _, dragAmount ->
+                        totalDx += dragAmount.x
+                        totalDy += dragAmount.y
+                        if (abs(totalDx) > abs(totalDy) * 1.15f) {
+                            dragX = totalDx.coerceIn(0f, 200f)
+                        }
+                    },
+                    onDragCancel = { dragX = 0f },
+                    onDragEnd = {
+                        if (totalDx > 80f && abs(totalDx) > abs(totalDy) * 1.2f) {
+                            onHideColumn()
+                        }
+                        dragX = 0f
+                    },
+                )
+            },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        CieloMediaCard(
+            nowPlaying = nowPlaying,
+            activeSessions = activeSessions,
+            actionStatus = mediaActionStatus,
+            tokens = tokens,
+            compact = compact,
+            fillHeight = true,
+            onTogglePlayPause = { CarMediaHub.togglePlayPause() },
+            onSkipPrevious = { CarMediaHub.skipPrevious() },
+            onSkipNext = { CarMediaHub.skipNext() },
+            onCycleSession = { CarMediaHub.cycleSession(it) },
+            onOpenMediaWindow = onOpenMediaWindow,
+            onCollapseColumn = onHideColumn,
+            modifier = Modifier
+                .weight(0.55f)
+                .fillMaxWidth(),
+        )
+
+        CieloMessagesCard(
+            threads = threads,
+            speakingThreadKey = speakingThreadKey,
+            listenerEnabled = listenerEnabled,
+            speechStatus = speechStatus,
+            tokens = tokens,
+            compact = compact,
+            fillHeight = true,
+            onToggleReadThread = onToggleReadThread,
+            onVoiceReplyThread = onVoiceReplyThread,
+            onMarkRead = onMarkRead,
+            onOpenMessagingWindow = onOpenMessagingWindow,
+            modifier = Modifier
+                .weight(0.45f)
+                .fillMaxWidth(),
+        )
+    }
+}
+
+/**
+ * Cielo's vertically swipeable floating dashboard card deck (used on narrow/portrait screens) with
+ * **live 1:1 finger tracking**:
+ * - Drag up/down (with rubber-band feel) to flip between Media and Messages cards.
+ * - Drag outward toward the screen edge (or tap the car-safe hide button) to collapse into
+ *   [CieloEdgePeekPill] for full-screen edge-to-edge navigation.
+ */
+@Composable
+internal fun CieloSwipeableCardDeck(
+    activeCard: CieloDeckCard,
+    isWideLayout: Boolean,
+    nowPlaying: CarMediaHub.PlaybackSnapshot?,
+    activeSessions: List<CarMediaHub.PlaybackSnapshot>,
+    mediaActionStatus: String?,
+    threads: List<ConversationThread>,
+    speakingThreadKey: String?,
+    listenerEnabled: Boolean,
+    speechStatus: GeminiNanoSpeechEngine.EngineStatus,
+    tokens: CieloTokens,
+    compact: Boolean,
+    onSwitchCard: (CieloDeckCard) -> Unit,
+    onHideDeck: () -> Unit,
+    onOpenMediaWindow: () -> Unit,
+    onOpenMessagingWindow: (ConversationThread?) -> Unit,
+    onToggleReadThread: (ConversationThread) -> Unit,
+    onVoiceReplyThread: (ConversationThread) -> Unit,
+    onMarkRead: (ConversationThread) -> Unit,
+) {
+    var dragX by remember { mutableFloatStateOf(0f) }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    val animatedDragX by animateFloatAsState(
+        targetValue = dragX,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloDeckDragX",
+    )
+    val animatedDragY by animateFloatAsState(
+        targetValue = dragY,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloDeckDragY",
+    )
+
+    Column(
+        modifier = Modifier
+            .graphicsLayer {
+                translationX = animatedDragX
+                translationY = animatedDragY * 0.45f
+                alpha = if (isWideLayout && animatedDragX > 0f) {
+                    (1f - (animatedDragX / 240f).coerceIn(0f, 0.55f))
+                } else {
+                    1f
+                }
+            }
+            .pointerInput(activeCard, isWideLayout) {
+                var totalDx = 0f
+                var totalDy = 0f
+                detectDragGestures(
+                    onDragStart = {
+                        totalDx = 0f
+                        totalDy = 0f
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDrag = { _, dragAmount ->
+                        totalDx += dragAmount.x
+                        totalDy += dragAmount.y
+                        if (isWideLayout && abs(totalDx) > abs(totalDy) * 1.15f) {
+                            dragX = totalDx.coerceIn(-20f, 180f)
+                            dragY = 0f
+                        } else {
+                            dragY = totalDy.coerceIn(-96f, 96f)
+                            dragX = 0f
+                        }
+                    },
+                    onDragCancel = {
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                    onDragEnd = {
+                        if (isWideLayout && totalDx > 74f && abs(totalDx) > abs(totalDy) * 1.2f) {
+                            onHideDeck()
+                        } else if (abs(totalDy) > 52f && abs(totalDy) > abs(totalDx)) {
+                            val next = if (activeCard == CieloDeckCard.MEDIA) {
+                                CieloDeckCard.MESSAGING
+                            } else {
+                                CieloDeckCard.MEDIA
+                            }
+                            onSwitchCard(next)
+                        }
+                        dragX = 0f
+                        dragY = 0f
+                    },
+                )
+            },
+        verticalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+        horizontalAlignment = Alignment.End,
+    ) {
+        // Car-safe Cielo floating deck pill bar (all targets >= 44dp height)
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(tokens.railSurface)
+                .border(1.dp, tokens.outline, CircleShape)
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            CieloDeckTabChip(
+                label = "Media",
+                selected = activeCard == CieloDeckCard.MEDIA,
+                dotColor = if (nowPlaying?.isPlaying == true) tokens.playingGreen else null,
+                tokens = tokens,
+                onClick = { onSwitchCard(CieloDeckCard.MEDIA) },
+            )
+            CieloDeckTabChip(
+                label = if (threads.isEmpty()) "Messages" else "Msgs (${threads.size})",
+                selected = activeCard == CieloDeckCard.MESSAGING,
+                dotColor = if (threads.isNotEmpty()) tokens.messageBadgeBg else null,
+                tokens = tokens,
+                onClick = { onSwitchCard(CieloDeckCard.MESSAGING) },
+            )
+            Box(
+                modifier = Modifier
+                    .size(CieloTouch.CompactTarget)
+                    .clip(CircleShape)
+                    .background(tokens.tonalContainer)
+                    .cieloTactileClickable(onClick = onHideDeck),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = if (isWideLayout) CarIcons.ChevronRight else CarIcons.Close,
+                    contentDescription = "Hide card for full-screen map",
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        AnimatedContent(
+            targetState = activeCard,
+            transitionSpec = {
+                val direction = if (targetState == CieloDeckCard.MESSAGING) 1 else -1
+                (slideInVertically(
+                    initialOffsetY = { direction * (it / 3) },
+                    animationSpec = CieloMotion.expressiveSpring(),
+                ) + fadeIn(animationSpec = tween(180))) togetherWith
+                    (slideOutVertically(
+                        targetOffsetY = { -direction * (it / 3) },
+                        animationSpec = CieloMotion.snappySpring(),
+                    ) + fadeOut(animationSpec = tween(140)))
+            },
+            label = "cieloDeckFlip",
+        ) { card ->
+            when (card) {
+                CieloDeckCard.MEDIA -> CieloMediaCard(
+                    nowPlaying = nowPlaying,
+                    activeSessions = activeSessions,
+                    actionStatus = mediaActionStatus,
+                    tokens = tokens,
+                    compact = compact,
+                    onTogglePlayPause = { CarMediaHub.togglePlayPause() },
+                    onSkipPrevious = { CarMediaHub.skipPrevious() },
+                    onSkipNext = { CarMediaHub.skipNext() },
+                    onCycleSession = { CarMediaHub.cycleSession(it) },
+                    onOpenMediaWindow = onOpenMediaWindow,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                CieloDeckCard.MESSAGING -> CieloMessagesCard(
+                    threads = threads,
+                    speakingThreadKey = speakingThreadKey,
+                    listenerEnabled = listenerEnabled,
+                    speechStatus = speechStatus,
+                    tokens = tokens,
+                    compact = compact,
+                    onToggleReadThread = onToggleReadThread,
+                    onVoiceReplyThread = onVoiceReplyThread,
+                    onMarkRead = onMarkRead,
+                    onOpenMessagingWindow = onOpenMessagingWindow,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CieloDeckTabChip(
+    label: String,
+    selected: Boolean,
+    dotColor: Color?,
+    tokens: CieloTokens,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .defaultMinSize(minHeight = CieloTouch.CompactTarget)
+            .clip(CircleShape)
+            .background(if (selected) tokens.primaryContainer else Color.Transparent)
+            .cieloTactileClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        if (dotColor != null) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dotColor),
+            )
+        }
+        Text(
+            text = label,
+            color = if (selected) tokens.onPrimaryContainer else tokens.textSecondary,
+            style = TextStyle(
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                fontFeatureSettings = "tnum",
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Compact edge peek handle shown when the driver swipes the floating Cielo card deck away for
+ * unobstructed full-screen 3D navigation. Tap or pull left with live 1:1 drag follow-through.
+ */
+@Composable
+internal fun CieloEdgePeekPill(
+    isPlaying: Boolean,
+    unreadCount: Int,
+    tokens: CieloTokens,
+    onExpand: () -> Unit,
+) {
+    var pullX by remember { mutableFloatStateOf(0f) }
+    val animatedPull by animateFloatAsState(
+        targetValue = pullX,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloPeekPull",
+    )
+    val shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 10.dp, bottomEnd = 10.dp)
+    Column(
+        modifier = Modifier
+            .defaultMinSize(minWidth = CieloTouch.CompactTarget, minHeight = 76.dp)
+            .graphicsLayer { translationX = animatedPull }
+            .shadow(14.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
+            .clip(shape)
+            .background(tokens.railSurface)
+            .border(1.dp, tokens.outline, shape)
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDragStart = { pullX = 0f },
+                    onDrag = { _, amt -> pullX = (pullX + amt.x).coerceIn(-64f, 8f) },
+                    onDragCancel = { pullX = 0f },
+                    onDragEnd = {
+                        if (pullX < -28f) onExpand()
+                        pullX = 0f
+                    },
+                )
+            }
+            .cieloTactileClickable(onClick = onExpand)
+            .padding(horizontal = 10.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = CarIcons.ChevronLeft,
+            contentDescription = "Show Media & Messages card",
+            tint = tokens.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        if (isPlaying) {
+            CieloPlayingEqualizer(color = tokens.playingGreen)
+        }
+        if (unreadCount > 0) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(tokens.messageBadgeBg)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = if (unreadCount > 9) "9+" else "$unreadCount",
+                    color = tokens.messageBadgeText,
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Cielo's redesigned edge-pinned voice waveform pill: sits cleanly along the navigation rail
+ * edge instead of obscuring the center of the 3D map while listening/polishing a destination.
+ */
+@Composable
+internal fun CieloEdgeVoiceBar(
+    phase: NavVoicePhase,
+    micLevel: Float,
+    tokens: CieloTokens,
+    compact: Boolean,
+    onFinishEarly: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val infinite = rememberInfiniteTransition(label = "cieloVoiceWave")
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "wavePhase",
+    )
+
+    val glowBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFF4285F4),
+            Color(0xFF9B72CB),
+            Color(0xFFD96570),
+            tokens.primary,
+        ),
+    )
+    val shape = RoundedCornerShape(24.dp)
+
+    Row(
+        modifier = Modifier
+            .widthIn(max = 480.dp)
+            .shadow(18.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
+            .clip(shape)
+            .background(tokens.cardSurfaceElevated)
+            .border(1.75.dp, glowBrush, shape)
+            .padding(horizontal = if (compact) 12.dp else 16.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Animated expressive 4-bar waveform
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val baseLevel = if (phase is NavVoicePhase.Streaming) micLevel.coerceIn(0.2f, 1f) else 0.55f
+            repeat(4) { i ->
+                val wave = ((sin(wavePhase + i * 1.1f) + 1f) * 0.5f)
+                val barHeight = (6f + (18f * baseLevel * (0.45f + 0.55f * wave))).dp
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(barHeight)
+                        .clip(CircleShape)
+                        .background(if (i % 2 == 0) tokens.primary else Color(0xFF9B72CB)),
+                )
+            }
+        }
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = when (phase) {
+                    is NavVoicePhase.Streaming -> if (phase.liveText.isNotBlank()) "“${phase.liveText}”" else "Speak destination…"
+                    is NavVoicePhase.Polishing -> "Routing “${phase.rawText}”…"
+                    is NavVoicePhase.Routed -> "Navigating to “${phase.query}”"
+                    is NavVoicePhase.Error -> phase.message
+                    NavVoicePhase.Idle -> ""
+                },
+                color = tokens.textPrimary,
+                fontSize = if (compact) 13.sp else 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val sub = when (phase) {
+                is NavVoicePhase.Streaming -> "Maps Voice • ${phase.sourceLabel} • ${phase.modeLabel}"
+                is NavVoicePhase.Polishing -> "Gemini Nano on-device cleanup"
+                is NavVoicePhase.Routed -> "Route preview ready"
+                is NavVoicePhase.Error -> "Voice destination search"
+                NavVoicePhase.Idle -> ""
+            }
+            if (sub.isNotEmpty()) {
+                Text(
+                    text = sub,
+                    color = tokens.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (phase is NavVoicePhase.Streaming) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minHeight = CieloTouch.CompactTarget)
+                    .clip(CircleShape)
+                    .background(tokens.primary)
+                    .cieloTactileClickable(onClick = onFinishEarly)
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Go",
+                    color = tokens.onPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        if (phase is NavVoicePhase.Streaming || phase is NavVoicePhase.Error) {
+            Box(
+                modifier = Modifier
+                    .size(CieloTouch.CompactTarget)
+                    .clip(CircleShape)
+                    .background(tokens.tonalContainer)
+                    .cieloTactileClickable(onClick = onCancel),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = CarIcons.Close,
+                    contentDescription = "Cancel voice",
+                    tint = tokens.textSecondary,
+                    modifier = Modifier.size(17.dp),
+                )
+            }
+        }
+    }
+}
