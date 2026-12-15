@@ -190,12 +190,15 @@ internal fun CieloMessageHeadsUpBanner(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
                     )
                     Text(
                         text = thread.channel.label,
                         color = channelAccent,
                         fontSize = CieloType.Meta,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                     val rel = formatRelativeTime(thread.lastTimeMs)
                     if (rel.isNotEmpty()) {
@@ -207,6 +210,8 @@ internal fun CieloMessageHeadsUpBanner(
                                 fontWeight = FontWeight.SemiBold,
                                 fontFeatureSettings = "tnum",
                             ),
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -215,9 +220,10 @@ internal fun CieloMessageHeadsUpBanner(
                     Text(
                         text = "$prefix${latest.text}",
                         color = tokens.textSecondary,
-                        fontSize = if (compact) CieloType.BodyCompact else CieloType.Action,
+                        fontSize = if (compact) CieloType.Label else CieloType.BodyCompact,
+                        lineHeight = if (compact) 20.sp else 22.sp,
                         fontWeight = FontWeight.Medium,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -230,24 +236,25 @@ internal fun CieloMessageHeadsUpBanner(
                     .clip(CircleShape)
                     .background(if (isSpeakingThisThread) tokens.primaryContainer else tokens.tonalContainer)
                     .cieloTactileClickable(onClick = onToggleListen)
-                    .padding(horizontal = if (isSpeakingThisThread) 16.dp else 14.dp),
+                    .padding(horizontal = if (isSpeakingThisThread) 14.dp else 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
             ) {
                 if (isSpeakingThisThread) {
                     CieloPlayingEqualizer(color = tokens.onPrimaryContainer)
                     Text(
                         text = "Stop",
                         color = tokens.onPrimaryContainer,
-                        fontSize = CieloType.Action,
+                        fontSize = CieloType.ActionCompact,
                         fontWeight = FontWeight.Bold,
+                        maxLines = 1,
                     )
                 } else {
                     Icon(
                         imageVector = CarIcons.VolumeUp,
                         contentDescription = "Read aloud",
                         tint = tokens.primary,
-                        modifier = Modifier.size(26.dp),
+                        modifier = Modifier.size(25.dp),
                     )
                 }
             }
@@ -259,20 +266,20 @@ internal fun CieloMessageHeadsUpBanner(
                         .clip(CircleShape)
                         .background(tokens.primary)
                         .cieloTactileClickable(onClick = onVoiceReply)
-                        .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = 10.dp),
+                        .padding(horizontal = if (compact) 12.dp else 15.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Icon(
                         imageVector = CarIcons.Mic,
                         contentDescription = "Voice reply",
                         tint = tokens.onPrimary,
-                        modifier = Modifier.size(23.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                     Text(
                         text = "Reply",
                         color = tokens.onPrimary,
-                        fontSize = CieloType.Action,
+                        fontSize = CieloType.ActionCompact,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
@@ -794,7 +801,7 @@ internal fun CieloMessagingWindow(
                     .weight(1f)
                     .fillMaxHeight()
                     .padding(
-                        start = if (isWideLayout) 0.dp else 14.dp,
+                        start = if (isWideLayout) 6.dp else 14.dp,
                         end = if (compact) 12.dp else 16.dp,
                         top = if (compact) 10.dp else 14.dp,
                         bottom = if (compact) 12.dp else 16.dp,
@@ -869,6 +876,7 @@ internal fun CieloMessagingWindow(
                         }
                     }
 
+                    val accessibleGreen = if (tokens.isDark) tokens.playingGreen else Color(0xFF047857)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = openThread?.title ?: "Messages",
@@ -880,7 +888,7 @@ internal fun CieloMessagingWindow(
                             overflow = TextOverflow.Ellipsis,
                         )
                         val statusColor = feedbackBanner?.second ?: when (speechStatus.phase) {
-                            EnginePhase.READY -> tokens.playingGreen
+                            EnginePhase.READY -> accessibleGreen
                             EnginePhase.PREPARING, EnginePhase.UNCHECKED -> tokens.primary
                             EnginePhase.UNAVAILABLE -> Color(0xFFD97706)
                             EnginePhase.ERROR -> Color(0xFFDC2626)
@@ -935,7 +943,7 @@ internal fun CieloMessagingWindow(
                             Icon(
                                 imageVector = CarIcons.Check,
                                 contentDescription = "Mark done",
-                                tint = tokens.playingGreen,
+                                tint = accessibleGreen,
                                 modifier = Modifier.size(24.dp),
                             )
                         }
@@ -1280,6 +1288,7 @@ private fun CieloThreadReplyFooter(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 LazyRow(
+                    modifier = Modifier.cieloExcludeHorizontalSwipe("messaging_quick_replies", enabled = true),
                     horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                 ) {
                     items(CarMessageStore.QUICK_REPLIES) { reply ->
@@ -1338,7 +1347,7 @@ private fun CieloThreadReplyFooter(
                         label = "Finish",
                         icon = CarIcons.Check,
                         filled = true,
-                        accentColor = tokens.playingGreen,
+                        accentColor = if (tokens.isDark) tokens.playingGreen else Color(0xFF15803D),
                         tokens = tokens,
                         compact = true,
                         onClick = onFinishVoice,

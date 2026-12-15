@@ -1201,13 +1201,23 @@ internal fun CieloFloatingRail(
                     .height(1.dp)
                     .background(tokens.outlineSubtle),
             )
+            val railVoiceBadge = when {
+                voiceModeIsReply -> "MSG"
+                openWindow == CieloOverlayWindow.MEDIA -> "MUS"
+                else -> "ASK"
+            }
+            val railVoiceDesc = when {
+                voiceModeIsReply -> "Voice reply to message"
+                openWindow == CieloOverlayWindow.MEDIA -> "Voice music search"
+                else -> "Voice assistant for navigation, messages & music"
+            }
             CieloRailButton(
                 icon = CarIcons.Mic,
-                contentDescription = if (voiceModeIsReply) "Voice reply to message" else "Voice destination search",
+                contentDescription = railVoiceDesc,
                 selected = voiceListening,
                 verticalRail = true,
                 isVoiceAction = true,
-                voiceReplyHint = voiceModeIsReply,
+                voiceBadgeLabel = railVoiceBadge,
                 tokens = tokens,
                 compact = compact,
                 onClick = onVoiceClick,
@@ -1275,13 +1285,18 @@ internal fun CieloFloatingRail(
                     .width(1.dp)
                     .background(tokens.outlineSubtle),
             )
+            val dockVoiceBadge = when {
+                voiceModeIsReply -> "MSG"
+                openWindow == CieloOverlayWindow.MEDIA -> "MUS"
+                else -> "ASK"
+            }
             CieloRailButton(
                 icon = CarIcons.Mic,
-                contentDescription = if (voiceModeIsReply) "Voice reply" else "Voice destination",
+                contentDescription = if (voiceModeIsReply) "Voice reply" else "Voice assistant",
                 selected = voiceListening,
                 verticalRail = false,
                 isVoiceAction = true,
-                voiceReplyHint = voiceModeIsReply,
+                voiceBadgeLabel = dockVoiceBadge,
                 tokens = tokens,
                 compact = compact,
                 onClick = onVoiceClick,
@@ -1355,7 +1370,7 @@ private fun CieloRailButton(
     showPlayingDot: Boolean = false,
     badgeCount: Int = 0,
     isVoiceAction: Boolean = false,
-    voiceReplyHint: Boolean = false,
+    voiceBadgeLabel: String = "ASK",
     onClick: () -> Unit,
 ) {
     val bg by animateColorAsState(
@@ -1439,7 +1454,7 @@ private fun CieloRailButton(
                     modifier = Modifier.size(if (compact) 22.dp else 28.dp),
                 )
                 Text(
-                    text = if (voiceReplyHint) "MSG" else "NAV",
+                    text = voiceBadgeLabel,
                     color = tokens.primary,
                     fontSize = if (compact) 12.sp else CieloType.RailBadge,
                     fontWeight = FontWeight.ExtraBold,
@@ -2116,14 +2131,15 @@ internal fun CieloAssistantVoiceBar(
         label = "assistantWavePhase",
     )
 
+    val accessibleGreen = if (tokens.isDark) Color(0xFF22C55E) else Color(0xFF047857)
     val accentColor = when (phase) {
-        is AssistantPhase.ConfirmMessage -> if (phase.isWhatsApp) Color(0xFF22C55E) else tokens.primary
+        is AssistantPhase.ConfirmMessage -> if (phase.isWhatsApp) accessibleGreen else tokens.primary
         is AssistantPhase.Completed -> when (phase.category) {
             ResultCategory.NAVIGATION -> tokens.primary
-            ResultCategory.MUSIC -> tokens.playingGreen
-            ResultCategory.MESSAGING -> Color(0xFF22C55E)
+            ResultCategory.MUSIC -> if (tokens.isDark) tokens.playingGreen else Color(0xFF047857)
+            ResultCategory.MESSAGING -> accessibleGreen
         }
-        is AssistantPhase.Error -> Color(0xFFF59E0B)
+        is AssistantPhase.Error -> if (tokens.isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
         else -> Color(0xFF9B72CB)
     }
 
@@ -2136,10 +2152,20 @@ internal fun CieloAssistantVoiceBar(
         ),
     )
     val shape = RoundedCornerShape(28.dp)
+    var dragY by remember(phase) { mutableFloatStateOf(0f) }
+    val animatedDragY by animateFloatAsState(
+        targetValue = dragY,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloAssistantDragY",
+    )
 
     Row(
         modifier = Modifier
             .widthIn(max = 640.dp)
+            .graphicsLayer {
+                translationY = animatedDragY.coerceAtLeast(0f)
+                alpha = (1f - (animatedDragY / 140f).coerceIn(0f, 0.70f))
+            }
             .cieloStainedGlass(
                 shape = shape,
                 baseColor = tokens.cardSurfaceElevated,
@@ -2151,6 +2177,21 @@ internal fun CieloAssistantVoiceBar(
                 elevation = 18.dp,
             )
             .border(1.75.dp, glowBrush, shape)
+            .cieloSwipeInterceptor(
+                key1 = phase,
+                allowHorizontal = false,
+                allowVertical = true,
+                verticalDirection = +1,
+                onDragStart = { dragY = 0f },
+                onVerticalDrag = { _, totalY ->
+                    dragY = totalY.coerceIn(0f, 140f)
+                },
+                onVerticalDragEnd = { totalY ->
+                    if (totalY > 44f) onCancel()
+                    dragY = 0f
+                },
+                onDragCancel = { dragY = 0f },
+            )
             .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2181,7 +2222,7 @@ internal fun CieloAssistantVoiceBar(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.22f)),
+                        .background(accentColor.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -2203,7 +2244,7 @@ internal fun CieloAssistantVoiceBar(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.22f)),
+                        .background(accentColor.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -2220,7 +2261,7 @@ internal fun CieloAssistantVoiceBar(
                     modifier = Modifier
                         .size(40.dp)
                         .clip(CircleShape)
-                        .background(accentColor.copy(alpha = 0.22f)),
+                        .background(accentColor.copy(alpha = 0.18f)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -2247,7 +2288,15 @@ internal fun CieloAssistantVoiceBar(
             val secondaryText = when (phase) {
                 is AssistantPhase.Listening -> "Voice Assistant • ${phase.sourceLabel} • ${phase.modeLabel}"
                 is AssistantPhase.Thinking -> phase.backendLabel
-                is AssistantPhase.ConfirmMessage -> "Send ${phase.channelLabel} to ${phase.recipientName} • ${phase.recipientDetail}"
+                is AssistantPhase.ConfirmMessage -> {
+                    if (phase.recipientDetail.isNotBlank() &&
+                        !phase.recipientDetail.equals(phase.channelLabel, ignoreCase = true)
+                    ) {
+                        "Send ${phase.channelLabel} to ${phase.recipientName} • ${phase.recipientDetail}"
+                    } else {
+                        "Send ${phase.channelLabel} to ${phase.recipientName}"
+                    }
+                }
                 is AssistantPhase.Completed -> phase.subtitle
                 is AssistantPhase.Error -> phase.detail
                 AssistantPhase.Idle -> ""
@@ -2292,11 +2341,13 @@ internal fun CieloAssistantVoiceBar(
         }
 
         if (phase is AssistantPhase.ConfirmMessage) {
+            val sendBg = if (phase.isWhatsApp) Color(0xFF15803D) else tokens.primary
+            val sendFg = if (phase.isWhatsApp) Color.White else tokens.onPrimary
             Row(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 92.dp, minHeight = CieloTouch.CompactTarget)
+                    .defaultMinSize(minWidth = 96.dp, minHeight = CieloTouch.CompactTarget)
                     .clip(CircleShape)
-                    .background(accentColor)
+                    .background(sendBg)
                     .cieloTactileClickable(onClick = onConfirmSend)
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2305,12 +2356,12 @@ internal fun CieloAssistantVoiceBar(
                 Icon(
                     imageVector = CarIcons.Send,
                     contentDescription = "Send message",
-                    tint = Color.White,
+                    tint = sendFg,
                     modifier = Modifier.size(18.dp),
                 )
                 Text(
                     text = "Send",
-                    color = Color.White,
+                    color = sendFg,
                     fontSize = CieloType.Action,
                     fontWeight = FontWeight.Bold,
                 )

@@ -571,4 +571,26 @@ class MediaAndWebAppTest {
         val s15 = SpotifyRemoteBridge.nextPodcastSpeed(1.2f)
         assertEquals(1.5f, SpotifyRemoteBridge.speedToFloat(s15), 0.01f)
     }
+
+    @Test
+    fun classifiesAndFiltersSpotifySearchItems() {
+        val items = listOf(
+            CarMediaHub.BrowseItem("spotify:track:t1", "Instant Crush", "Song • Daft Punk", false, true, canQueue = true),
+            CarMediaHub.BrowseItem("web:album:a1", "Random Access Memories", "Album • Daft Punk", true, true),
+            CarMediaHub.BrowseItem("web:playlist:p1", "This Is Daft Punk", "Playlist • Spotify", true, true),
+            CarMediaHub.BrowseItem("web:show:s1", "Electronic Pioneers", "Podcast • Synth FM", true, true),
+            CarMediaHub.BrowseItem("spotify:episode:e1", "The Discovery Era", "Episode • 42 min", false, true, canQueue = true),
+        )
+        assertEquals(com.carclock.auto.ui.CieloSpotifySearchFilter.SONGS, com.carclock.auto.ui.classifySpotifySearchItem(items[0]))
+        assertEquals(com.carclock.auto.ui.CieloSpotifySearchFilter.ALBUMS, com.carclock.auto.ui.classifySpotifySearchItem(items[1]))
+        assertEquals(com.carclock.auto.ui.CieloSpotifySearchFilter.PLAYLISTS, com.carclock.auto.ui.classifySpotifySearchItem(items[2]))
+        assertEquals(com.carclock.auto.ui.CieloSpotifySearchFilter.PODCASTS, com.carclock.auto.ui.classifySpotifySearchItem(items[3]))
+        assertEquals(com.carclock.auto.ui.CieloSpotifySearchFilter.PODCASTS, com.carclock.auto.ui.classifySpotifySearchItem(items[4]))
+
+        assertEquals(5, com.carclock.auto.ui.filterSpotifySearchItems(items, com.carclock.auto.ui.CieloSpotifySearchFilter.ALL).size)
+        assertEquals(1, com.carclock.auto.ui.filterSpotifySearchItems(items, com.carclock.auto.ui.CieloSpotifySearchFilter.SONGS).size)
+        assertEquals(2, com.carclock.auto.ui.filterSpotifySearchItems(items, com.carclock.auto.ui.CieloSpotifySearchFilter.PODCASTS).size)
+        assertEquals(1, com.carclock.auto.ui.filterSpotifySearchItems(items, com.carclock.auto.ui.CieloSpotifySearchFilter.ALBUMS).size)
+        assertEquals(1, com.carclock.auto.ui.filterSpotifySearchItems(items, com.carclock.auto.ui.CieloSpotifySearchFilter.PLAYLISTS).size)
+    }
 }

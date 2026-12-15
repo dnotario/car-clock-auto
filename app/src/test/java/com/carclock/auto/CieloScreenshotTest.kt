@@ -12,6 +12,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,7 +32,9 @@ import com.carclock.auto.media.MediaAppDiscovery
 import com.carclock.auto.messaging.CarMessageStore.ChannelType
 import com.carclock.auto.messaging.CarMessageStore.ConversationThread
 import com.carclock.auto.messaging.CarMessageStore.MessageLine
+import com.carclock.auto.speech.CarVoiceAssistant
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
+import com.carclock.auto.ui.CieloAssistantVoiceBar
 import com.carclock.auto.ui.CieloDeckCard
 import com.carclock.auto.ui.CieloEdgeVoiceBar
 import com.carclock.auto.ui.CieloFloatingRail
@@ -1170,6 +1174,252 @@ class CieloScreenshotTest {
                         .width(590.dp)
                         .fillMaxHeight(),
                 )
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w480dp-h854dp-mdpi")
+    fun renderCielo14PortraitMediaDeck() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+
+        captureScene("cielo_14_portrait_media_deck.png") {
+            SceneFrame(mapBg = null, fallbackBg = Color(0xFF0A101E)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(start = 12.dp, end = 12.dp, bottom = 94.dp)
+                        .fillMaxWidth(),
+                ) {
+                    CieloSwipeableCardDeck(
+                        activeCard = CieloDeckCard.MEDIA,
+                        isWideLayout = false,
+                        nowPlaying = nowPlaying,
+                        activeSessions = sessions,
+                        mediaActionStatus = null,
+                        threads = threads,
+                        speakingThreadKey = null,
+                        listenerEnabled = true,
+                        speechStatus = speech,
+                        tokens = tokens,
+                        compact = true,
+                        onSwitchCard = {},
+                        onHideDeck = {},
+                        onOpenMediaWindow = {},
+                        onOpenMessagingWindow = {},
+                        onToggleReadThread = {},
+                        onVoiceReplyThread = {},
+                        onMarkRead = {},
+                        onOpenJumpTarget = {},
+                        onOpenContextTarget = {},
+                        onOpenQueue = {},
+                    )
+                }
+
+                CieloFloatingRail(
+                    vertical = false,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = true,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp, start = 12.dp, end = 12.dp)
+                        .height(74.dp),
+                )
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w987dp-h1024dp-mdpi")
+    fun renderCielo15SquareFoldableSearchFilters() {
+        val (sessions, threads, _) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val spotifyApp = MediaAppDiscovery.MediaAppEntry(
+            packageName = "com.spotify.music",
+            label = "Spotify",
+            hasActiveSession = true,
+            isPlaying = true,
+            isCarMedia = true,
+        )
+        val browserState = CarMediaHub.BrowserState(
+            app = spotifyApp,
+            stack = listOf(
+                CarMediaHub.BrowseNode("root", "Your Library"),
+                CarMediaHub.BrowseNode("web:search:daft punk", "Search: daft punk"),
+            ),
+            items = listOf(
+                CarMediaHub.BrowseItem("spotify:track:dp1", "Instant Crush", "Song • Daft Punk, Julian Casablancas", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:track:dp2", "Get Lucky", "Song • Daft Punk, Pharrell Williams", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("web:album:ram", "Random Access Memories", "Album • Daft Punk", isBrowsable = true, isPlayable = true),
+                CarMediaHub.BrowseItem("web:playlist:pldp", "This Is Daft Punk", "Playlist • Spotify", isBrowsable = true, isPlayable = true),
+                CarMediaHub.BrowseItem("web:show:synth", "Synthwave Pioneers Podcast", "Podcast • Retro FM", isBrowsable = true, isPlayable = true),
+            ),
+        )
+
+        captureScene("cielo_15_square_foldable_search_filters.png") {
+            SceneFrame(mapBg = null, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.MEDIA,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = true,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(76.dp),
+                )
+
+                CieloMediaWindow(
+                    apps = listOf(spotifyApp),
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    browserState = browserState,
+                    sessionAccessGranted = true,
+                    spotifyConfigured = true,
+                    actionStatus = null,
+                    isWideLayout = true,
+                    tokens = tokens,
+                    compact = true,
+                    onRefresh = {},
+                    onSelectApp = {},
+                    onSelectSession = {},
+                    onOpenFolder = {},
+                    onPlayItem = {},
+                    onNavigateUp = {},
+                    onCloseWindow = {},
+                    onStartVoiceSearch = {},
+                    onOpenKeyboardSearch = {},
+                    onOpenQueue = {},
+                    onOpenJumpTarget = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(490.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo16DayAssistantConfirmBar() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = false, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_day_deck.png")
+
+        captureScene("cielo_16_day_assistant_confirm_bar.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFFE5EDF5)) {
+                CieloMessageHeadsUpBanner(
+                    thread = threads.first(),
+                    isSpeakingThisThread = true,
+                    autoDismissDurationMs = 8_500L,
+                    tokens = tokens,
+                    compact = false,
+                    onToggleListen = {},
+                    onVoiceReply = {},
+                    onOpenThread = {},
+                    onDismiss = {},
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 14.dp, start = 120.dp, end = 464.dp),
+                )
+
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                CieloWideDashboardColumn(
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    mediaActionStatus = null,
+                    threads = threads,
+                    speakingThreadKey = null,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onMarkRead = {},
+                    onOpenJumpTarget = {},
+                    onOpenContextTarget = {},
+                    onOpenQueue = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(436.dp)
+                        .fillMaxHeight(),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(start = 120.dp, bottom = 14.dp, end = 464.dp),
+                ) {
+                    CieloAssistantVoiceBar(
+                        phase = CarVoiceAssistant.AssistantPhase.ConfirmMessage(
+                            recipientName = "Maya Lin",
+                            recipientDetail = "WhatsApp",
+                            channelLabel = "WhatsApp",
+                            isWhatsApp = true,
+                            threadKey = threads.first().key,
+                            phoneNumber = null,
+                            messageBody = "Be right there in 4 minutes, grabbing coffee!",
+                            backendLabel = "Gemini Nano",
+                        ),
+                        micLevel = 0f,
+                        tokens = tokens,
+                        compact = false,
+                        onFinishEarly = {},
+                        onConfirmSend = {},
+                        onCancel = {},
+                    )
+                }
             }
         }
     }
