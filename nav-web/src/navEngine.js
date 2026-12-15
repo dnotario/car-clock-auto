@@ -5,6 +5,11 @@ import {
   shortestAngleDiff,
   xzBearingRad,
 } from './geo.js';
+import {
+  SearchNetworkError,
+  searchAlongRouteCorridor,
+  searchPlacesNear,
+} from './placeSearch.js';
 
 /** Format an OSRM step into a clean automotive maneuver instruction */
 function formatStepInstruction(step) {
@@ -287,96 +292,67 @@ export class NavEngine {
     return { jumped: false };
   }
 
-  /** Search real places near current location using OpenStreetMap Nominatim (with rich offline POI fallback) */
-  async searchPlaces(query, category = null) {
+  /** Return the freshest WGS84 anchor for nearby search (prefers live GPS target if pending smoothing) */
+  getSearchAnchor() {
+    if (
+      this.driveMode === 'gps' &&
+      this.gpsTarget &&
+      Number.isFinite(this.gpsTarget.lat) &&
+      Number.isFinite(this.gpsTarget.lon)
+    ) {
+      return { lat: this.gpsTarget.lat, lon: this.gpsTarget.lon };
+    }
+    return { lat: this.lat, lon: this.lon };
+  }
+
+  /** Search real places near current location using bounded Nominatim + proximity-biased Photon (with offline fallback) */
+  async searchPlaces(query, category = null, options = {}) {
     const q = (query || '').trim();
     if (!q) return [];
-    const delta = 0.16;
-    const viewbox = [
-      (this.lon - delta).toFixed(5),
-      (this.lat + delta).toFixed(5),
-      (this.lon + delta).toFixed(5),
-      (this.lat - delta).toFixed(5),
-    ].join(',');
-
-    const url =
-      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=7` +
-      `&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent(q)}`;
-
+    const anchor = this.getSearchAnchor();
     try {
-      const res = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error(`Search failed (${res.status})`);
-      const items = await res.json();
-      return items.map((item) => {
-        const lat = parseFloat(item.lat);
-        const lon = parseFloat(item.lon);
-        const parts = (item.display_name || '').split(',').map((s) => s.trim());
-        return {
-          name: item.name || parts[0] || q,
-          subtitle: parts.slice(1, 3).join(', '),
-          category: category || item.type || 'place',
-          lat,
-          lon,
-          distMeters: haversineMeters(this.lat, this.lon, lat, lon),
-        };
+      const { items } = await searchPlacesNear(q, {
+        lat: anchor.lat,
+        lon: anchor.lon,
+        category,
+        limit: options.limit ?? 8,
+        signal: options.signal ?? null,
       });
-    } catch {
+      return items;
+    } catch (err) {
+      if (err?.name === 'AbortError') return [];
+      if (err instanceof SearchNetworkError) {
+        return this._offlinePlaceFallback(q, category);
+      }
       return this._offlinePlaceFallback(q, category);
     }
   }
 
   /** Search pit-stops bounded along the active remaining route corridor with real detour time estimates */
-  async searchAlongRoute(query, category = null) {
+  async searchAlongRoute(query, category = null, options = {}) {
     const q = (query || '').trim();
     if (!q || !this.route || this.route.points.length < 2) return [];
 
     const remPts = this.route.points.filter((p) => p.cumDist >= Math.max(0, this.routeProgressDist - 50));
     const samplePts = remPts.length >= 2 ? remPts : this.route.points;
-
-    let minLat = Infinity, maxLat = -Infinity, minLon = Infinity, maxLon = -Infinity;
-    for (const p of samplePts) {
-      if (p.lat < minLat) minLat = p.lat;
-      if (p.lat > maxLat) maxLat = p.lat;
-      if (p.lon < minLon) minLon = p.lon;
-      if (p.lon > maxLon) maxLon = p.lon;
-    }
-    const padLat = 0.012;
-    const padLon = 0.015;
-    const viewbox = [
-      (minLon - padLon).toFixed(5),
-      (maxLat + padLat).toFixed(5),
-      (maxLon + padLon).toFixed(5),
-      (minLat - padLat).toFixed(5),
-    ].join(',');
-
-    const url =
-      `https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=10&bounded=1` +
-      `&viewbox=${encodeURIComponent(viewbox)}&q=${encodeURIComponent(q)}`;
+    const anchor = this.getSearchAnchor();
 
     let rawItems = [];
     try {
-      const res = await fetch(url, { headers: { Accept: 'application/json' } });
-      if (!res.ok) throw new Error('Route corridor search failed');
-      const items = await res.json();
-      rawItems = items.map((item) => {
-        const lat = parseFloat(item.lat);
-        const lon = parseFloat(item.lon);
-        const parts = (item.display_name || '').split(',').map((s) => s.trim());
-        return {
-          name: item.name || parts[0] || q,
-          subtitle: parts.slice(1, 3).join(', '),
-          category: category || item.type || 'stop',
-          lat,
-          lon,
-        };
+      const { items } = await searchAlongRouteCorridor(q, {
+        routePoints: samplePts,
+        anchorLat: anchor.lat,
+        anchorLon: anchor.lon,
+        category,
+        signal: options.signal ?? null,
       });
-    } catch {
+      rawItems = items;
+    } catch (err) {
+      if (err?.name === 'AbortError') return [];
       rawItems = this._offlineAlongRouteFallback(q, category, samplePts);
     }
 
-    if (!rawItems.length) {
-      rawItems = this._offlineAlongRouteFallback(q, category, samplePts);
-    }
+    if (!rawItems.length) return [];
 
     const scored = rawItems.map((item) => {
       const xz = this.projection.latLonToXZ(item.lat, item.lon);
@@ -397,15 +373,19 @@ export class NavEngine {
         ...item,
         x: xz.x,
         z: xz.z,
-        distMeters: haversineMeters(this.lat, this.lon, item.lat, item.lon),
+        distMeters: haversineMeters(anchor.lat, anchor.lon, item.lat, item.lon),
         aheadMeters: Math.max(0, bestAlong - this.routeProgressDist),
+        offRouteMeters: bestDist,
         detourMeters,
         detourMins,
       };
     });
 
-    scored.sort((a, b) => (a.detourMeters * 2.5 + a.aheadMeters * 0.18) - (b.detourMeters * 2.5 + b.aheadMeters * 0.18));
-    return scored.slice(0, 6);
+    // Prefer genuine corridor stops (<= 5 km off-route) over distant corners of diagonal route bounding boxes
+    const tightStops = scored.filter((s) => s.offRouteMeters <= 5000);
+    const pool = tightStops.length > 0 ? tightStops : scored;
+    pool.sort((a, b) => (a.detourMeters * 2.5 + a.aheadMeters * 0.18) - (b.detourMeters * 2.5 + b.aheadMeters * 0.18));
+    return pool.slice(0, 6);
   }
 
   _offlinePlaceFallback(q, category) {
