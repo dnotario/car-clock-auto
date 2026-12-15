@@ -1188,7 +1188,6 @@ window.addEventListener('keyup', (e) => {
 // ---------- Apple / Google Maps Touch & Mouse Gestures (Pan, Pinch-Zoom, Rotate, Tilt, Double-Tap) ----------
 let isDragging = false;
 let dragMode = 'pan'; // 'pan' (1-finger / left-drag) | 'orbit' (right-drag / shift-drag)
-let dragMoved = 0;
 let lastPtrX = 0;
 let lastPtrY = 0;
 let lastMoveTs = 0;
@@ -1196,7 +1195,6 @@ const activePointers = new Map();
 let lastPinchDist = null;
 let lastPinchAngle = null;
 let lastPinchMid = null;
-let wasPinching = false;
 
 const raycaster = new THREE.Raycaster();
 const groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
@@ -1308,14 +1306,11 @@ renderer.domElement.addEventListener('pointerdown', (e) => {
     lastPinchDist = ps.dist;
     lastPinchAngle = ps.angle;
     lastPinchMid = { x: ps.midX, y: ps.midY };
-    wasPinching = true;
     isDragging = false;
     return;
   }
   isDragging = true;
   dragMode = e.button === 2 || e.shiftKey ? 'orbit' : 'pan';
-  dragMoved = 0;
-  wasPinching = false;
   lastPtrX = e.clientX;
   lastPtrY = e.clientY;
   lastMoveTs = performance.now();
@@ -1356,7 +1351,6 @@ window.addEventListener('pointermove', (e) => {
 
   const dx = e.clientX - lastPtrX;
   const dy = e.clientY - lastPtrY;
-  dragMoved += Math.hypot(dx, dy);
 
   if (dragMode === 'orbit') {
     userYawOffset -= dx * 0.0055;
@@ -1384,17 +1378,6 @@ function handlePointerEnd(e) {
   if (performance.now() - lastMoveTs > 90) {
     panVelX = 0;
     panVelZ = 0;
-  }
-
-  if (!wasPinching && dragMoved < 6 && e.target === renderer.domElement && uxState === 'explore') {
-    const hit = screenToGroundXZ(e.clientX, e.clientY);
-    if (hit) {
-      const dist = Math.hypot(hit.x - nav.x, hit.z - nav.z);
-      if (dist > 25 && dist < MAX_PAN_METERS) {
-        const { lat, lon } = projection.xzToLatLon(hit.x, hit.z);
-        previewRouteTo(lat, lon, 'Dropped Pin', `${lat.toFixed(4)}, ${lon.toFixed(4)}`);
-      }
-    }
   }
 }
 
