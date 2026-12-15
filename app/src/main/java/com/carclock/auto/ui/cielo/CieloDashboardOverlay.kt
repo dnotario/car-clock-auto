@@ -1420,31 +1420,22 @@ internal fun CieloWideDashboardColumn(
                 translationX = animatedDragX.coerceAtLeast(0f)
                 alpha = (1f - (animatedDragX / 260f).coerceIn(0f, 0.55f))
             }
-            .pointerInput(Unit) {
-                var totalDx = 0f
-                var totalDy = 0f
-                detectDragGestures(
-                    onDragStart = {
-                        totalDx = 0f
-                        totalDy = 0f
-                        dragX = 0f
-                    },
-                    onDrag = { _, dragAmount ->
-                        totalDx += dragAmount.x
-                        totalDy += dragAmount.y
-                        if (abs(totalDx) > abs(totalDy) * 1.15f) {
-                            dragX = totalDx.coerceIn(0f, 200f)
-                        }
-                    },
-                    onDragCancel = { dragX = 0f },
-                    onDragEnd = {
-                        if (totalDx > 80f && abs(totalDx) > abs(totalDy) * 1.2f) {
-                            onHideColumn()
-                        }
-                        dragX = 0f
-                    },
-                )
-            },
+            .cieloSwipeInterceptor(
+                allowHorizontal = true,
+                allowVertical = false,
+                horizontalDirection = +1,
+                onDragStart = { dragX = 0f },
+                onHorizontalDrag = { _, totalX ->
+                    dragX = totalX.coerceIn(0f, 220f)
+                },
+                onHorizontalDragEnd = { totalX ->
+                    if (totalX > 72f) {
+                        onHideColumn()
+                    }
+                    dragX = 0f
+                },
+                onDragCancel = { dragX = 0f },
+            ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         CieloMediaCard(
@@ -1538,47 +1529,48 @@ internal fun CieloSwipeableCardDeck(
                     1f
                 }
             }
-            .pointerInput(activeCard, isWideLayout) {
-                var totalDx = 0f
-                var totalDy = 0f
-                detectDragGestures(
-                    onDragStart = {
-                        totalDx = 0f
-                        totalDy = 0f
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDrag = { _, dragAmount ->
-                        totalDx += dragAmount.x
-                        totalDy += dragAmount.y
-                        if (isWideLayout && abs(totalDx) > abs(totalDy) * 1.15f) {
-                            dragX = totalDx.coerceIn(-20f, 180f)
-                            dragY = 0f
+            .cieloSwipeInterceptor(
+                key1 = activeCard,
+                key2 = isWideLayout,
+                allowHorizontal = isWideLayout,
+                allowVertical = true,
+                horizontalDirection = +1,
+                onDragStart = {
+                    dragX = 0f
+                    dragY = 0f
+                },
+                onHorizontalDrag = { _, totalX ->
+                    dragX = totalX.coerceIn(0f, 200f)
+                    dragY = 0f
+                },
+                onVerticalDrag = { _, totalY ->
+                    dragY = totalY.coerceIn(-96f, 96f)
+                    dragX = 0f
+                },
+                onHorizontalDragEnd = { totalX ->
+                    if (isWideLayout && totalX > 72f) {
+                        onHideDeck()
+                    }
+                    dragX = 0f
+                    dragY = 0f
+                },
+                onVerticalDragEnd = { totalY ->
+                    if (abs(totalY) > 48f) {
+                        val next = if (activeCard == CieloDeckCard.MEDIA) {
+                            CieloDeckCard.MESSAGING
                         } else {
-                            dragY = totalDy.coerceIn(-96f, 96f)
-                            dragX = 0f
+                            CieloDeckCard.MEDIA
                         }
-                    },
-                    onDragCancel = {
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                    onDragEnd = {
-                        if (isWideLayout && totalDx > 74f && abs(totalDx) > abs(totalDy) * 1.2f) {
-                            onHideDeck()
-                        } else if (abs(totalDy) > 52f && abs(totalDy) > abs(totalDx)) {
-                            val next = if (activeCard == CieloDeckCard.MEDIA) {
-                                CieloDeckCard.MESSAGING
-                            } else {
-                                CieloDeckCard.MEDIA
-                            }
-                            onSwitchCard(next)
-                        }
-                        dragX = 0f
-                        dragY = 0f
-                    },
-                )
-            },
+                        onSwitchCard(next)
+                    }
+                    dragX = 0f
+                    dragY = 0f
+                },
+                onDragCancel = {
+                    dragX = 0f
+                    dragY = 0f
+                },
+            ),
         verticalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
         horizontalAlignment = Alignment.End,
     ) {
@@ -1742,17 +1734,18 @@ internal fun CieloEdgePeekPill(
                 cornerRadiusDp = 24,
                 elevation = 14.dp,
             )
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragStart = { pullX = 0f },
-                    onDrag = { _, amt -> pullX = (pullX + amt.x).coerceIn(-64f, 8f) },
-                    onDragCancel = { pullX = 0f },
-                    onDragEnd = {
-                        if (pullX < -28f) onExpand()
-                        pullX = 0f
-                    },
-                )
-            }
+            .cieloSwipeInterceptor(
+                allowHorizontal = true,
+                allowVertical = false,
+                horizontalDirection = -1,
+                onDragStart = { pullX = 0f },
+                onHorizontalDrag = { _, totalX -> pullX = totalX.coerceIn(-68f, 0f) },
+                onHorizontalDragEnd = { totalX ->
+                    if (totalX < -24f) onExpand()
+                    pullX = 0f
+                },
+                onDragCancel = { pullX = 0f },
+            )
             .cieloTactileClickable(onClick = onExpand)
             .padding(horizontal = 12.dp, vertical = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

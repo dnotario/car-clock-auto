@@ -1,5 +1,6 @@
 package com.carclock.auto.ui
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -29,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -104,10 +107,20 @@ internal fun CieloSettingsWindow(
     var mutePhoneSpeaker by remember { mutableStateOf(PhoneAudioMuter.isMuteSpeakerEnabled(context)) }
     var stopCarBtMedia by remember { mutableStateOf(CarBluetoothMediaManager.isStopBtMediaEnabled(context)) }
     val btMediaStatus by CarBluetoothMediaManager.status.collectAsState()
+    var dismissDragPx by remember { mutableFloatStateOf(0f) }
+    val animatedDrag by animateFloatAsState(
+        targetValue = dismissDragPx,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloSettingsWindowDrag",
+    )
     val windowShape = RoundedCornerShape(CieloShape.WindowRadius)
 
     Column(
         modifier = modifier
+            .graphicsLayer {
+                translationX = animatedDrag.coerceAtLeast(0f)
+                alpha = (1f - (animatedDrag / 320f).coerceIn(0f, 0.50f))
+            }
             .cieloStainedGlass(
                 shape = windowShape,
                 baseColor = tokens.windowSurface,
@@ -116,6 +129,20 @@ internal fun CieloSettingsWindow(
                 glassId = "settings_window",
                 cornerRadiusDp = 28,
                 elevation = 24.dp,
+            )
+            .cieloSwipeInterceptor(
+                allowHorizontal = true,
+                allowVertical = false,
+                horizontalDirection = +1,
+                onDragStart = { dismissDragPx = 0f },
+                onHorizontalDrag = { _, totalX ->
+                    dismissDragPx = totalX.coerceIn(0f, 320f)
+                },
+                onHorizontalDragEnd = { totalX ->
+                    if (totalX > 96f) onCloseWindow()
+                    dismissDragPx = 0f
+                },
+                onDragCancel = { dismissDragPx = 0f },
             )
             .padding(if (compact) 14.dp else 18.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
