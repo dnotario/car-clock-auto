@@ -162,7 +162,7 @@ private fun ClockCarScreenContent(
             safeInsets = cieloMapInsets.maxWith(effectiveDisplaySafeInsets),
             glassRegions = cieloGlassRegions,
             showVoiceBanner = false,
-            onRequestVoiceSearch = { navVoiceTriggerToken++ },
+            onRequestVoiceSearch = { com.carclock.auto.speech.CarVoiceAssistant.requestExternalTrigger() },
             onVoiceStateChanged = { phase, level ->
                 navVoicePhase = phase
                 navVoiceMicLevel = level

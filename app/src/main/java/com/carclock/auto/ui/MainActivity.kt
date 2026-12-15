@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -82,10 +83,12 @@ import com.carclock.auto.media.SpotifyAppRemoteConfig
 import com.carclock.auto.media.SpotifyRemoteBridge
 import com.carclock.auto.media.SpotifyWebApi
 import com.carclock.auto.messaging.CarMessageStore
+import com.carclock.auto.messaging.CarSmsSender
 import com.carclock.auto.nav.CarLocationProvider
 import com.carclock.auto.nav.CarNavAssets
 import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
+import com.carclock.auto.speech.CarVoiceAssistant
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import com.carclock.auto.transport.HeadUnitServer
 import kotlinx.coroutines.Dispatchers
@@ -188,6 +191,8 @@ private fun CompanionScreen(
     val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
     val unreadThreads by CarMessageStore.conversations.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
+    val voiceConfig by CarVoiceAssistant.config.collectAsState()
+    val assistantPhase by CarVoiceAssistant.phase.collectAsState()
     val webApps by WebAppStore.apps.collectAsState()
     val installedPwas by WebAppStore.installedPwas.collectAsState()
     val activeCarWebApp by WebAppStore.activeCarWebApp.collectAsState()
@@ -210,6 +215,7 @@ private fun CompanionScreen(
             WebAppStore.ensureLoaded(context)
             WebAppStore.discoverInstalledPwas(context)
             SpotifyAppRemoteConfig.ensureLoaded(context)
+            CarVoiceAssistant.ensureLoaded(context)
         }
         CarMediaHub.refresh(context)
         GeminiNanoSpeechEngine.prepareAsync(context)
@@ -220,6 +226,8 @@ private fun CompanionScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
         )
     }
+    var contactsGranted by remember { mutableStateOf(CarSmsSender.hasContactsPermission(context)) }
+    var smsGranted by remember { mutableStateOf(CarSmsSender.hasSendSmsPermission(context)) }
     var btConnectGranted by remember {
         mutableStateOf(CarBluetoothMediaManager.hasBluetoothConnectPermission(context))
     }
@@ -245,6 +253,14 @@ private fun CompanionScreen(
             ProjectionService.refreshLocationPermission(context)
         }
         AppLog.i(if (granted) "Navigation GPS location permission granted" else "Navigation GPS location permission denied")
+    }
+
+    val contactsSmsPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        contactsGranted = grants[Manifest.permission.READ_CONTACTS] == true || CarSmsSender.hasContactsPermission(context)
+        smsGranted = grants[Manifest.permission.SEND_SMS] == true || CarSmsSender.hasSendSmsPermission(context)
+        AppLog.i("Voice SMS permissions updated: contacts=$contactsGranted, sendSms=$smsGranted")
     }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
@@ -878,10 +894,10 @@ private fun CompanionScreen(
             }
         }
 
-        // SMS & WhatsApp + ML Kit GenAI (Gemini Nano via Android AICore) Card
-        SectionCard(title = "SMS & WhatsApp (ML Kit GenAI — Gemini Nano)") {
+        // Unified LLM Voice Assistant + SMS & WhatsApp Card
+        SectionCard(title = "Voice Assistant (LLM — Navigate, Messages & Music)") {
             Text(
-                "Reads incoming text messages & WhatsApp notifications aloud over car audio and transcribes your spoken replies locally via Google Speech Recognition & Synthesis (ML Kit MODE_ADVANCED / MODE_BASIC, with automatic Android SpeechRecognizer fallback) + Gemini Nano Prompt API on Android AICore to strip filler words and fix punctuation.",
+                "Tap the car mic button or press your steering-wheel voice button to navigate, reply to WhatsApp/SMS, start new SMS messages, or play music on Spotify / active media apps. Routes transcripts through on-device Gemini Nano (Android AICore), optional Cloud Gemini API, and an offline local fallback.",
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
             )
@@ -901,6 +917,13 @@ private fun CompanionScreen(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
             )
+            Text(
+                text = "Active LLM Router: ${CarVoiceAssistant.resolveActiveBackendLabel(context)}",
+                color = Color(0xFF38BDF8),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(top = 2.dp),
+            )
             if (speechStatus.diagnostic.isNotBlank()) {
                 Text(
                     text = speechStatus.diagnostic,
@@ -917,9 +940,176 @@ private fun CompanionScreen(
                 text = "Active SMS / WhatsApp threads: ${unreadThreads.size} (uses Notification Access below)",
                 color = Color(0xFFCBD5E1),
                 fontSize = 12.sp,
+                modifier = Modifier.padding(top = 4.dp),
             )
 
+            // Contacts + Send SMS permissions for voice-initiated new SMS messages
             Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        "New SMS by Voice (Contacts + Send SMS)",
+                        color = Color(0xFFF8FAFC),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        text = when {
+                            contactsGranted && smsGranted -> "Granted — say \"Text Alex I'm 5 minutes away\" (always confirms before sending)."
+                            else -> "Optional — needed to start brand-new SMS messages to contacts with no unread notification."
+                        },
+                        color = if (contactsGranted && smsGranted) Color(0xFF4ADE80) else Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                    )
+                }
+                if (!contactsGranted || !smsGranted) {
+                    OutlinedButton(
+                        onClick = {
+                            contactsSmsPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.READ_CONTACTS,
+                                    Manifest.permission.SEND_SMS,
+                                ),
+                            )
+                        },
+                    ) {
+                        Text("Grant", fontSize = 12.sp)
+                    }
+                }
+            }
+
+            // LLM Backend Routing Mode
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "LLM Routing Mode",
+                color = Color(0xFFF8FAFC),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                voiceConfig.backendMode.description,
+                color = Color(0xFF94A3B8),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (mode in CarVoiceAssistant.LlmBackendMode.entries) {
+                    val selected = voiceConfig.backendMode == mode
+                    if (selected) {
+                        Button(
+                            onClick = { CarVoiceAssistant.updateConfig(context, backendMode = mode) },
+                        ) {
+                            Text(mode.label, fontSize = 12.sp)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { CarVoiceAssistant.updateConfig(context, backendMode = mode) },
+                        ) {
+                            Text(mode.label, fontSize = 12.sp)
+                        }
+                    }
+                }
+            }
+
+            // Optional Cloud Gemini API settings
+            var apiKeyInput by remember(voiceConfig.cloudApiKey) { mutableStateOf(voiceConfig.cloudApiKey) }
+            var modelInput by remember(voiceConfig.cloudModel) { mutableStateOf(voiceConfig.cloudModel) }
+            var showApiKey by remember { mutableStateOf(false) }
+            var llmConfigFeedback by remember { mutableStateOf<String?>(null) }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = apiKeyInput,
+                onValueChange = { apiKeyInput = it },
+                label = { Text("Optional Cloud Gemini API Key (for non-AICore phones)") },
+                singleLine = true,
+                visualTransformation = if (showApiKey) VisualTransformation.None else PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = modelInput,
+                onValueChange = { modelInput = it },
+                label = { Text("Cloud Gemini Model") },
+                placeholder = { Text(CarVoiceAssistant.DEFAULT_CLOUD_MODEL) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Button(
+                    onClick = {
+                        CarVoiceAssistant.updateConfig(
+                            context = context,
+                            cloudApiKey = apiKeyInput,
+                            cloudModel = modelInput,
+                        )
+                        llmConfigFeedback = if (apiKeyInput.isBlank()) {
+                            "Cleared Cloud Gemini API key (using Gemini Nano + local parser)."
+                        } else {
+                            "Saved Cloud Gemini settings (${modelInput.trim().ifEmpty { CarVoiceAssistant.DEFAULT_CLOUD_MODEL }})."
+                        }
+                    },
+                ) {
+                    Text("Save Cloud LLM", fontSize = 12.sp)
+                }
+                OutlinedButton(onClick = { showApiKey = !showApiKey }) {
+                    Text(if (showApiKey) "Hide Key" else "Show Key", fontSize = 12.sp)
+                }
+                if (voiceConfig.hasCloudApiKey) {
+                    OutlinedButton(
+                        onClick = {
+                            apiKeyInput = ""
+                            CarVoiceAssistant.updateConfig(context = context, cloudApiKey = "")
+                            llmConfigFeedback = "Removed Cloud Gemini API key."
+                        },
+                    ) {
+                        Text("Clear Key", fontSize = 12.sp)
+                    }
+                }
+            }
+            llmConfigFeedback?.let {
+                Text(it, color = Color(0xFF4ADE80), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        "Read message confirmations aloud",
+                        color = Color(0xFFF8FAFC),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Text(
+                        "Speaks recipient & message text over car audio before you tap Send.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                    )
+                }
+                Switch(
+                    checked = voiceConfig.speakConfirmations,
+                    onCheckedChange = { enabled ->
+                        CarVoiceAssistant.updateConfig(context, speakConfirmations = enabled)
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(6.dp))
             var cleanupEnabled by remember { mutableStateOf(GeminiNanoSpeechEngine.isCleanupEnabled(context)) }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -928,7 +1118,7 @@ private fun CompanionScreen(
             ) {
                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
                     Text(
-                        "Polish replies with Gemini Nano",
+                        "Polish direct replies with Gemini Nano",
                         color = Color(0xFFF8FAFC),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -952,22 +1142,52 @@ private fun CompanionScreen(
                 )
             }
 
-            var testingMic by remember { mutableStateOf(false) }
-            var testTranscript by remember { mutableStateOf<String?>(null) }
+            // Live Voice Assistant Tester (speak or type)
+            Spacer(Modifier.height(8.dp))
+            var testCommandInput by remember { mutableStateOf("") }
+            OutlinedTextField(
+                value = testCommandInput,
+                onValueChange = { testCommandInput = it },
+                label = { Text("Test command (e.g. \"Play Daft Punk\", \"Navigate to Costco\")") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
-            DisposableEffect(Unit) {
-                onDispose {
-                    if (testingMic) {
-                        GeminiNanoSpeechEngine.cancelDictation()
+            val assistantStatusSummary = when (val p = assistantPhase) {
+                CarVoiceAssistant.AssistantPhase.Idle -> null
+                is CarVoiceAssistant.AssistantPhase.Listening ->
+                    if (p.liveText.isNotBlank()) "Listening (${p.sourceLabel}): \"${p.liveText}\"" else "Listening (${p.sourceLabel} • ${p.modeLabel})…"
+                is CarVoiceAssistant.AssistantPhase.Thinking ->
+                    "Routing \"${p.transcript}\" via ${p.backendLabel}…"
+                is CarVoiceAssistant.AssistantPhase.ConfirmMessage ->
+                    "Confirm ${p.channelLabel} to ${p.recipientName}: \"${p.messageBody}\""
+                is CarVoiceAssistant.AssistantPhase.Completed ->
+                    "${p.title} (${p.subtitle})"
+                is CarVoiceAssistant.AssistantPhase.Error ->
+                    "Voice error: ${p.message}"
+            }
+            assistantStatusSummary?.let {
+                Text(
+                    text = it,
+                    color = if (assistantPhase is CarVoiceAssistant.AssistantPhase.Error) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                    fontSize = 12.sp,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            if (assistantPhase is CarVoiceAssistant.AssistantPhase.ConfirmMessage) {
+                Spacer(Modifier.height(6.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { CarVoiceAssistant.confirmPendingMessage(context) }) {
+                        Text("Send Message")
+                    }
+                    OutlinedButton(onClick = { CarVoiceAssistant.cancel() }) {
+                        Text("Cancel")
                     }
                 }
             }
 
-            testTranscript?.let {
-                Text(it, color = Color(0xFF4ADE80), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
-            }
-
             Spacer(Modifier.height(8.dp))
+            val assistantListening = assistantPhase is CarVoiceAssistant.AssistantPhase.Listening
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -978,57 +1198,35 @@ private fun CompanionScreen(
                 ) {
                     Text(
                         if (speechStatus.phase == GeminiNanoSpeechEngine.EnginePhase.READY) {
-                            "Refresh AICore Status"
+                            "Refresh AICore"
                         } else {
-                            "Prepare / Download Gemini Nano (AICore)"
+                            "Prepare Gemini Nano"
                         },
                     )
                 }
                 OutlinedButton(
-                    enabled = speechStatus.phase == GeminiNanoSpeechEngine.EnginePhase.READY || testingMic,
+                    enabled = speechStatus.phase == GeminiNanoSpeechEngine.EnginePhase.READY || assistantListening,
                     onClick = {
-                        if (testingMic) {
-                            GeminiNanoSpeechEngine.finishDictation()
-                            testingMic = false
+                        if (assistantListening) {
+                            CarVoiceAssistant.finishListening()
                         } else {
                             if (!recordAudioGranted) {
                                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 return@OutlinedButton
                             }
-                            testingMic = true
-                            testTranscript = "Starting Gemini Nano streaming dictation…"
-                            GeminiNanoSpeechEngine.startDictation(
-                                context = context,
-                                onStarted = { source, mode ->
-                                    testTranscript = "Listening ($source • $mode)… tap again to finish"
-                                },
-                                onLevel = {},
-                                onPartial = { partial ->
-                                    if (partial.isNotBlank()) {
-                                        testTranscript = "Hearing: \"$partial\""
-                                    }
-                                },
-                                onCleaningUp = { raw ->
-                                    testingMic = false
-                                    testTranscript = "Polishing with Gemini Nano: \"$raw\""
-                                },
-                                onResult = { res ->
-                                    testingMic = false
-                                    testTranscript = if (res.cleanedByGeminiNano && res.rawText != res.text) {
-                                        "${res.engineLabel} (${res.latencyMs}ms):\nPolished: \"${res.text}\"\nRaw: \"${res.rawText}\""
-                                    } else {
-                                        "${res.engineLabel} (${res.latencyMs}ms): \"${res.text}\""
-                                    }
-                                },
-                                onError = { err ->
-                                    testingMic = false
-                                    testTranscript = "Dictation error: $err"
-                                },
-                            )
+                            CarVoiceAssistant.startListening(context)
                         }
                     },
                 ) {
-                    Text(if (testingMic) "Stop & Polish" else "Test Gemini Nano Dictation")
+                    Text(if (assistantListening) "Stop & Run" else "Speak Command")
+                }
+                OutlinedButton(
+                    enabled = testCommandInput.isNotBlank(),
+                    onClick = {
+                        CarVoiceAssistant.processTranscript(context, testCommandInput)
+                    },
+                ) {
+                    Text("Run Typed Command")
                 }
             }
         }

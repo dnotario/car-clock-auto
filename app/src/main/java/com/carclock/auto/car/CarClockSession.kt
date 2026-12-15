@@ -45,6 +45,7 @@ import com.carclock.auto.nav.CarGpsFix
 import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.CarMicBridge
+import com.carclock.auto.speech.CarVoiceAssistant
 import com.carclock.auto.speech.WavEncoder
 import com.carclock.auto.ui.ClockCarScreen
 import com.carclock.auto.video.ProjectionDisplay
@@ -898,6 +899,11 @@ class CarClockSession(
             if (report.hasKeyEvent()) {
                 for (k in report.keyEvent.keysList) {
                     if (!k.down && CarMediaHub.handleMediaKey(k.keycode)) {
+                        continue
+                    }
+                    if (!k.down && CarVoiceAssistant.isVoiceTriggerKeyCode(k.keycode)) {
+                        AppLog.i("Steering-wheel voice button pressed (keycode=${k.keycode})")
+                        CarVoiceAssistant.requestExternalTrigger()
                         continue
                     }
                     if (!k.down && k.keycode == KeyEvent.KEYCODE_BACK) {
