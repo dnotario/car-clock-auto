@@ -124,16 +124,17 @@ internal fun CieloMediaCard(
 
     Column(
         modifier = modifier
-            .shadow(
-                elevation = 18.dp,
+            .cieloStainedGlass(
                 shape = cardShape,
-                ambientColor = tokens.shadowAmbient,
-                spotColor = tokens.shadowAmbient,
+                baseColor = cardBg,
+                accentColor = primaryColor,
+                tokens = tokens,
+                glassId = "media_card",
+                cornerRadiusDp = 26,
+                elevation = 18.dp,
             )
-            .clip(cardShape)
-            .background(cardBg)
             .drawBehind {
-                // Subtle Material 3 Expressive radial artwork glow behind the album art
+                // Expressive radial artwork glow refracting behind the album art
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(primaryColor.copy(alpha = glowAlpha), Color.Transparent),
@@ -144,7 +145,6 @@ internal fun CieloMediaCard(
                     center = Offset(size.width * 0.22f, size.height * 0.42f),
                 )
             }
-            .border(1.25.dp, tokens.outline, cardShape)
             .padding(if (compact) 12.dp else 16.dp),
         verticalArrangement = if (fillHeight) {
             Arrangement.SpaceBetween
@@ -490,15 +490,15 @@ internal fun CieloMediaWindow(
                     translationY = animatedDrag.coerceAtLeast(0f)
                 }
             }
-            .shadow(
-                elevation = 24.dp,
+            .cieloStainedGlass(
                 shape = windowShape,
-                ambientColor = tokens.shadowAmbient,
-                spotColor = tokens.shadowAmbient,
-            )
-            .clip(windowShape)
-            .background(tokens.windowSurface)
-            .border(1.25.dp, tokens.outline, windowShape),
+                baseColor = tokens.windowSurface,
+                accentColor = primaryColor,
+                tokens = tokens,
+                glassId = "media_window",
+                cornerRadiusDp = 28,
+                elevation = 24.dp,
+            ),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             // Left swipe-to-dismiss grab rail on landscape/wide layouts

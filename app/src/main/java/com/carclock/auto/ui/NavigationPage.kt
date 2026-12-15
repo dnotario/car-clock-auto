@@ -97,6 +97,7 @@ internal fun NavigationPage(
     palette: ClockPalette,
     compact: Boolean,
     safeInsets: CarNavHub.MapSafeInsets = CarNavHub.MapSafeInsets.Zero,
+    glassRegions: List<CarNavHub.GlassRegion> = emptyList(),
     showVoiceBanner: Boolean = true,
     onVoiceListeningChanged: (Boolean) -> Unit = {},
     onVoiceStateChanged: (phase: NavVoicePhase, micLevel: Float) -> Unit = { _, _ -> },
@@ -281,6 +282,13 @@ internal fun NavigationPage(
         val wv = webViewRef ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
         wv.evaluateJavascript(safeInsets.toBridgeScript(), null)
+    }
+
+    // Sync live Cielo panel rects so Drive3D blurs the 3D WebGL backdrop directly behind each stained glass panel
+    LaunchedEffect(glassRegions, pageReady, bridgeReadyToken, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady) return@LaunchedEffect
+        wv.evaluateJavascript(CarNavHub.glassRegionsBridgeScript(glassRegions), null)
     }
 
     // Stream live car & phone GPS fixes straight into Drive3D (replays automatically once bridgeReadyToken fires)

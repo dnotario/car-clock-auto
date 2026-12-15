@@ -46,6 +46,37 @@ object CarNavHub {
         }
     }
 
+    /**
+     * Screen-space rounded rectangle (in dp / CSS px relative to the Drive3D WebView origin)
+     * describing a floating Cielo stained-glass panel so Drive3D can apply live 60fps GPU
+     * `backdrop-filter: blur(...) saturate(...)` to the 3D WebGL scene directly behind it.
+     */
+    data class GlassRegion(
+        val id: String,
+        val xDp: Int,
+        val yDp: Int,
+        val widthDp: Int,
+        val heightDp: Int,
+        val cornerRadiusDp: Int,
+    )
+
+    fun glassRegionsBridgeScript(regions: List<GlassRegion>): String {
+        val sb = StringBuilder("window.NavBridge&&window.NavBridge.setGlassRegions&&window.NavBridge.setGlassRegions([")
+        regions.forEachIndexed { idx, r ->
+            if (idx > 0) sb.append(',')
+            val safeId = r.id.replace("\\", "").replace("'", "")
+            sb.append("{id:'").append(safeId)
+                .append("',x:").append(r.xDp.coerceAtLeast(0))
+                .append(",y:").append(r.yDp.coerceAtLeast(0))
+                .append(",w:").append(r.widthDp.coerceAtLeast(0))
+                .append(",h:").append(r.heightDp.coerceAtLeast(0))
+                .append(",r:").append(r.cornerRadiusDp.coerceAtLeast(0))
+                .append('}')
+        }
+        sb.append("]);")
+        return sb.toString()
+    }
+
     private val seq = AtomicLong(1L)
     private val prefsLoaded = AtomicBoolean(false)
 
