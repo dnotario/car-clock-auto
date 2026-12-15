@@ -487,7 +487,7 @@ class CieloScreenshotTest {
     fun renderCielo5SettingsWindow() {
         val (sessions, threads, _) = sampleData()
         val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(sessions.first().artwork))
-        val mapBg = loadMapBg("map_night_window.png")
+        val mapBg = loadMapBg("map_night_settings.png") ?: loadMapBg("map_night_window.png")
 
         captureScene("cielo_5_settings_window.png") {
             SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {

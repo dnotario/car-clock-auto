@@ -3,19 +3,33 @@ package com.carclock.auto.ui
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.messaging.CarMessageStore
@@ -175,9 +189,163 @@ internal fun Modifier.cieloTactileClickable(
 }
 
 /**
- * Builds Material 3 Expressive Cielo tokens for Light or Dark mode, optionally harmonizing
- * surface/accent tints with the current media artwork's extracted seed color while guaranteeing:
- * - Primary text ≥ 11.5:1 (Dark) / ≥ 13:1 (Light) (WCAG AAA, glare-capped in Night mode)
+ * Tracks live screen-space bounds of mounted Cielo stained-glass panels and pushes deduplicated
+ * [CarNavHub.GlassRegion] lists to Drive3D's GPU `backdrop-filter` blur layer.
+ */
+internal class CieloGlassRegistry(
+    private val density: Density,
+    private val onChanged: (List<CarNavHub.GlassRegion>) -> Unit,
+) {
+    var rootOriginX: Float = 0f
+    var rootOriginY: Float = 0f
+    private val regions = LinkedHashMap<String, CarNavHub.GlassRegion>()
+
+    fun update(
+        id: String,
+        leftPx: Float,
+        topPx: Float,
+        widthPx: Float,
+        heightPx: Float,
+        cornerRadiusDp: Int,
+    ) {
+        val next = CarNavHub.GlassRegion(
+            id = id,
+            xDp = with(density) { (leftPx - rootOriginX).toDp().value.roundToInt() }.coerceAtLeast(0),
+            yDp = with(density) { (topPx - rootOriginY).toDp().value.roundToInt() }.coerceAtLeast(0),
+            widthDp = with(density) { widthPx.toDp().value.roundToInt() }.coerceAtLeast(0),
+            heightDp = with(density) { heightPx.toDp().value.roundToInt() }.coerceAtLeast(0),
+            cornerRadiusDp = cornerRadiusDp,
+        )
+        if (regions[id] != next) {
+            regions[id] = next
+            onChanged(regions.values.toList())
+        }
+    }
+
+    fun remove(id: String) {
+        if (regions.remove(id) != null) {
+            onChanged(regions.values.toList())
+        }
+    }
+
+    fun clear() {
+        if (regions.isNotEmpty()) {
+            regions.clear()
+            onChanged(emptyList())
+        }
+    }
+}
+
+internal val LocalCieloGlassRegistry = compositionLocalOf<CieloGlassRegistry?> { null }
+
+/**
+ * Applies Cielo's signature **Stained Glass** optical treatment on top of Drive3D's live GPU-blurred
+ * backdrop (`NavBridge.setGlassRegions`):
+ * - Automatically registers this panel's live bounds with [LocalCieloGlassRegistry] when [glassId] is set
+ * - Translucent jewel-tinted base glaze infused with [accentColor] so blurred 3D scenery shines through
+ * - Directional luminous specular reflection across the upper-left glass plane
+ * - Subtle stained-glass colored refraction bloom along the lower-right facet
+ * - Prismatic beveled glass rim catching light along the top-left edge and jewel-tinting the bevel
+ */
+internal fun Modifier.cieloStainedGlass(
+    shape: Shape,
+    baseColor: Color,
+    accentColor: Color,
+    tokens: CieloTokens,
+    glassId: String? = null,
+    cornerRadiusDp: Int = 26,
+    borderWidth: Dp = 1.35.dp,
+    elevation: Dp = 18.dp,
+): Modifier = composed {
+    val registry = LocalCieloGlassRegistry.current
+    if (glassId != null && registry != null) {
+        DisposableEffect(registry, glassId) {
+            onDispose { registry.remove(glassId) }
+        }
+    }
+
+    val topTint = lerp(
+        baseColor,
+        accentColor.copy(alpha = baseColor.alpha),
+        if (tokens.isDark) 0.18f else 0.11f,
+    )
+    val bottomTint = lerp(
+        baseColor,
+        (if (tokens.isDark) Color(0xFF060B18) else Color(0xFFE3EDFB)).copy(
+            alpha = (baseColor.alpha + 0.08f).coerceAtMost(0.84f),
+        ),
+        0.34f,
+    )
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(
+            tokens.glassRim,
+            accentColor.copy(alpha = if (tokens.isDark) 0.42f else 0.30f),
+            tokens.outline,
+        ),
+    )
+    val sheenAlpha = if (tokens.isDark) 0.14f else 0.46f
+    val bloomAlpha = if (tokens.isDark) 0.18f else 0.12f
+
+    val positioned = if (glassId != null && registry != null) {
+        this.onGloballyPositioned { coords ->
+            val rect = coords.boundsInRoot()
+            registry.update(
+                id = glassId,
+                leftPx = rect.left,
+                topPx = rect.top,
+                widthPx = rect.width,
+                heightPx = rect.height,
+                cornerRadiusDp = cornerRadiusDp,
+            )
+        }
+    } else {
+        this
+    }
+
+    positioned
+        .shadow(
+            elevation = elevation,
+            shape = shape,
+            ambientColor = tokens.shadowAmbient,
+            spotColor = tokens.shadowAmbient,
+        )
+        .clip(shape)
+        .background(
+            Brush.linearGradient(
+                colors = listOf(topTint, baseColor, bottomTint),
+            ),
+        )
+        .drawBehind {
+            // Diagonal glass specular sheen catching overhead light on the top-left facet
+            drawRect(
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = sheenAlpha),
+                        Color.White.copy(alpha = sheenAlpha * 0.22f),
+                        Color.Transparent,
+                    ),
+                    start = Offset(0f, 0f),
+                    end = Offset(size.width * 0.72f, size.height * 0.58f),
+                ),
+            )
+            // Stained-glass jewel refraction bloom along the lower-right facet
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(accentColor.copy(alpha = bloomAlpha), Color.Transparent),
+                    center = Offset(size.width * 0.85f, size.height * 0.88f),
+                    radius = size.maxDimension * 0.68f,
+                ),
+                radius = size.maxDimension * 0.68f,
+                center = Offset(size.width * 0.85f, size.height * 0.88f),
+            )
+        }
+        .border(borderWidth, rimBrush, shape)
+}
+
+/**
+ * Builds Material 3 Expressive Cielo **Stained Glass** tokens for Light or Dark mode, harmonizing
+ * translucent glass surfaces and prismatic jewel tints with active media artwork while guaranteeing:
+ * - Primary text ≥ 11.5:1 (Dark) / ≥ 13:1 (Light) (WCAG AAA)
  * - Secondary text ≥ 7.2:1 (WCAG AAA)
  * - Muted metadata ≥ 5.2:1 (WCAG AA+)
  * - Primary CTA & tonal containers ≥ 5.5:1
@@ -195,14 +363,14 @@ internal fun cieloTokens(
 
     return if (nightMode) {
         val opaqueCardBase = if (artworkSeed != null) {
-            lerp(Color(0xFF131924), rawPrimary, 0.08f)
+            lerp(Color(0xFF0E1626), rawPrimary, 0.14f)
         } else {
-            Color(0xFF131924)
+            Color(0xFF0E1626)
         }
         val opaqueWindowBase = if (artworkSeed != null) {
-            lerp(Color(0xFF10151F), rawPrimary, 0.05f)
+            lerp(Color(0xFF0C1322), rawPrimary, 0.11f)
         } else {
-            Color(0xFF10151F)
+            Color(0xFF0C1322)
         }
         val primary = ensureContrast(rawPrimary, opaqueCardBase, minRatio = 6.0f, preferLight = true)
         val onPrimary = if (wcagContrastRatio(Color(0xFF050D1E), primary) >= wcagContrastRatio(Color.White, primary)) {
@@ -210,23 +378,23 @@ internal fun cieloTokens(
         } else {
             Color.White
         }
-        val primaryContainer = lerp(Color(0xFF182D4F), primary, 0.16f)
-        val onPrimaryContainer = ensureContrast(Color(0xFFEEF4FF), primaryContainer, minRatio = 7.8f, preferLight = true)
-        val textPrimary = ensureContrast(Color(0xFFF2F6FC), opaqueCardBase, minRatio = 11.5f, preferLight = true)
-        val textSecondary = ensureContrast(Color(0xFFC5D1E4), opaqueCardBase, minRatio = 7.2f, preferLight = true)
-        val textMuted = ensureContrast(Color(0xFF9AA9C2), opaqueCardBase, minRatio = 5.2f, preferLight = true)
+        val primaryContainer = lerp(Color(0xFF182D4F), primary, 0.22f).copy(alpha = 0.82f)
+        val onPrimaryContainer = ensureContrast(Color(0xFFEEF4FF), primaryContainer.copy(alpha = 1f), minRatio = 7.8f, preferLight = true)
+        val textPrimary = ensureContrast(Color(0xFFF4F7FD), opaqueCardBase, minRatio = 11.5f, preferLight = true)
+        val textSecondary = ensureContrast(Color(0xFFCDD8EB), opaqueCardBase, minRatio = 7.2f, preferLight = true)
+        val textMuted = ensureContrast(Color(0xFFA6B6D0), opaqueCardBase, minRatio = 5.2f, preferLight = true)
 
         CieloTokens(
             isDark = true,
-            railSurface = Color(0xFF131924).copy(alpha = 0.94f),
-            cardSurface = opaqueCardBase.copy(alpha = 0.93f),
-            cardSurfaceElevated = lerp(Color(0xFF1C2536), primary, 0.07f).copy(alpha = 0.96f),
-            windowSurface = opaqueWindowBase.copy(alpha = 0.96f),
-            tonalContainer = Color(0xFF253044),
-            tonalContainerActive = primary.copy(alpha = 0.26f),
-            outline = Color.White.copy(alpha = 0.16f),
-            outlineSubtle = Color.White.copy(alpha = 0.09f),
-            glassRim = Color.White.copy(alpha = 0.18f),
+            railSurface = lerp(Color(0xFF0E1626), primary, 0.10f).copy(alpha = 0.60f),
+            cardSurface = opaqueCardBase.copy(alpha = 0.62f),
+            cardSurfaceElevated = lerp(Color(0xFF142038), primary, 0.14f).copy(alpha = 0.72f),
+            windowSurface = opaqueWindowBase.copy(alpha = 0.68f),
+            tonalContainer = lerp(Color(0xFF1E2B44), primary, 0.10f).copy(alpha = 0.66f),
+            tonalContainerActive = primary.copy(alpha = 0.30f),
+            outline = Color.White.copy(alpha = 0.22f),
+            outlineSubtle = Color.White.copy(alpha = 0.13f),
+            glassRim = Color.White.copy(alpha = 0.38f),
             primary = primary,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
@@ -237,19 +405,19 @@ internal fun cieloTokens(
             playingGreen = ensureContrast(Color(0xFF4ADE80), opaqueCardBase, minRatio = 6.5f, preferLight = true),
             messageBadgeBg = Color(0xFFEF4444),
             messageBadgeText = Color.White,
-            scrim = Color.Black.copy(alpha = 0.36f),
-            shadowAmbient = Color.Black.copy(alpha = 0.62f),
+            scrim = Color.Black.copy(alpha = 0.32f),
+            shadowAmbient = Color.Black.copy(alpha = 0.66f),
         )
     } else {
         val opaqueCardBase = if (artworkSeed != null) {
-            lerp(Color(0xFFF7F9FD), rawPrimary, 0.045f)
+            lerp(Color(0xFFF3F7FF), rawPrimary, 0.08f)
         } else {
-            Color(0xFFF7F9FD)
+            Color(0xFFF3F7FF)
         }
         val opaqueWindowBase = if (artworkSeed != null) {
-            lerp(Color(0xFFFAFBFD), rawPrimary, 0.03f)
+            lerp(Color(0xFFF6F9FF), rawPrimary, 0.06f)
         } else {
-            Color(0xFFFAFBFD)
+            Color(0xFFF6F9FF)
         }
         val primary = ensureContrast(rawPrimary, opaqueCardBase, minRatio = 5.5f, preferLight = false)
         val onPrimary = if (wcagContrastRatio(Color.White, primary) >= wcagContrastRatio(Color(0xFF050D1E), primary)) {
@@ -257,23 +425,23 @@ internal fun cieloTokens(
         } else {
             Color(0xFF050D1E)
         }
-        val primaryContainer = lerp(Color(0xFFD6E6FF), primary, 0.14f)
-        val onPrimaryContainer = ensureContrast(Color(0xFF041D47), primaryContainer, minRatio = 7.5f, preferLight = false)
-        val textPrimary = ensureContrast(Color(0xFF0B1324), opaqueCardBase, minRatio = 13.0f, preferLight = false)
-        val textSecondary = ensureContrast(Color(0xFF334155), opaqueCardBase, minRatio = 7.2f, preferLight = false)
-        val textMuted = ensureContrast(Color(0xFF475569), opaqueCardBase, minRatio = 5.4f, preferLight = false)
+        val primaryContainer = lerp(Color(0xFFD0E3FF), primary, 0.18f).copy(alpha = 0.84f)
+        val onPrimaryContainer = ensureContrast(Color(0xFF041D47), primaryContainer.copy(alpha = 1f), minRatio = 7.5f, preferLight = false)
+        val textPrimary = ensureContrast(Color(0xFF081020), opaqueCardBase, minRatio = 13.0f, preferLight = false)
+        val textSecondary = ensureContrast(Color(0xFF283548), opaqueCardBase, minRatio = 7.2f, preferLight = false)
+        val textMuted = ensureContrast(Color(0xFF435166), opaqueCardBase, minRatio = 5.4f, preferLight = false)
 
         CieloTokens(
             isDark = false,
-            railSurface = Color(0xFFFBFCFF).copy(alpha = 0.96f),
-            cardSurface = opaqueCardBase.copy(alpha = 0.95f),
-            cardSurfaceElevated = lerp(Color(0xFFFFFFFF), primary, 0.035f).copy(alpha = 0.98f),
-            windowSurface = opaqueWindowBase.copy(alpha = 0.97f),
-            tonalContainer = Color(0xFFE4ECF7),
-            tonalContainerActive = primary.copy(alpha = 0.16f),
-            outline = Color(0xFF0F172A).copy(alpha = 0.17f),
-            outlineSubtle = Color(0xFF0F172A).copy(alpha = 0.09f),
-            glassRim = Color.White.copy(alpha = 0.94f),
+            railSurface = lerp(Color(0xFFF6FAFF), primary, 0.06f).copy(alpha = 0.66f),
+            cardSurface = opaqueCardBase.copy(alpha = 0.68f),
+            cardSurfaceElevated = lerp(Color(0xFFFFFFFF), primary, 0.06f).copy(alpha = 0.76f),
+            windowSurface = opaqueWindowBase.copy(alpha = 0.74f),
+            tonalContainer = lerp(Color(0xFFDCE8F8), primary, 0.08f).copy(alpha = 0.68f),
+            tonalContainerActive = primary.copy(alpha = 0.20f),
+            outline = Color(0xFF0F172A).copy(alpha = 0.18f),
+            outlineSubtle = Color(0xFF0F172A).copy(alpha = 0.11f),
+            glassRim = Color.White.copy(alpha = 0.96f),
             primary = primary,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
@@ -284,8 +452,8 @@ internal fun cieloTokens(
             playingGreen = ensureContrast(Color(0xFF15803D), opaqueCardBase, minRatio = 5.0f, preferLight = false),
             messageBadgeBg = Color(0xFFDC2626),
             messageBadgeText = Color.White,
-            scrim = Color(0xFF0F172A).copy(alpha = 0.22f),
-            shadowAmbient = Color(0xFF0F172A).copy(alpha = 0.24f),
+            scrim = Color(0xFF0F172A).copy(alpha = 0.20f),
+            shadowAmbient = Color(0xFF0F172A).copy(alpha = 0.26f),
         )
     }
 }

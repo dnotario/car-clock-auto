@@ -108,10 +108,15 @@ internal fun CieloSettingsWindow(
 
     Column(
         modifier = modifier
-            .shadow(24.dp, windowShape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
-            .clip(windowShape)
-            .background(tokens.windowSurface)
-            .border(1.25.dp, tokens.outline, windowShape)
+            .cieloStainedGlass(
+                shape = windowShape,
+                baseColor = tokens.windowSurface,
+                accentColor = tokens.primary,
+                tokens = tokens,
+                glassId = "settings_window",
+                cornerRadiusDp = 28,
+                elevation = 24.dp,
+            )
             .padding(if (compact) 14.dp else 18.dp),
         verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
     ) {

@@ -83,6 +83,7 @@ private fun ClockCarScreenContent(
     var navVoicePhase by remember { mutableStateOf<NavVoicePhase>(NavVoicePhase.Idle) }
     var navVoiceMicLevel by remember { mutableFloatStateOf(0f) }
     var cieloMapInsets by remember { mutableStateOf(CarNavHub.MapSafeInsets.Zero) }
+    var cieloGlassRegions by remember { mutableStateOf<List<CarNavHub.GlassRegion>>(emptyList()) }
     val activeWebApp by WebAppStore.activeCarWebApp.collectAsState()
     val openNavToken by CarNavHub.openNavTabToken.collectAsState()
     var lastHandledNavToken by remember { mutableLongStateOf(0L) }
@@ -129,6 +130,7 @@ private fun ClockCarScreenContent(
             palette = palette,
             compact = compact,
             safeInsets = cieloMapInsets,
+            glassRegions = cieloGlassRegions,
             showVoiceBanner = false,
             onVoiceStateChanged = { phase, level ->
                 navVoicePhase = phase
@@ -156,6 +158,7 @@ private fun ClockCarScreenContent(
                 onFinishNavVoice = { GeminiNanoSpeechEngine.finishDictation() },
                 onCancelNavVoice = { navVoiceCancelToken++ },
                 onSafeInsetsChanged = { insets -> cieloMapInsets = insets },
+                onGlassRegionsChanged = { regions -> cieloGlassRegions = regions },
                 modifier = Modifier.fillMaxSize(),
             )
         }

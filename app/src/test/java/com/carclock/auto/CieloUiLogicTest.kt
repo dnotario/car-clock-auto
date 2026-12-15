@@ -47,6 +47,21 @@ class CieloUiLogicTest {
     }
 
     @Test
+    fun formatsGlassRegionsBridgeScriptSafely() {
+        val script = CarNavHub.glassRegionsBridgeScript(
+            listOf(
+                CarNavHub.GlassRegion("rail", xDp = 14, yDp = 147, widthDp = 88, heightDp = 426, cornerRadiusDp = 30),
+                CarNavHub.GlassRegion("media_card", xDp = -4, yDp = 14, widthDp = 436, heightDp = 368, cornerRadiusDp = 26),
+            ),
+        )
+        assertEquals(
+            "window.NavBridge&&window.NavBridge.setGlassRegions&&window.NavBridge.setGlassRegions(" +
+                "[{id:'rail',x:14,y:147,w:88,h:426,r:30},{id:'media_card',x:0,y:14,w:436,h:368,r:26}]);",
+            script,
+        )
+    }
+
+    @Test
     fun selectsHorizontalSplitForLandscapeAndSquareFoldablesAndPortraitForNarrowPhones() {
         assertTrue(isCieloWideLayout(widthDp = 1280, heightDp = 720))
         assertTrue(isCieloWideLayout(widthDp = 800, heightDp = 480))
@@ -167,6 +182,10 @@ class CieloUiLogicTest {
                 val t = cieloTokens(nightMode = nightMode, artworkSeed = seed)
                 val opaqueCard = t.cardSurface.copy(alpha = 1f)
                 assertEquals(nightMode, t.isDark)
+                // Stained-glass panels must remain translucent (0.55..0.80) so live blurred 3D scenery shines through
+                assertTrue(t.railSurface.alpha in 0.55f..0.75f)
+                assertTrue(t.cardSurface.alpha in 0.55f..0.75f)
+                assertTrue(t.windowSurface.alpha in 0.60f..0.80f)
                 assertTrue(
                     "Primary text must satisfy WCAG AAA+ (>= 11:1) for night=$nightMode seed=$seed",
                     wcagContrastRatio(t.textPrimary, opaqueCard) >= 11.0f,
@@ -189,7 +208,7 @@ class CieloUiLogicTest {
                 )
                 assertTrue(
                     "onPrimaryContainer must satisfy WCAG AAA (>= 7:1) for night=$nightMode seed=$seed",
-                    wcagContrastRatio(t.onPrimaryContainer, t.primaryContainer) >= 7.0f,
+                    wcagContrastRatio(t.onPrimaryContainer, t.primaryContainer.copy(alpha = 1f)) >= 7.0f,
                 )
                 for (ch in CarMessageStore.ChannelType.entries) {
                     val accent = channelAccentForMode(ch, t)

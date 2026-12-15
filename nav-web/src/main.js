@@ -1599,6 +1599,9 @@ window.NavBridge = {
     syncCieloSafeViewport();
     applyCameraViewOffset(0, false);
   },
+  setGlassRegions(regions = []) {
+    syncCieloGlassBackdrop(Array.isArray(regions) ? regions : []);
+  },
   async search(query, autoPreview = false) {
     const q = String(query || '').trim();
     if (!q) return false;
@@ -1645,6 +1648,49 @@ window.NavBridge = {
 const hudInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 let currentViewOffsetX = 0;
 let currentViewOffsetY = 0;
+let glassBackdropEl = null;
+const glassLensMap = new Map();
+
+function syncCieloGlassBackdrop(regions) {
+  if (!glassBackdropEl) {
+    glassBackdropEl = document.createElement('div');
+    glassBackdropEl.id = 'cielo-glass-backdrop';
+    glassBackdropEl.className = 'cielo-glass-backdrop';
+    glassBackdropEl.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(glassBackdropEl);
+  }
+  const activeIds = new Set();
+  for (const reg of regions) {
+    if (!reg || !reg.id) continue;
+    const w = Math.max(0, Math.round(Number(reg.w) || 0));
+    const h = Math.max(0, Math.round(Number(reg.h) || 0));
+    if (w < 8 || h < 8) continue;
+    const id = String(reg.id);
+    activeIds.add(id);
+    let el = glassLensMap.get(id);
+    if (!el) {
+      el = document.createElement('div');
+      el.className = 'cielo-glass-lens';
+      el.dataset.glassId = id;
+      glassBackdropEl.appendChild(el);
+      glassLensMap.set(id, el);
+    }
+    const x = Math.max(0, Math.round(Number(reg.x) || 0));
+    const y = Math.max(0, Math.round(Number(reg.y) || 0));
+    const r = Math.max(0, Math.round(Number(reg.r) || 0));
+    el.style.left = `${x}px`;
+    el.style.top = `${y}px`;
+    el.style.width = `${w}px`;
+    el.style.height = `${h}px`;
+    el.style.borderRadius = `${r}px`;
+  }
+  for (const [id, el] of glassLensMap.entries()) {
+    if (!activeIds.has(id)) {
+      el.remove();
+      glassLensMap.delete(id);
+    }
+  }
+}
 
 function syncCieloSafeViewport() {
   const w = window.innerWidth || 0;

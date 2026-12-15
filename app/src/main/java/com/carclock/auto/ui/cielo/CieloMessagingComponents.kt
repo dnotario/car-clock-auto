@@ -138,15 +138,16 @@ internal fun CieloMessageHeadsUpBanner(
                 translationY = animatedDragY.coerceAtMost(14f)
                 alpha = (1f - (-animatedDragY / 130f).coerceIn(0f, 0.7f))
             }
-            .shadow(
-                elevation = 20.dp,
+            .cieloStainedGlass(
                 shape = shape,
-                ambientColor = tokens.shadowAmbient,
-                spotColor = tokens.shadowAmbient,
+                baseColor = tokens.cardSurfaceElevated,
+                accentColor = channelAccent,
+                tokens = tokens,
+                glassId = "headsup",
+                cornerRadiusDp = 26,
+                borderWidth = 1.6.dp,
+                elevation = 20.dp,
             )
-            .clip(shape)
-            .background(tokens.cardSurfaceElevated)
-            .border(1.5.dp, channelAccent.copy(alpha = 0.65f), shape)
             .pointerInput(thread.key) {
                 detectVerticalDragGestures(
                     onDragEnd = {
@@ -335,19 +336,20 @@ internal fun CieloMessagesCard(
         label = "cieloMsgCardBg",
     )
     val latestThread = threads.firstOrNull()
+    val cardAccent = latestThread?.let { channelAccentForMode(it.channel, tokens) } ?: tokens.primary
     val cardShape = RoundedCornerShape(CieloShape.CardRadius)
 
     Column(
         modifier = modifier
-            .shadow(
-                elevation = 18.dp,
+            .cieloStainedGlass(
                 shape = cardShape,
-                ambientColor = tokens.shadowAmbient,
-                spotColor = tokens.shadowAmbient,
+                baseColor = cardBg,
+                accentColor = cardAccent,
+                tokens = tokens,
+                glassId = "messages_card",
+                cornerRadiusDp = 26,
+                elevation = 18.dp,
             )
-            .clip(cardShape)
-            .background(cardBg)
-            .border(1.25.dp, tokens.outline, cardShape)
             .padding(if (compact) 12.dp else 16.dp),
         verticalArrangement = if (fillHeight) {
             Arrangement.SpaceBetween
@@ -634,6 +636,8 @@ internal fun CieloMessagingWindow(
         label = "cieloMsgWindowDrag",
     )
 
+    val windowAccent = openThread?.let { channelAccentForMode(it.channel, tokens) } ?: tokens.primary
+
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -643,15 +647,15 @@ internal fun CieloMessagingWindow(
                     translationY = animatedDrag.coerceAtLeast(0f)
                 }
             }
-            .shadow(
-                elevation = 24.dp,
+            .cieloStainedGlass(
                 shape = windowShape,
-                ambientColor = tokens.shadowAmbient,
-                spotColor = tokens.shadowAmbient,
-            )
-            .clip(windowShape)
-            .background(tokens.windowSurface)
-            .border(1.25.dp, tokens.outline, windowShape),
+                baseColor = tokens.windowSurface,
+                accentColor = windowAccent,
+                tokens = tokens,
+                glassId = "messages_window",
+                cornerRadiusDp = 28,
+                elevation = 24.dp,
+            ),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             // Left swipe-to-dismiss grab rail on wide screens

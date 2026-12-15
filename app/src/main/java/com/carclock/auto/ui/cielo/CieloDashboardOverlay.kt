@@ -43,6 +43,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -61,7 +62,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -122,6 +125,7 @@ internal fun CieloDashboardOverlay(
     onFinishNavVoice: () -> Unit,
     onCancelNavVoice: () -> Unit,
     onSafeInsetsChanged: (CarNavHub.MapSafeInsets) -> Unit,
+    onGlassRegionsChanged: (List<CarNavHub.GlassRegion>) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -343,9 +347,24 @@ internal fun CieloDashboardOverlay(
     val voiceModeIsReply = railVoiceReplyTarget != null && railVoiceReplyTarget.canReply
 
     val density = LocalDensity.current
+    val glassRegistry = remember(density, onGlassRegionsChanged) {
+        CieloGlassRegistry(density = density, onChanged = onGlassRegionsChanged)
+    }
+    DisposableEffect(glassRegistry) {
+        onDispose { glassRegistry.clear() }
+    }
     var measuredPortraitDeckHeightDp by remember { mutableIntStateOf(0) }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    CompositionLocalProvider(LocalCieloGlassRegistry provides glassRegistry) {
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                val pos = coords.positionInRoot()
+                glassRegistry.rootOriginX = pos.x
+                glassRegistry.rootOriginY = pos.y
+            },
+    ) {
         val maxWidthDp = maxWidth.value.roundToInt()
         val maxHeightDp = maxHeight.value.roundToInt()
         val isWideLayout = isCieloWideLayout(maxWidthDp, maxHeightDp)
@@ -879,6 +898,7 @@ internal fun CieloDashboardOverlay(
             )
         }
     }
+    }
 }
 
 /**
@@ -910,15 +930,15 @@ internal fun CieloFloatingRail(
     )
     val railShape = RoundedCornerShape(CieloShape.RailRadius)
     val itemMod = Modifier
-        .shadow(
-            elevation = 18.dp,
+        .cieloStainedGlass(
             shape = railShape,
-            ambientColor = tokens.shadowAmbient,
-            spotColor = tokens.shadowAmbient,
+            baseColor = railBg,
+            accentColor = tokens.primary,
+            tokens = tokens,
+            glassId = "rail",
+            cornerRadiusDp = 30,
+            elevation = 18.dp,
         )
-        .clip(railShape)
-        .background(railBg)
-        .border(1.dp, tokens.outline, railShape)
         .padding(if (compact) 6.dp else 8.dp)
 
     if (vertical) {
@@ -1499,10 +1519,15 @@ internal fun CieloEdgePeekPill(
         modifier = Modifier
             .defaultMinSize(minWidth = CieloTouch.CompactTarget, minHeight = 88.dp)
             .graphicsLayer { translationX = animatedPull }
-            .shadow(14.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
-            .clip(shape)
-            .background(tokens.railSurface)
-            .border(1.25.dp, tokens.outline, shape)
+            .cieloStainedGlass(
+                shape = shape,
+                baseColor = tokens.railSurface,
+                accentColor = tokens.primary,
+                tokens = tokens,
+                glassId = "peek",
+                cornerRadiusDp = 24,
+                elevation = 14.dp,
+            )
             .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { pullX = 0f },
@@ -1586,9 +1611,16 @@ internal fun CieloEdgeVoiceBar(
     Row(
         modifier = Modifier
             .widthIn(max = 580.dp)
-            .shadow(18.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
-            .clip(shape)
-            .background(tokens.cardSurfaceElevated)
+            .cieloStainedGlass(
+                shape = shape,
+                baseColor = tokens.cardSurfaceElevated,
+                accentColor = Color(0xFF9B72CB),
+                tokens = tokens,
+                glassId = "voice",
+                cornerRadiusDp = 28,
+                borderWidth = 0.dp,
+                elevation = 18.dp,
+            )
             .border(1.75.dp, glowBrush, shape)
             .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 8.dp else 10.dp),
         verticalAlignment = Alignment.CenterVertically,
