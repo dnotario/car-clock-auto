@@ -1399,27 +1399,124 @@ object CarMediaHub {
                 return@post
             }
 
-            // Final fallback: broadcast standard Android voice media search intent
-            val launched = runCatching {
-                val intent = android.content.Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
-                    putExtra(android.app.SearchManager.QUERY, cleanQuery)
-                    putExtras(buildPlayFromSearchExtras(cleanQuery, mediaType))
-                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                appCtx.startActivity(intent)
-                true
-            }.getOrDefault(false)
+            val msg = "Open a music app or connect Spotify to play \"$cleanQuery\""
+            postActionStatus(msg)
+            onResult(false, msg)
+        }
+    }
 
-            if (launched) {
-                val msg = "Playing \"$cleanQuery\"…"
-                postActionStatus(msg)
-                onResult(true, msg)
-            } else {
-                val msg = "Open a music app or connect Spotify to play \"$cleanQuery\""
-                postActionStatus(msg)
-                onResult(false, msg)
+    /**
+     * Attempts to play a `spotify:...` URI silently in the background via an active Spotify
+     * `MediaController` (`playFromUri` / `playFromMediaId`) without ever launching the Spotify UI.
+     */
+    internal fun playSpotifyUriViaSession(uri: String): Boolean {
+        if (uri.isBlank()) return false
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val ok = java.util.concurrent.atomic.AtomicBoolean(false)
+        val action = Runnable {
+            val ctrl = findSpotifyControllerLocked()
+            if (ctrl != null) {
+                val parsed = android.net.Uri.parse(uri)
+                val dispatched = try {
+                    ctrl.transportControls.playFromUri(parsed, null)
+                    true
+                } catch (_: Throwable) {
+                    try {
+                        ctrl.transportControls.playFromMediaId(uri, null)
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
+                if (dispatched) {
+                    AppLog.i("Dispatched silent background Spotify MediaSession play for $uri")
+                    ok.set(true)
+                }
+            }
+            latch.countDown()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            main.post(action)
+            try {
+                latch.await(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
             }
         }
+        return ok.get()
+    }
+
+    /**
+     * Wakes Spotify's background audio service silently (via its `MediaController` or targeted
+     * `ACTION_MEDIA_BUTTON` `KEYCODE_MEDIA_PLAY` broadcast) so it registers with Spotify Connect
+     * without ever launching the Spotify UI activity.
+     */
+    internal fun wakeSpotifyServiceInBackground(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val woke = java.util.concurrent.atomic.AtomicBoolean(false)
+        val action = Runnable {
+            val ctrl = findSpotifyControllerLocked()
+            if (ctrl != null) {
+                val sent = try {
+                    ctrl.transportControls.play()
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+                if (sent) {
+                    AppLog.i("Woke Spotify Connect silently via MediaController.play()")
+                    woke.set(true)
+                }
+            }
+            if (!woke.get()) {
+                val now = SystemClock.uptimeMillis()
+                val sentBroadcast = try {
+                    val down = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).apply {
+                        setPackage(SpotifyAppRemoteConfig.SPOTIFY_PACKAGE)
+                        putExtra(
+                            android.content.Intent.EXTRA_KEY_EVENT,
+                            KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY, 0),
+                        )
+                    }
+                    val up = android.content.Intent(android.content.Intent.ACTION_MEDIA_BUTTON).apply {
+                        setPackage(SpotifyAppRemoteConfig.SPOTIFY_PACKAGE)
+                        putExtra(
+                            android.content.Intent.EXTRA_KEY_EVENT,
+                            KeyEvent(now, now, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY, 0),
+                        )
+                    }
+                    appCtx.sendBroadcast(down)
+                    appCtx.sendBroadcast(up)
+                    AppLog.i("Sent silent background MEDIA_PLAY broadcast to Spotify")
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+                woke.set(sentBroadcast)
+            }
+            latch.countDown()
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action.run()
+        } else {
+            main.post(action)
+            try {
+                latch.await(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        return woke.get()
+    }
+
+    private fun findSpotifyControllerLocked(): MediaController? {
+        browserController?.takeIf { SpotifyAppRemoteConfig.isSpotifyPackage(it.packageName) }?.let { return it }
+        return activeControllers.values
+            .firstOrNull { SpotifyAppRemoteConfig.isSpotifyPackage(it.controller.packageName) }
+            ?.controller
     }
 
     private fun dispatchPlayFromSearch(

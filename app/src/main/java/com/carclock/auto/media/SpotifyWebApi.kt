@@ -950,38 +950,50 @@ object SpotifyWebApi {
 
                 if (resp.code == 404) {
                     // No active Connect device selected — look up available devices and target phone/first device
-                    val devResp = runCatching { apiGet(appCtx, "/me/player/devices") }.getOrNull()
-                    val device = devResp?.takeIf { it.code in 200..299 }
-                        ?.let { pickPlaybackDevice(parseDevicesJson(it.body)) }
-                    if (device != null) {
-                        AppLog.i("Targeting Spotify Connect device '${device.name}' (${device.type})")
-                        resp = apiRequest(
-                            appCtx,
-                            "PUT",
-                            "/me/player/play?device_id=${urlEncode(device.id)}",
-                            body,
-                        )
-                        if (resp.code in 200..299) {
+                    if (tryPlayOnAvailableConnectDevice(appCtx, body)) {
+                        main.post { onResult(true, null) }
+                        return@execute
+                    }
+
+                    // Tier 3 (silent background): connect App Remote with showAuthView=false — never launches Spotify UI
+                    if (SpotifyRemoteBridge.connectAndPlayUriSilently(appCtx, uri)) {
+                        AppLog.i("Started '${item.title}' silently via background App Remote")
+                        main.post { onResult(true, null) }
+                        return@execute
+                    }
+
+                    // Tier 4 (silent background): wake Spotify's background audio service and retry Connect,
+                    // or dispatch via active Spotify MediaSession — NEVER calls startActivity / opens Spotify UI.
+                    if (CarMediaHub.wakeSpotifyServiceInBackground(appCtx)) {
+                        try {
+                            Thread.sleep(1_100L)
+                        } catch (_: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                        }
+                        if (tryPlayOnAvailableConnectDevice(appCtx, body)) {
+                            AppLog.i("Started '${item.title}' via Spotify Connect after silent background wake")
                             main.post { onResult(true, null) }
                             return@execute
                         }
                     }
 
-                    // Tier 3: Spotify app on phone is asleep / not registered with Connect yet — launch spotify: URI
-                    if (launchSpotifyUriFallback(appCtx, uri)) {
-                        AppLog.i("Woke Spotify app via URI fallback for '${item.title}'")
-                        main.post { onResult(true, "Opening ${item.title} in Spotify…") }
+                    if (CarMediaHub.playSpotifyUriViaSession(uri)) {
+                        main.post { onResult(true, null) }
                         return@execute
                     }
+
                     main.post {
-                        onResult(false, "Open Spotify once on your phone so it becomes an active playback device.")
+                        onResult(false, "Spotify is asleep — tap Play once to wake playback in background.")
                     }
                     return@execute
                 }
 
                 if (resp.code == 403 && resp.body.contains("PREMIUM_REQUIRED", ignoreCase = true)) {
-                    if (launchSpotifyUriFallback(appCtx, uri)) {
-                        main.post { onResult(true, "Opened ${item.title} in Spotify") }
+                    // Try silent App Remote / MediaSession playback without ever launching Spotify UI
+                    if (SpotifyRemoteBridge.connectAndPlayUriSilently(appCtx, uri) ||
+                        CarMediaHub.playSpotifyUriViaSession(uri)
+                    ) {
+                        main.post { onResult(true, null) }
                     } else {
                         main.post { onResult(false, "Spotify Premium is required for remote playback control.") }
                     }
@@ -996,6 +1008,21 @@ object SpotifyWebApi {
                 main.post { onResult(false, "Spotify play error: ${e.message ?: "network error"}") }
             }
         }
+    }
+
+    private fun tryPlayOnAvailableConnectDevice(appCtx: Context, body: String): Boolean {
+        val devResp = runCatching { apiGet(appCtx, "/me/player/devices") }.getOrNull()
+        val device = devResp?.takeIf { it.code in 200..299 }
+            ?.let { pickPlaybackDevice(parseDevicesJson(it.body)) }
+            ?: return false
+        AppLog.i("Targeting Spotify Connect device '${device.name}' (${device.type})")
+        val resp = apiRequest(
+            appCtx,
+            "PUT",
+            "/me/player/play?device_id=${urlEncode(device.id)}",
+            body,
+        )
+        return resp.code in 200..299
     }
 
     fun sendTransportCommand(context: Context, method: String, path: String) {
@@ -1197,16 +1224,6 @@ object SpotifyWebApi {
             }
         }
     }
-
-    private fun launchSpotifyUriFallback(context: Context, spotifyUri: String): Boolean = runCatching {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(spotifyUri)).apply {
-            setPackage(SpotifyAppRemoteConfig.SPOTIFY_PACKAGE)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            putExtra(Intent.EXTRA_REFERRER, Uri.parse("android-app://${context.packageName}"))
-        }
-        context.startActivity(intent)
-        true
-    }.getOrDefault(false)
 
     // -------------------------------------------------------------------------
     // Artwork Loader with LRU Cache

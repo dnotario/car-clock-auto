@@ -204,8 +204,8 @@ android {
         applicationId = "com.carclock.auto"
         minSdk = 26
         targetSdk = 36
-        versionCode = 55
-        versionName = "0.39.0"
+        versionCode = 56
+        versionName = "0.39.1"
     }
 
     signingConfigs {
