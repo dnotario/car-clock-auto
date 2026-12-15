@@ -593,4 +593,22 @@ class MediaAndWebAppTest {
         assertEquals(1, com.carclock.auto.ui.filterSpotifySearchItems(items, com.carclock.auto.ui.CieloSpotifySearchFilter.ALBUMS).size)
         assertEquals(1, com.carclock.auto.ui.filterSpotifySearchItems(items, com.carclock.auto.ui.CieloSpotifySearchFilter.PLAYLISTS).size)
     }
+
+    @Test
+    fun recordsAndDeduplicatesPhoneKeyboardHistory() {
+        var hist = emptyList<String>()
+        hist = com.carclock.auto.ui.PhoneKeyboardHistory.record(hist, "  Daft Punk  ", maxItems = 3)
+        hist = com.carclock.auto.ui.PhoneKeyboardHistory.record(hist, "M83", maxItems = 3)
+        hist = com.carclock.auto.ui.PhoneKeyboardHistory.record(hist, "Waveform", maxItems = 3)
+        assertEquals(listOf("Waveform", "M83", "Daft Punk"), hist)
+
+        // Case-insensitive dedup promotes query back to the front without duplicating
+        hist = com.carclock.auto.ui.PhoneKeyboardHistory.record(hist, "daft punk", maxItems = 3)
+        assertEquals(listOf("daft punk", "Waveform", "M83"), hist)
+
+        // New query evicts oldest beyond maxItems; blank queries are ignored
+        hist = com.carclock.auto.ui.PhoneKeyboardHistory.record(hist, "Kavinsky", maxItems = 3)
+        assertEquals(listOf("Kavinsky", "daft punk", "Waveform"), hist)
+        assertEquals(hist, com.carclock.auto.ui.PhoneKeyboardHistory.record(hist, "   ", maxItems = 3))
+    }
 }

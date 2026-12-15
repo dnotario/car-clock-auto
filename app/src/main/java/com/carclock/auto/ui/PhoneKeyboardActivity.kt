@@ -95,9 +95,18 @@ class PhoneKeyboardActivity : ComponentActivity() {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF38BDF8))) {
+                val mode = activeMode.value
+                var recentQueries by remember(mode) {
+                    mutableStateOf(PhoneKeyboardHistory.load(this, mode))
+                }
                 PhoneCarKeyboardScreen(
-                    mode = activeMode.value,
+                    mode = mode,
                     initialQuery = initialText.value,
+                    recentQueries = recentQueries,
+                    onClearRecents = {
+                        PhoneKeyboardHistory.clear(this, mode)
+                        recentQueries = emptyList()
+                    },
                     onQueryChanged = { q ->
                         if (activeMode.value == MODE_SPOTIFY_SEARCH) {
                             CarMediaHub.updateLiveSpotifySearchQuery(q)
@@ -108,6 +117,7 @@ class PhoneKeyboardActivity : ComponentActivity() {
                     onSubmit = { q ->
                         val trimmed = q.trim()
                         if (trimmed.isNotEmpty()) {
+                            PhoneKeyboardHistory.saveQuery(this, activeMode.value, trimmed)
                             if (activeMode.value == MODE_SPOTIFY_SEARCH) {
                                 CarMediaHub.searchSpotify(this, trimmed)
                             } else {
@@ -229,10 +239,51 @@ class PhoneKeyboardActivity : ComponentActivity() {
     }
 }
 
+internal object PhoneKeyboardHistory {
+    private const val PREFS_NAME = "carclock_keyboard_history"
+    private const val DELIM = "\u001F"
+    const val MAX_ITEMS = 6
+
+    private fun keyFor(mode: String): String =
+        if (mode == PhoneKeyboardActivity.MODE_SPOTIFY_SEARCH) "recent_spotify" else "recent_nav"
+
+    fun record(existing: List<String>, query: String, maxItems: Int = MAX_ITEMS): List<String> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return existing.take(maxItems)
+        val filtered = existing.filterNot { it.equals(trimmed, ignoreCase = true) }
+        return (listOf(trimmed) + filtered).take(maxItems)
+    }
+
+    fun load(context: Context, mode: String): List<String> {
+        val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(keyFor(mode), null)
+            .orEmpty()
+        if (raw.isBlank()) return emptyList()
+        return raw.split(DELIM).map { it.trim() }.filter { it.isNotEmpty() }.take(MAX_ITEMS)
+    }
+
+    fun saveQuery(context: Context, mode: String, query: String) {
+        val updated = record(load(context, mode), query)
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(keyFor(mode), updated.joinToString(DELIM))
+            .apply()
+    }
+
+    fun clear(context: Context, mode: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(keyFor(mode))
+            .apply()
+    }
+}
+
 @Composable
 private fun PhoneCarKeyboardScreen(
     mode: String,
     initialQuery: String,
+    recentQueries: List<String>,
+    onClearRecents: () -> Unit,
     onQueryChanged: (String) -> Unit,
     onSubmit: (String) -> Unit,
     onClose: () -> Unit,
@@ -284,7 +335,7 @@ private fun PhoneCarKeyboardScreen(
     ) {
         Column(
             modifier = Modifier.fillMaxSize(),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             // Header with clear car-screen handoff callout
             Row(
@@ -371,6 +422,30 @@ private fun PhoneCarKeyboardScreen(
                         color = Color(0xFF94A3B8),
                     )
                 },
+                trailingIcon = if (fieldValue.text.isNotEmpty()) {
+                    {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1E293B))
+                                .clickable {
+                                    fieldValue = TextFieldValue("")
+                                    onQueryChanged("")
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = CarIcons.Close,
+                                contentDescription = "Clear search",
+                                tint = Color(0xFFE2E8F0),
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color(0xFFF8FAFC),
                     unfocusedTextColor = Color(0xFFF8FAFC),
@@ -387,32 +462,104 @@ private fun PhoneCarKeyboardScreen(
                 ),
             )
 
-            // Quick 1-tap category pills
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                quickCategories.forEach { (label, query) ->
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xFF1E293B))
-                            .border(1.dp, Color(0xFF334155), CircleShape)
-                            .clickable {
-                                fieldValue = TextFieldValue(query, TextRange(query.length))
-                                onQueryChanged(query)
-                                onSubmit(query)
-                            }
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+            // 1-tap Recent Searches section (persisted across drives)
+            if (recentQueries.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = label,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            text = "Recent",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
                         )
+                        Text(
+                            text = "Clear",
+                            color = accent,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onClearRecents)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        recentQueries.forEach { recent ->
+                            Row(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.14f))
+                                    .border(1.dp, accent.copy(alpha = 0.42f), CircleShape)
+                                    .clickable {
+                                        fieldValue = TextFieldValue(recent, TextRange(recent.length))
+                                        onQueryChanged(recent)
+                                        onSubmit(recent)
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Icon(
+                                    imageVector = CarIcons.Search,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(15.dp),
+                                )
+                                Text(
+                                    text = recent,
+                                    color = Color(0xFFF8FAFC),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Quick 1-tap category pills
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = if (isSpotify) "Quick Picks" else "Quick Categories",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    quickCategories.forEach { (label, query) ->
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFF1E293B))
+                                .border(1.dp, Color(0xFF334155), CircleShape)
+                                .clickable {
+                                    fieldValue = TextFieldValue(query, TextRange(query.length))
+                                    onQueryChanged(query)
+                                    onSubmit(query)
+                                }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                 }
             }

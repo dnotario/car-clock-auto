@@ -79,6 +79,7 @@ import com.carclock.auto.launcher.WebAppStore.WebApp
 import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.media.CarMediaNotificationListener
 import com.carclock.auto.media.SpotifyAppRemoteConfig
+import com.carclock.auto.media.SpotifyRemoteBridge
 import com.carclock.auto.messaging.CarMessageSpeaker
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.messaging.CarMessageStore.ChannelType
@@ -142,6 +143,7 @@ internal fun CieloDashboardOverlay(
     val sessionAccessGranted by CarMediaHub.sessionAccessGranted.collectAsState()
     val mediaActionStatus by CarMediaHub.actionStatus.collectAsState()
     val spotifyConfig by SpotifyAppRemoteConfig.config.collectAsState()
+    val spotifyBridgeState by SpotifyRemoteBridge.state.collectAsState()
 
     val threads by CarMessageStore.conversations.collectAsState()
     val speakingThreadKey by CarMessageSpeaker.speakingThreadKey.collectAsState()
@@ -1011,6 +1013,11 @@ internal fun CieloDashboardOverlay(
                     webApps = webApps,
                     tokens = tokens,
                     compact = compact,
+                    isWideLayout = isWideLayout,
+                    spotifyStatusText = spotifyBridgeState.statusText,
+                    spotifyConnected = spotifyBridgeState.webSignedIn || spotifyBridgeState.connected,
+                    onOpenMediaWindow = { openWindow = CieloOverlayWindow.MEDIA },
+                    onRefreshMedia = { CarMediaHub.refresh(context) },
                     onSelectTheme = onSelectTheme,
                     onExitToCar = onExitToCar,
                     onTestCarAudio = onTestCarAudio,

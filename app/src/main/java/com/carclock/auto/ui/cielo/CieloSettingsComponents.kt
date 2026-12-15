@@ -3,6 +3,7 @@ package com.carclock.auto.ui
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,9 +11,13 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -50,9 +56,10 @@ import java.util.Locale
 /**
  * Overlapping Material 3 Expressive **Settings** app launched from Cielo's floating rail.
  *
- * Replaces the old top row and parked tabs by centralizing:
+ * Centralizes:
  * - **Exit to Car** (returns to native infotainment screen)
  * - **Display Theme** (`Auto` / `Day` / `Night`)
+ * - **Spotify & Media** (live Web API / App Remote status + 1-tap Library & Refresh)
  * - **Car Speakers & Audio** (live status, direct AAP test chime, Media Capture prompt, mute/BT toggles)
  * - **Live GPS** (car head-unit vs phone GPS readout + 1-tap Recenter GPS)
  * - **Parked Web Apps / PWAs** quick launcher (when parked)
@@ -75,6 +82,11 @@ internal fun CieloSettingsWindow(
     onRecenterGps: () -> Unit,
     onOpenWebApp: (WebApp) -> Unit,
     onCloseWindow: () -> Unit,
+    isWideLayout: Boolean = true,
+    spotifyStatusText: String? = null,
+    spotifyConnected: Boolean = false,
+    onOpenMediaWindow: (() -> Unit)? = null,
+    onRefreshMedia: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -88,12 +100,18 @@ internal fun CieloSettingsWindow(
         label = "cieloSettingsWindowDrag",
     )
     val windowShape = RoundedCornerShape(CieloShape.WindowRadius)
+    val accessibleGreen = if (tokens.isDark) tokens.playingGreen else Color(0xFF047857)
+    val accessibleAmber = if (tokens.isDark) Color(0xFFF59E0B) else Color(0xFFB45309)
 
-    Column(
+    Box(
         modifier = modifier
             .graphicsLayer {
-                translationX = animatedDrag.coerceAtLeast(0f)
-                alpha = (1f - (animatedDrag / 320f).coerceIn(0f, 0.50f))
+                if (isWideLayout) {
+                    translationX = animatedDrag.coerceAtLeast(0f)
+                    alpha = (1f - (animatedDrag / 320f).coerceIn(0f, 0.50f))
+                } else {
+                    translationY = animatedDrag.coerceAtLeast(0f)
+                }
             }
             .cieloStainedGlass(
                 shape = windowShape,
@@ -105,7 +123,8 @@ internal fun CieloSettingsWindow(
                 elevation = 24.dp,
             )
             .cieloSwipeInterceptor(
-                allowHorizontal = true,
+                key1 = isWideLayout,
+                allowHorizontal = isWideLayout,
                 allowVertical = false,
                 horizontalDirection = +1,
                 onDragStart = { dismissDragPx = 0f },
@@ -117,348 +136,463 @@ internal fun CieloSettingsWindow(
                     dismissDragPx = 0f
                 },
                 onDragCancel = { dismissDragPx = 0f },
-            )
-            .padding(if (compact) 14.dp else 18.dp),
-        verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
+            ),
     ) {
-        // Header row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(if (compact) 42.dp else 48.dp)
-                    .clip(CircleShape)
-                    .background(tokens.primaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CarIcons.Settings,
-                    contentDescription = null,
-                    tint = tokens.onPrimaryContainer,
-                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
-                )
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Cohesive left grab-pill visual cue matching Media & Messaging floating windows
+            if (isWideLayout) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(22.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(48.dp)
+                            .clip(CircleShape)
+                            .background(tokens.outline),
+                    )
+                }
             }
 
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Settings",
-                    color = tokens.textPrimary,
-                    fontSize = if (compact) CieloType.HeroCompact else CieloType.Hero,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                )
-                val statusSummary = buildString {
-                    append(if (carState.drivingRestricted) "DRIVING" else "PARKED")
-                    val spd = carState.speedKmh
-                    if (spd != null && spd > 0) append("  •  $spd km/h")
-                    carState.gear?.takeIf { it.isNotBlank() }?.let { append("  •  $it") }
-                }
-                Text(
-                    text = statusSummary,
-                    color = if (carState.drivingRestricted) Color(0xFFD97706) else tokens.playingGreen,
-                    style = TextStyle(
-                        fontSize = CieloType.Label,
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(
+                        start = if (isWideLayout) 6.dp else 14.dp,
+                        end = if (compact) 14.dp else 18.dp,
+                        top = if (compact) 12.dp else 16.dp,
+                        bottom = if (compact) 12.dp else 16.dp,
                     ),
-                    maxLines = 1,
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(CieloTouch.CompactTarget)
-                    .clip(CircleShape)
-                    .background(tokens.tonalContainer)
-                    .cieloTactileClickable(onClick = onCloseWindow),
-                contentAlignment = Alignment.Center,
+                verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 14.dp),
             ) {
-                Icon(
-                    imageVector = CarIcons.Close,
-                    contentDescription = "Close Settings",
-                    tint = tokens.textPrimary,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
-        ) {
-            // 1. Primary Car Control: Exit to Car
-            if (onExitToCar != null) {
-                CieloSettingsActionTile(
-                    icon = CarIcons.ExitToApp,
-                    title = "Exit to Car",
-                    subtitle = "Return to native car screen",
-                    accent = Color(0xFFD97706),
-                    tokens = tokens,
-                    compact = compact,
-                    onClick = onExitToCar,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-
-            // 2. Display Theme (Auto / Day / Night)
-            CieloSettingsSection(title = "Display Theme", tokens = tokens) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
-                ) {
-                    for (option in CieloThemeOverride.entries) {
-                        val selected = themeOverride == option
-                        val icon = when (option) {
-                            CieloThemeOverride.AUTO -> CarIcons.Dashboard
-                            CieloThemeOverride.DAY -> CarIcons.WbSunny
-                            CieloThemeOverride.NIGHT -> CarIcons.NightsStay
-                        }
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .defaultMinSize(minHeight = CieloTouch.CompactTarget)
-                                .clip(RoundedCornerShape(CieloShape.PillRadius))
-                                .background(if (selected) tokens.primaryContainer else tokens.tonalContainer)
-                                .border(
-                                    width = 1.25.dp,
-                                    color = if (selected) tokens.primary else tokens.outlineSubtle,
-                                    shape = RoundedCornerShape(CieloShape.PillRadius),
+                if (!isWideLayout) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(18.dp)
+                            .pointerInput(Unit) {
+                                detectDragGestures(
+                                    onDragEnd = {
+                                        if (dismissDragPx > 90f) onCloseWindow()
+                                        dismissDragPx = 0f
+                                    },
+                                    onDragCancel = { dismissDragPx = 0f },
+                                    onDrag = { _, dragAmount ->
+                                        dismissDragPx = (dismissDragPx + dragAmount.y).coerceIn(0f, 320f)
+                                    },
                                 )
-                                .cieloTactileClickable { onSelectTheme(option) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (selected) tokens.onPrimaryContainer else tokens.textSecondary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Text(
-                                text = option.label,
-                                color = if (selected) tokens.onPrimaryContainer else tokens.textPrimary,
-                                fontSize = CieloType.Action,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 3. Car Speakers & Audio Diagnostics + Controls
-            CieloSettingsSection(title = "Car Speakers & Audio", tokens = tokens) {
-                val audioHealthy = audioStatus.startsWith("Streaming", ignoreCase = true) ||
-                    audioStatus.startsWith("Ready", ignoreCase = true) ||
-                    audioStatus.startsWith("Test chime sent", ignoreCase = true)
-                Text(
-                    text = audioStatus.ifBlank { if (audioCaptureAuthorized) "USB Audio Ready" else "Media Capture not authorized" },
-                    color = if (audioHealthy) tokens.playingGreen else Color(0xFFD97706),
-                    fontSize = CieloType.Label,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
-                    Text(
-                        text = "BT: $btMediaStatus",
-                        color = tokens.textSecondary,
-                        fontSize = CieloType.Meta,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
-                ) {
-                    if (onTestCarAudio != null) {
-                        CieloSettingsPillButton(
-                            icon = CarIcons.VolumeUp,
-                            label = "Test Car Speakers",
-                            highlighted = true,
-                            tokens = tokens,
-                            onClick = onTestCarAudio,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                    if (!audioCaptureAuthorized && onRequestAudioCapture != null) {
-                        CieloSettingsPillButton(
-                            icon = CarIcons.MusicNote,
-                            label = "Enable USB Audio",
-                            highlighted = false,
-                            tokens = tokens,
-                            onClick = onRequestAudioCapture,
-                            modifier = Modifier.weight(1f),
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(42.dp)
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(tokens.outline),
                         )
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
-                ) {
-                    CieloSettingsToggleChip(
-                        label = if (mutePhoneSpeaker) "Mute Phone: On" else "Mute Phone: Off",
-                        checked = mutePhoneSpeaker,
-                        tokens = tokens,
-                        onClick = {
-                            val next = !mutePhoneSpeaker
-                            mutePhoneSpeaker = next
-                            PhoneAudioMuter.setMuteSpeakerEnabled(context, next)
-                            ProjectionService.refreshPhoneMutePolicy(context)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                    CieloSettingsToggleChip(
-                        label = if (stopCarBtMedia) "USB Audio Priority" else "Keep Car BT",
-                        checked = stopCarBtMedia,
-                        tokens = tokens,
-                        onClick = {
-                            val next = !stopCarBtMedia
-                            stopCarBtMedia = next
-                            CarBluetoothMediaManager.setStopBtMediaEnabled(context, next)
-                            ProjectionService.refreshPhoneMutePolicy(context)
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-            }
-
-            // 4. Live GPS & Location Status + Recenter
-            CieloSettingsSection(title = "GPS & Location", tokens = tokens) {
+                // Header row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        if (gpsFix != null) {
-                            val accText = gpsFix.accuracyM?.let { " ±${it.toInt()}m" } ?: ""
-                            val ageLabel = formatRelativeTime(gpsFix.timestampMs).ifEmpty { "Now" }
-                            Text(
-                                text = "${gpsFix.source.label}$accText • $ageLabel",
-                                color = tokens.playingGreen,
-                                fontSize = CieloType.Label,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%.5f, %.5f", gpsFix.lat, gpsFix.lon),
-                                color = tokens.textSecondary,
-                                style = TextStyle(
-                                    fontSize = CieloType.Meta,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                maxLines = 1,
-                            )
-                        } else {
-                            Text(
-                                text = "Waiting for GPS lock…",
-                                color = Color(0xFFD97706),
-                                fontSize = CieloType.Label,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = "Uses car head-unit GPS & phone location",
-                                color = tokens.textSecondary,
-                                fontSize = CieloType.Meta,
-                            )
-                        }
+                    Box(
+                        modifier = Modifier
+                            .size(if (compact) 42.dp else 48.dp)
+                            .clip(CircleShape)
+                            .background(tokens.primaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = CarIcons.Settings,
+                            contentDescription = null,
+                            tint = tokens.onPrimaryContainer,
+                            modifier = Modifier.size(if (compact) 21.dp else 24.dp),
+                        )
                     }
 
-                    CieloSettingsPillButton(
-                        icon = CarIcons.GpsFixed,
-                        label = "Recenter",
-                        highlighted = gpsFix != null,
-                        tokens = tokens,
-                        onClick = {
-                            onRecenterGps()
-                            onCloseWindow()
-                        },
-                    )
-                }
-            }
-
-            // 5. Parked Web Apps / PWAs (only launchable when parked)
-            if (webApps.isNotEmpty()) {
-                CieloSettingsSection(
-                    title = if (carState.drivingRestricted) "Web Apps (Park to use)" else "Web Apps (Parked)",
-                    tokens = tokens,
-                ) {
-                    if (carState.drivingRestricted) {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Shift into Park to launch full-screen web apps.",
-                            color = tokens.textMuted,
-                            fontSize = CieloType.Meta,
-                            fontWeight = FontWeight.Medium,
+                            text = "Settings",
+                            color = tokens.textPrimary,
+                            fontSize = if (compact) CieloType.HeroCompact else CieloType.Hero,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
                         )
-                    } else {
-                        FlowRow(
+                        val statusSummary = buildString {
+                            append(if (carState.drivingRestricted) "DRIVING" else "PARKED")
+                            val spd = carState.speedKmh
+                            if (spd != null && spd > 0) append("  •  $spd km/h")
+                            carState.gear?.takeIf { it.isNotBlank() }?.let { append("  •  $it") }
+                        }
+                        Text(
+                            text = statusSummary,
+                            color = if (carState.drivingRestricted) accessibleAmber else accessibleGreen,
+                            style = TextStyle(
+                                fontSize = CieloType.Label,
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .size(CieloTouch.CompactTarget)
+                            .clip(CircleShape)
+                            .background(tokens.tonalContainer)
+                            .cieloTactileClickable(onClick = onCloseWindow),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = CarIcons.Close,
+                            contentDescription = "Close Settings",
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
+                ) {
+                    // 1. Primary Car Control: Exit to Car
+                    if (onExitToCar != null) {
+                        CieloSettingsActionTile(
+                            icon = CarIcons.ExitToApp,
+                            title = "Exit to Car",
+                            subtitle = "Return to native car screen",
+                            accent = accessibleAmber,
+                            tokens = tokens,
+                            compact = compact,
+                            onClick = onExitToCar,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    // 2. Display Theme (Auto / Day / Night)
+                    CieloSettingsSection(title = "Display Theme", tokens = tokens) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
-                            verticalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                         ) {
-                            webApps.take(6).forEach { app ->
+                            for (option in CieloThemeOverride.entries) {
+                                val selected = themeOverride == option
+                                val icon = when (option) {
+                                    CieloThemeOverride.AUTO -> CarIcons.Dashboard
+                                    CieloThemeOverride.DAY -> CarIcons.WbSunny
+                                    CieloThemeOverride.NIGHT -> CarIcons.NightsStay
+                                }
                                 Row(
                                     modifier = Modifier
+                                        .weight(1f)
                                         .defaultMinSize(minHeight = CieloTouch.CompactTarget)
                                         .clip(RoundedCornerShape(CieloShape.PillRadius))
-                                        .background(tokens.tonalContainer)
-                                        .border(1.dp, tokens.outlineSubtle, RoundedCornerShape(CieloShape.PillRadius))
-                                        .cieloTactileClickable {
-                                            onCloseWindow()
-                                            onOpenWebApp(app)
-                                        }
-                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        .background(if (selected) tokens.primaryContainer else tokens.tonalContainer)
+                                        .border(
+                                            width = 1.25.dp,
+                                            color = if (selected) tokens.primary else tokens.outlineSubtle,
+                                            shape = RoundedCornerShape(CieloShape.PillRadius),
+                                        )
+                                        .cieloTactileClickable { onSelectTheme(option) }
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
                                 ) {
                                     Icon(
-                                        imageVector = CarIcons.Globe,
+                                        imageVector = icon,
                                         contentDescription = null,
-                                        tint = tokens.primary,
-                                        modifier = Modifier.size(19.dp),
+                                        tint = if (selected) tokens.onPrimaryContainer else tokens.textSecondary,
+                                        modifier = Modifier.size(20.dp),
                                     )
                                     Text(
-                                        text = app.name,
-                                        color = tokens.textPrimary,
-                                        fontSize = CieloType.Label,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text = option.label,
+                                        color = if (selected) tokens.onPrimaryContainer else tokens.textPrimary,
+                                        fontSize = CieloType.Action,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
                                     )
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            // 6. Compact Session Info Footer
-            val infoParts = listOfNotNull(
-                carState.headUnitName.takeIf { it.isNotBlank() },
-                carState.videoInfo.takeIf { it.isNotBlank() },
-                carState.parkingBrakeOn?.let { if (it) "Brake On" else "Brake Off" },
-            )
-            if (infoParts.isNotEmpty()) {
-                Text(
-                    text = infoParts.joinToString("  •  "),
-                    color = tokens.textMuted,
-                    fontSize = CieloType.Meta,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
+                    // 3. Spotify & Media Status + Quick Actions
+                    if (!spotifyStatusText.isNullOrBlank() || onOpenMediaWindow != null) {
+                        CieloSettingsSection(title = "Spotify & Media", tokens = tokens) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (spotifyConnected) accessibleGreen else accessibleAmber),
+                                )
+                                Text(
+                                    text = spotifyStatusText?.takeIf { it.isNotBlank() }
+                                        ?: if (spotifyConnected) "Spotify Connected" else "Configure Spotify on phone",
+                                    color = if (spotifyConnected) accessibleGreen else accessibleAmber,
+                                    fontSize = CieloType.Label,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (onOpenMediaWindow != null || onRefreshMedia != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                                ) {
+                                    if (onOpenMediaWindow != null) {
+                                        CieloSettingsPillButton(
+                                            icon = CarIcons.QueueMusic,
+                                            label = "Open Library",
+                                            highlighted = spotifyConnected,
+                                            tokens = tokens,
+                                            onClick = onOpenMediaWindow,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                    if (onRefreshMedia != null) {
+                                        CieloSettingsPillButton(
+                                            icon = CarIcons.Refresh,
+                                            label = "Refresh Media",
+                                            highlighted = false,
+                                            tokens = tokens,
+                                            onClick = onRefreshMedia,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 4. Car Speakers & Audio Diagnostics + Controls
+                    CieloSettingsSection(title = "Car Speakers & Audio", tokens = tokens) {
+                        val audioHealthy = audioStatus.startsWith("Streaming", ignoreCase = true) ||
+                            audioStatus.startsWith("Ready", ignoreCase = true) ||
+                            audioStatus.startsWith("Test chime sent", ignoreCase = true)
+                        Text(
+                            text = audioStatus.ifBlank { if (audioCaptureAuthorized) "USB Audio Ready" else "Media Capture not authorized" },
+                            color = if (audioHealthy) accessibleGreen else accessibleAmber,
+                            fontSize = CieloType.Label,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
+                            Text(
+                                text = "BT: $btMediaStatus",
+                                color = tokens.textSecondary,
+                                fontSize = CieloType.Meta,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                        ) {
+                            if (onTestCarAudio != null) {
+                                CieloSettingsPillButton(
+                                    icon = CarIcons.VolumeUp,
+                                    label = "Test Car Speakers",
+                                    highlighted = true,
+                                    tokens = tokens,
+                                    onClick = onTestCarAudio,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                            if (!audioCaptureAuthorized && onRequestAudioCapture != null) {
+                                CieloSettingsPillButton(
+                                    icon = CarIcons.MusicNote,
+                                    label = "Enable USB Audio",
+                                    highlighted = false,
+                                    tokens = tokens,
+                                    onClick = onRequestAudioCapture,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                        ) {
+                            CieloSettingsToggleChip(
+                                label = if (mutePhoneSpeaker) "Mute Phone: On" else "Mute Phone: Off",
+                                checked = mutePhoneSpeaker,
+                                tokens = tokens,
+                                onClick = {
+                                    val next = !mutePhoneSpeaker
+                                    mutePhoneSpeaker = next
+                                    PhoneAudioMuter.setMuteSpeakerEnabled(context, next)
+                                    ProjectionService.refreshPhoneMutePolicy(context)
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            CieloSettingsToggleChip(
+                                label = if (stopCarBtMedia) "USB Audio Priority" else "Keep Car BT",
+                                checked = stopCarBtMedia,
+                                tokens = tokens,
+                                onClick = {
+                                    val next = !stopCarBtMedia
+                                    stopCarBtMedia = next
+                                    CarBluetoothMediaManager.setStopBtMediaEnabled(context, next)
+                                    ProjectionService.refreshPhoneMutePolicy(context)
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    // 5. Live GPS & Location Status + Recenter
+                    CieloSettingsSection(title = "GPS & Location", tokens = tokens) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                if (gpsFix != null) {
+                                    val accText = gpsFix.accuracyM?.let { " ±${it.toInt()}m" } ?: ""
+                                    val ageLabel = formatRelativeTime(gpsFix.timestampMs).ifEmpty { "Now" }
+                                    Text(
+                                        text = "${gpsFix.source.label}$accText • $ageLabel",
+                                        color = accessibleGreen,
+                                        fontSize = CieloType.Label,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = String.format(Locale.US, "%.5f, %.5f", gpsFix.lat, gpsFix.lon),
+                                        color = tokens.textSecondary,
+                                        style = TextStyle(
+                                            fontSize = CieloType.Meta,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        maxLines = 1,
+                                    )
+                                } else {
+                                    Text(
+                                        text = "Waiting for GPS lock…",
+                                        color = accessibleAmber,
+                                        fontSize = CieloType.Label,
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                    Text(
+                                        text = "Uses car head-unit GPS & phone location",
+                                        color = tokens.textSecondary,
+                                        fontSize = CieloType.Meta,
+                                    )
+                                }
+                            }
+
+                            CieloSettingsPillButton(
+                                icon = CarIcons.GpsFixed,
+                                label = "Recenter",
+                                highlighted = gpsFix != null,
+                                tokens = tokens,
+                                onClick = {
+                                    onRecenterGps()
+                                    onCloseWindow()
+                                },
+                            )
+                        }
+                    }
+
+                    // 6. Parked Web Apps / PWAs (only launchable when parked)
+                    if (webApps.isNotEmpty()) {
+                        CieloSettingsSection(
+                            title = if (carState.drivingRestricted) "Web Apps (Park to use)" else "Web Apps (Parked)",
+                            tokens = tokens,
+                        ) {
+                            if (carState.drivingRestricted) {
+                                Text(
+                                    text = "Shift into Park to launch full-screen web apps.",
+                                    color = tokens.textMuted,
+                                    fontSize = CieloType.Meta,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            } else {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                                    verticalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                                ) {
+                                    webApps.take(6).forEach { app ->
+                                        Row(
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = CieloTouch.CompactTarget)
+                                                .clip(RoundedCornerShape(CieloShape.PillRadius))
+                                                .background(tokens.tonalContainer)
+                                                .border(1.dp, tokens.outlineSubtle, RoundedCornerShape(CieloShape.PillRadius))
+                                                .cieloTactileClickable {
+                                                    onCloseWindow()
+                                                    onOpenWebApp(app)
+                                                }
+                                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = CarIcons.Globe,
+                                                contentDescription = null,
+                                                tint = tokens.primary,
+                                                modifier = Modifier.size(19.dp),
+                                            )
+                                            Text(
+                                                text = app.name,
+                                                color = tokens.textPrimary,
+                                                fontSize = CieloType.Label,
+                                                fontWeight = FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 7. Compact Session Info Footer
+                    val infoParts = listOfNotNull(
+                        carState.headUnitName.takeIf { it.isNotBlank() },
+                        carState.videoInfo.takeIf { it.isNotBlank() },
+                        carState.parkingBrakeOn?.let { if (it) "Brake On" else "Brake Off" },
+                    )
+                    if (infoParts.isNotEmpty()) {
+                        Text(
+                            text = infoParts.joinToString("  •  "),
+                            color = tokens.textMuted,
+                            fontSize = CieloType.Meta,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                        )
+                    }
+                }
             }
         }
     }

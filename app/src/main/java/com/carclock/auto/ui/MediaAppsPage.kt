@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -137,153 +139,176 @@ private fun NowPlayingBar(
     compact: Boolean,
 ) {
     val context = LocalContext.current
-    Row(
+    val barShape = RoundedCornerShape(if (compact) 12.dp else 16.dp)
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(if (compact) 12.dp else 16.dp))
+            .clip(barShape)
             .background(palette.chipBg)
-            .border(1.25.dp, palette.accent.copy(alpha = 0.55f), RoundedCornerShape(if (compact) 12.dp else 16.dp))
-            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 6.dp else 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+            .border(1.25.dp, palette.accent.copy(alpha = 0.55f), barShape),
     ) {
-        val artSize = if (compact) 40.dp else 52.dp
-        val art = snapshot.artwork
-        if (art != null) {
-            Image(
-                bitmap = art,
-                contentDescription = snapshot.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .size(artSize)
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = snapshot.isSpotify) {
-                        CarMediaHub.openCurrentJumpTarget(context)
-                    },
-            )
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(artSize)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(palette.accent.copy(alpha = 0.2f))
-                    .clickable(enabled = snapshot.isSpotify) {
-                        CarMediaHub.openCurrentJumpTarget(context)
-                    },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CarIcons.MusicNote,
-                    contentDescription = null,
-                    tint = palette.accent,
-                    modifier = Modifier.size(if (compact) 20.dp else 26.dp),
-                )
-            }
-        }
-
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .clickable(enabled = snapshot.isSpotify) {
-                    CarMediaHub.openCurrentJumpTarget(context)
-                },
-        ) {
-            Text(
-                text = snapshot.title,
-                color = palette.primaryText,
-                fontSize = if (compact) 14.sp else 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = statusNote ?: snapshot.subtitle,
-                color = if (statusNote != null && statusNote.contains("blocks")) Color(0xFFFBBF24) else palette.secondaryText,
-                fontSize = if (compact) 11.sp else 13.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-
         Row(
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 6.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
         ) {
-            if (snapshot.isSpotify || snapshot.canSave) {
-                val liked = snapshot.isSaved == true
-                TransportButton(
-                    icon = if (liked) CarIcons.Favorite else CarIcons.FavoriteBorder,
-                    contentDescription = if (liked) "Liked" else "Like",
-                    enabled = true,
-                    accent = liked,
-                    palette = palette,
-                    compact = compact,
-                    onClick = { CarMediaHub.toggleLikeCurrent(context) },
+            val artSize = if (compact) 40.dp else 52.dp
+            val art = snapshot.artwork
+            if (art != null) {
+                Image(
+                    bitmap = art,
+                    contentDescription = snapshot.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(artSize)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = snapshot.isSpotify) {
+                            CarMediaHub.openCurrentJumpTarget(context)
+                        },
                 )
-            }
-            if (snapshot.isPodcast) {
+            } else {
                 Box(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = if (compact) 40.dp else 46.dp)
-                        .clip(CircleShape)
-                        .background(palette.bgBottom.copy(alpha = 0.55f))
-                        .border(1.25.dp, palette.border, CircleShape)
-                        .clickable { CarMediaHub.cyclePodcastSpeed() }
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .size(artSize)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(palette.accent.copy(alpha = 0.2f))
+                        .clickable(enabled = snapshot.isSpotify) {
+                            CarMediaHub.openCurrentJumpTarget(context)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(
-                        text = CarMediaHub.formatPlaybackSpeed(snapshot.playbackSpeed),
-                        color = palette.primaryText,
-                        fontSize = if (compact) 12.sp else 13.sp,
-                        fontWeight = FontWeight.Bold,
+                    Icon(
+                        imageVector = CarIcons.MusicNote,
+                        contentDescription = null,
+                        tint = palette.accent,
+                        modifier = Modifier.size(if (compact) 20.dp else 26.dp),
                     )
                 }
             }
-            if (snapshot.isSpotify) {
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(enabled = snapshot.isSpotify) {
+                        CarMediaHub.openCurrentJumpTarget(context)
+                    },
+            ) {
+                Text(
+                    text = snapshot.title,
+                    color = palette.primaryText,
+                    fontSize = if (compact) 14.sp else 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = statusNote ?: snapshot.subtitle,
+                    color = if (statusNote != null && statusNote.contains("blocks")) Color(0xFFFBBF24) else palette.secondaryText,
+                    fontSize = if (compact) 11.sp else 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (snapshot.isSpotify || snapshot.canSave) {
+                    val liked = snapshot.isSaved == true
+                    TransportButton(
+                        icon = if (liked) CarIcons.Favorite else CarIcons.FavoriteBorder,
+                        contentDescription = if (liked) "Liked" else "Like",
+                        enabled = true,
+                        accent = liked,
+                        palette = palette,
+                        compact = compact,
+                        onClick = { CarMediaHub.toggleLikeCurrent(context) },
+                    )
+                }
+                if (snapshot.isPodcast) {
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = if (compact) 40.dp else 46.dp)
+                            .clip(CircleShape)
+                            .background(palette.bgBottom.copy(alpha = 0.55f))
+                            .border(1.25.dp, palette.border, CircleShape)
+                            .clickable { CarMediaHub.cyclePodcastSpeed() }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = CarMediaHub.formatPlaybackSpeed(snapshot.playbackSpeed),
+                            color = palette.primaryText,
+                            fontSize = if (compact) 12.sp else 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                if (snapshot.isSpotify) {
+                    TransportButton(
+                        icon = if (snapshot.isPodcast) CarIcons.Podcasts else CarIcons.Album,
+                        contentDescription = if (snapshot.isPodcast) "Go to Episodes" else "Go to Album",
+                        enabled = true,
+                        accent = false,
+                        palette = palette,
+                        compact = compact,
+                        onClick = { CarMediaHub.openCurrentJumpTarget(context) },
+                    )
+                }
                 TransportButton(
-                    icon = if (snapshot.isPodcast) CarIcons.Podcasts else CarIcons.Album,
-                    contentDescription = if (snapshot.isPodcast) "Go to Episodes" else "Go to Album",
-                    enabled = true,
+                    icon = if (snapshot.isPodcast) CarIcons.Replay15 else CarIcons.SkipPrevious,
+                    contentDescription = if (snapshot.isPodcast) "Rewind 15s" else "Previous",
+                    enabled = snapshot.isPodcast || snapshot.canSkipPrevious,
                     accent = false,
                     palette = palette,
                     compact = compact,
-                    onClick = { CarMediaHub.openCurrentJumpTarget(context) },
+                    onClick = {
+                        if (snapshot.isPodcast) CarMediaHub.seekRelative(-15_000L)
+                        else CarMediaHub.skipPrevious()
+                    },
+                )
+                TransportButton(
+                    icon = if (snapshot.isPlaying) CarIcons.Pause else CarIcons.PlayArrow,
+                    contentDescription = if (snapshot.isPlaying) "Pause" else "Play",
+                    enabled = true,
+                    accent = true,
+                    palette = palette,
+                    compact = compact,
+                    onClick = { CarMediaHub.togglePlayPause() },
+                )
+                TransportButton(
+                    icon = if (snapshot.isPodcast) CarIcons.Forward15 else CarIcons.SkipNext,
+                    contentDescription = if (snapshot.isPodcast) "Forward 15s" else "Next",
+                    enabled = snapshot.isPodcast || snapshot.canSkipNext,
+                    accent = false,
+                    palette = palette,
+                    compact = compact,
+                    onClick = {
+                        if (snapshot.isPodcast) CarMediaHub.seekRelative(15_000L)
+                        else CarMediaHub.skipNext()
+                    },
                 )
             }
-            TransportButton(
-                icon = if (snapshot.isPodcast) CarIcons.Replay15 else CarIcons.SkipPrevious,
-                contentDescription = if (snapshot.isPodcast) "Rewind 15s" else "Previous",
-                enabled = snapshot.isPodcast || snapshot.canSkipPrevious,
-                accent = false,
-                palette = palette,
-                compact = compact,
-                onClick = {
-                    if (snapshot.isPodcast) CarMediaHub.seekRelative(-15_000L)
-                    else CarMediaHub.skipPrevious()
-                },
-            )
-            TransportButton(
-                icon = if (snapshot.isPlaying) CarIcons.Pause else CarIcons.PlayArrow,
-                contentDescription = if (snapshot.isPlaying) "Pause" else "Play",
-                enabled = true,
-                accent = true,
-                palette = palette,
-                compact = compact,
-                onClick = { CarMediaHub.togglePlayPause() },
-            )
-            TransportButton(
-                icon = if (snapshot.isPodcast) CarIcons.Forward15 else CarIcons.SkipNext,
-                contentDescription = if (snapshot.isPodcast) "Forward 15s" else "Next",
-                enabled = snapshot.isPodcast || snapshot.canSkipNext,
-                accent = false,
-                palette = palette,
-                compact = compact,
-                onClick = {
-                    if (snapshot.isPodcast) CarMediaHub.seekRelative(15_000L)
-                    else CarMediaHub.skipNext()
-                },
-            )
+        }
+
+        if (snapshot.durationMs > 0L) {
+            val frac = (snapshot.positionMs.toFloat() / snapshot.durationMs.toFloat()).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(palette.border.copy(alpha = 0.45f)),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(frac.coerceAtLeast(0.02f))
+                        .fillMaxHeight()
+                        .background(palette.accent),
+                )
+            }
         }
     }
 }
@@ -689,6 +714,54 @@ private fun MediaBrowserView(
             }
         }
 
+        // Spotify Quick Actions Bar (Search, Up Next Queue, Go to Episodes/Album)
+        val context = LocalContext.current
+        val isSpotifyBrowser = state.app?.packageName?.let { SpotifyAppRemoteConfig.isSpotifyPackage(it) } == true
+        if (isSpotifyBrowser && !state.sessionOnly) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val activeNode = state.stack.lastOrNull()?.mediaId.orEmpty()
+                ClassicMediaQuickPill(
+                    icon = CarIcons.Search,
+                    label = "Search",
+                    active = activeNode.startsWith("web:search:"),
+                    palette = palette,
+                    compact = compact,
+                    onClick = {
+                        PhoneKeyboardActivity.launchOrNotify(
+                            context = context,
+                            mode = PhoneKeyboardActivity.MODE_SPOTIFY_SEARCH,
+                            initialQuery = CarMediaHub.spotifySearchQuery.value,
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+                ClassicMediaQuickPill(
+                    icon = CarIcons.QueueMusic,
+                    label = "Queue",
+                    active = activeNode == "web:queue",
+                    palette = palette,
+                    compact = compact,
+                    onClick = { CarMediaHub.openSpotifyQueue(context) },
+                    modifier = Modifier.weight(1f),
+                )
+                if (nowPlaying?.isSpotify == true) {
+                    ClassicMediaQuickPill(
+                        icon = if (nowPlaying.isPodcast) CarIcons.Podcasts else CarIcons.Album,
+                        label = if (nowPlaying.isPodcast) "Episodes" else "Album",
+                        active = if (nowPlaying.isPodcast) activeNode.startsWith("web:show:") else activeNode.startsWith("web:album:"),
+                        palette = palette,
+                        compact = compact,
+                        onClick = { CarMediaHub.openCurrentJumpTarget(context, preferContextPlaylist = false) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
         when {
             state.connecting || state.loadingChildren -> {
                 Box(
@@ -783,8 +856,15 @@ private fun MediaBrowserView(
                     contentPadding = PaddingValues(vertical = 2.dp),
                 ) {
                     itemsIndexed(state.items, key = { idx, item -> "${item.mediaId}#$idx" }) { _, item ->
+                        val activeTrackUri = nowPlaying?.trackUri
+                        val isPlayingRow = nowPlaying != null && !item.isBrowsable && item.isPlayable && (
+                            (!activeTrackUri.isNullOrBlank() && item.mediaId.contains(activeTrackUri)) ||
+                                (item.title.equals(nowPlaying.title, ignoreCase = true) &&
+                                    (nowPlaying.artist.isBlank() || item.subtitle.contains(nowPlaying.artist, ignoreCase = true)))
+                            )
                         MediaBrowseRow(
                             item = item,
+                            isCurrentlyPlaying = isPlayingRow,
                             palette = palette,
                             compact = compact,
                             onClick = {
@@ -815,21 +895,65 @@ private fun MediaBrowserView(
 }
 
 @Composable
+private fun ClassicMediaQuickPill(
+    icon: ImageVector,
+    label: String,
+    active: Boolean,
+    palette: ClockPalette,
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
+            .clip(CircleShape)
+            .background(if (active) palette.accent.copy(alpha = 0.22f) else palette.chipBg)
+            .border(1.dp, if (active) palette.accent else palette.border, CircleShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (active) palette.accent else palette.primaryText,
+            modifier = Modifier.size(17.dp),
+        )
+        Text(
+            text = label,
+            color = if (active) palette.accent else palette.primaryText,
+            fontSize = if (compact) 12.sp else 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
 private fun MediaBrowseRow(
     item: BrowseItem,
+    isCurrentlyPlaying: Boolean = false,
     palette: ClockPalette,
     compact: Boolean,
     onClick: () -> Unit,
     onPlayDirect: (() -> Unit)?,
     onQueue: (() -> Unit)? = null,
 ) {
+    val activeGreen = Color(0xFF22C55E)
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .defaultMinSize(minHeight = if (compact) 48.dp else 58.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(palette.chipBg)
-            .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+            .background(if (isCurrentlyPlaying) activeGreen.copy(alpha = 0.14f) else palette.chipBg)
+            .border(
+                width = if (isCurrentlyPlaying) 1.5.dp else 1.dp,
+                color = if (isCurrentlyPlaying) activeGreen.copy(alpha = 0.7f) else palette.border,
+                shape = RoundedCornerShape(12.dp),
+            )
             .clickable(onClick = onClick)
             .padding(
                 horizontal = if (compact) 10.dp else 14.dp,
@@ -850,17 +974,27 @@ private fun MediaBrowseRow(
                     .clip(RoundedCornerShape(8.dp)),
             )
         } else {
+            val id = item.mediaId.lowercase()
+            val sub = item.subtitle.lowercase()
+            val fallbackIcon = when {
+                id == "web:queue" || id.contains(":playlist:") || sub.startsWith("playlist") -> CarIcons.QueueMusic
+                id == "web:shows" || id.contains(":show:") || id.contains(":episode:") ||
+                    sub.startsWith("podcast") || sub.startsWith("episode") -> CarIcons.Podcasts
+                id == "web:albums" || id.contains(":album:") || sub.startsWith("album") -> CarIcons.Album
+                item.isBrowsable && !item.isPlayable -> CarIcons.Folder
+                else -> CarIcons.MusicNote
+            }
             Box(
                 modifier = Modifier
                     .size(thumbSize)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(palette.accent.copy(alpha = 0.16f)),
+                    .background(if (isCurrentlyPlaying) activeGreen.copy(alpha = 0.22f) else palette.accent.copy(alpha = 0.16f)),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (item.isBrowsable) CarIcons.Folder else CarIcons.MusicNote,
+                    imageVector = fallbackIcon,
                     contentDescription = null,
-                    tint = palette.accent,
+                    tint = if (isCurrentlyPlaying) activeGreen else palette.accent,
                     modifier = Modifier.size(if (compact) 18.dp else 22.dp),
                 )
             }
@@ -869,9 +1003,9 @@ private fun MediaBrowseRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = item.title,
-                color = palette.primaryText,
+                color = if (isCurrentlyPlaying) activeGreen else palette.primaryText,
                 fontSize = if (compact) 13.sp else 15.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = if (isCurrentlyPlaying) FontWeight.Bold else FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -923,11 +1057,15 @@ private fun MediaBrowseRow(
             }
         }
 
-        Icon(
-            imageVector = if (item.isBrowsable) CarIcons.ChevronRight else CarIcons.PlayArrow,
-            contentDescription = if (item.isBrowsable) "Open folder" else "Play",
-            tint = if (item.isBrowsable) palette.secondaryText else palette.accent,
-            modifier = Modifier.size(if (compact) 18.dp else 22.dp),
-        )
+        if (isCurrentlyPlaying) {
+            CieloPlayingEqualizer(color = activeGreen)
+        } else {
+            Icon(
+                imageVector = if (item.isBrowsable) CarIcons.ChevronRight else CarIcons.PlayArrow,
+                contentDescription = if (item.isBrowsable) "Open folder" else "Play",
+                tint = if (item.isBrowsable) palette.secondaryText else palette.accent,
+                modifier = Modifier.size(if (compact) 18.dp else 22.dp),
+            )
+        }
     }
 }

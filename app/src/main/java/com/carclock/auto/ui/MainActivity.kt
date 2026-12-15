@@ -1372,7 +1372,7 @@ private fun CompanionScreen(
             }
 
             Text(
-                "Spotify blocks third-party MediaBrowser clients and its native Android SSO frequently fails with AUTHENTICATION_SERVICE_UNKNOWN_ERROR. Sign in directly in your browser using your Spotify Developer Dashboard Client ID to browse playlists, Liked Songs, Recently Played, albums, and podcasts on the car screen.",
+                "Sign in directly in your browser using your Spotify Developer Dashboard Client ID to browse playlists, Liked Songs, Recently Played, albums, podcasts, Up Next Queue, and Voice/Keyboard Search on the car screen — plus 1-tap Like, Go to Episodes/Album, and ±15s/speed podcast controls. Upgrading from an earlier build? Tap Re-Sign In once so Spotify grants the Like/Save permission (user-library-modify).",
                 color = Color(0xFF94A3B8),
                 fontSize = 12.sp,
             )
