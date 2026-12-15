@@ -20,11 +20,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import com.carclock.auto.AppLog
 import com.carclock.auto.R
+import com.carclock.auto.audio.AudioCapturePromptActivity
 import com.carclock.auto.audio.AudioProjectionHolder
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarClockSession
 import com.carclock.auto.car.CarUiState
 import com.carclock.auto.cert.CertificateStore
+import com.carclock.auto.nav.CarLocationProvider
+import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.transport.HeadUnitServer
 import com.carclock.auto.transport.UsbAccessoryTransport
 import com.carclock.auto.ui.MainActivity
@@ -34,8 +37,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import net.prototux.aare.aap.Transport
 
 /**
- * Foreground service owning the active [CarClockSession], optional [HeadUnitServer],
- * and optional user-authorized [AudioProjectionHolder] (`MediaProjection` for car speaker audio).
+ * Foreground service owning the active [CarClockSession], background [CarLocationProvider]
+ * (with `FOREGROUND_SERVICE_TYPE_LOCATION` so GPS keeps updating while the phone screen is off
+ * in the car), optional [HeadUnitServer], and optional user-authorized [AudioProjectionHolder]
+ * (`MediaProjection` for USB car speaker audio).
  */
 class ProjectionService : Service() {
 
@@ -51,6 +56,7 @@ class ProjectionService : Service() {
 
     private lateinit var certs: CertificateStore
     private val audioProjection = AudioProjectionHolder()
+    private var locationProvider: CarLocationProvider? = null
     private var server: HeadUnitServer? = null
     private var session: CarClockSession? = null
     private var activeUsbAccessory: UsbAccessory? = null
@@ -130,8 +136,42 @@ class ProjectionService : Service() {
                 session?.onBluetoothMediaPolicyChanged()
                 maybeStopSelf()
             }
+
+            ACTION_REFRESH_LOCATION -> {
+                startForegroundWithText(_state.value.status)
+                syncLocationProvider()
+                maybeStopSelf()
+            }
+
+            ACTION_TEST_CAR_AUDIO -> {
+                session?.playTestTone()
+            }
+
+            ACTION_REQUEST_AUDIO_CAPTURE -> {
+                runCatching {
+                    startActivity(AudioCapturePromptActivity.createIntent(this))
+                }.onFailure { e ->
+                    AppLog.w("Could not open audio capture prompt from background: ${e.message}")
+                }
+                updateState {
+                    it.copy(audioStatus = "Tap 'Enable Car Audio' notification on phone")
+                }
+            }
         }
         return START_NOT_STICKY
+    }
+
+    private fun syncLocationProvider() {
+        val shouldRun = session != null && CarLocationProvider.hasLocationPermission(this)
+        if (shouldRun) {
+            val existing = locationProvider ?: CarLocationProvider(this) { fix ->
+                CarNavHub.updateGpsFix(fix)
+            }.also { locationProvider = it }
+            existing.start()
+        } else {
+            locationProvider?.stop()
+            locationProvider = null
+        }
     }
 
     private fun enableAudioCapture(resultCode: Int, data: Intent) {
@@ -259,6 +299,7 @@ class ProjectionService : Service() {
                             activeUsbAccessory = null
                         }
                     }
+                    syncLocationProvider()
                     val nextStatus = when {
                         server != null -> "Waiting for head unit ($reason)"
                         else -> "Disconnected ($reason)"
@@ -276,6 +317,8 @@ class ProjectionService : Service() {
             },
         )
         session = next
+        startForegroundWithText(_state.value.status)
+        syncLocationProvider()
         next.start()
     }
 
@@ -283,6 +326,7 @@ class ProjectionService : Service() {
         session?.stop()
         session = null
         activeUsbAccessory = null
+        syncLocationProvider()
         updateState {
             it.copy(
                 connected = false,
@@ -310,9 +354,22 @@ class ProjectionService : Service() {
     private fun startForegroundWithText(text: String) {
         val notif = buildNotification(text)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
-                (if (hasMediaProjectionFgs) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
-            startForeground(NOTIF_ID, notif, type)
+            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            if (hasMediaProjectionFgs) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+            if (CarLocationProvider.hasLocationPermission(this)) {
+                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            try {
+                startForeground(NOTIF_ID, notif, type)
+            } catch (e: SecurityException) {
+                // Fallback without LOCATION if OEM restricts FGS location promotion from background
+                val fallback = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+                    (if (hasMediaProjectionFgs) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION else 0)
+                AppLog.w("Foreground service location promotion deferred (${e.message})")
+                startForeground(NOTIF_ID, notif, fallback)
+            }
         } else {
             startForeground(NOTIF_ID, notif)
         }
@@ -335,17 +392,29 @@ class ProjectionService : Service() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(status)
             .setOngoing(true)
             .setContentIntent(openIntent)
-            .build()
+        val current = _state.value
+        if (current.connected && !current.audioCaptureAuthorized) {
+            val enableAudioIntent = PendingIntent.getActivity(
+                this,
+                1,
+                AudioCapturePromptActivity.createIntent(this),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(0, "Enable Car Audio", enableAudioIntent)
+        }
+        return builder.build()
     }
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(usbDetachReceiver) }
+        locationProvider?.stop()
+        locationProvider = null
         stopSession()
         stopServer()
         audioProjection.release()
@@ -366,6 +435,9 @@ class ProjectionService : Service() {
         private const val ACTION_CLEAR_AUDIO_CAPTURE = "com.carclock.auto.CLEAR_AUDIO_CAPTURE"
         private const val ACTION_REFRESH_AUDIO = "com.carclock.auto.REFRESH_AUDIO"
         private const val ACTION_REFRESH_MUTE_POLICY = "com.carclock.auto.REFRESH_MUTE_POLICY"
+        private const val ACTION_REFRESH_LOCATION = "com.carclock.auto.REFRESH_LOCATION"
+        private const val ACTION_TEST_CAR_AUDIO = "com.carclock.auto.TEST_CAR_AUDIO"
+        private const val ACTION_REQUEST_AUDIO_CAPTURE = "com.carclock.auto.REQUEST_AUDIO_CAPTURE"
         private const val EXTRA_ACCESSORY = "accessory"
         private const val EXTRA_LAN = "lan"
         private const val EXTRA_RESULT_CODE = "result_code"
@@ -417,6 +489,26 @@ class ProjectionService : Service() {
         fun refreshPhoneMutePolicy(context: Context) {
             if (_state.value.connected) {
                 context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REFRESH_MUTE_POLICY))
+            }
+        }
+
+        fun refreshLocationPermission(context: Context) {
+            if (_state.value.connected) {
+                context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REFRESH_LOCATION))
+            }
+        }
+
+        fun playTestCarAudio(context: Context) {
+            if (_state.value.connected) {
+                context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_TEST_CAR_AUDIO))
+            }
+        }
+
+        fun requestAudioCapturePrompt(context: Context) {
+            if (_state.value.connected) {
+                context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REQUEST_AUDIO_CAPTURE))
+            } else {
+                runCatching { context.startActivity(AudioCapturePromptActivity.createIntent(context)) }
             }
         }
     }

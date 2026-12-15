@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -76,13 +77,13 @@ internal sealed interface NavVoicePhase {
  *   while streaming live OpenFreeMap vector tiles, OSRM routes, Nominatim search, and Esri aerials.
  * - Also supports live web overrides (GitHub Pages or local Vite dev server via `adb reverse`)
  *   configured from the phone companion app for rapid iteration without rebuilding the APK.
- * - Streams live Android GPS fixes ([CarLocationProvider] → `window.NavBridge.setGps`).
+ * - Streams live car + phone GPS fixes ([CarLocationProvider] / AAP `SENSOR_LOCATION` → `window.NavBridge.setGps`).
  * - Syncs car Day/Night headlight sensor changes (`window.NavBridge.setTheme`).
  * - Supports dynamic safe HUD insets (`window.NavBridge.setSafeInsets`) so Cielo floating overlays
  *   keep the 3D map rendering edge-to-edge without colliding with Drive3D's HUD pills.
  * - Supports hands-free Voice Destination Search via car microphone + on-device
  *   [GeminiNanoSpeechEngine] (`MODE_ADVANCED` Gemini Nano / `MODE_BASIC` fallback).
- * - Pauses the WebGL render loop cleanly when switched away to another tab (`setPaused(true)`).
+ * - Pauses the WebGL render loop cleanly when Park Mode or a Web App covers the screen (`setPaused(true)`).
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
@@ -105,14 +106,17 @@ internal fun NavigationPage(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var pageReady by remember { mutableStateOf(false) }
+    var bridgeReadyToken by remember { mutableLongStateOf(0L) }
     val gpsFix by CarNavHub.gpsFix.collectAsState()
     val pendingDest by CarNavHub.pendingDestination.collectAsState()
     val navSourceUrl by CarNavHub.navSourceUrl.collectAsState()
     val navReloadToken by CarNavHub.navReloadToken.collectAsState()
+    val recenterGpsToken by CarNavHub.recenterGpsToken.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
 
     var loadedSourceUrl by remember { mutableStateOf<String?>(null) }
     var loadedReloadToken by remember { mutableLongStateOf(-1L) }
+    var lastHandledRecenterToken by remember { mutableLongStateOf(0L) }
 
     var voicePhase by remember { mutableStateOf<NavVoicePhase>(NavVoicePhase.Idle) }
     var micLevel by remember { mutableFloatStateOf(0f) }
@@ -223,7 +227,7 @@ internal fun NavigationPage(
         }
     }
 
-    // Start live Android GPS updates while the Navigation page is mounted
+    // Start live Android GPS updates while the Navigation page is mounted (also backed by ProjectionService FGS)
     DisposableEffect(context) {
         val provider = CarLocationProvider(context) { fix ->
             CarNavHub.updateGpsFix(fix)
@@ -234,6 +238,7 @@ internal fun NavigationPage(
             provider.stop()
             webViewRef?.let { wv ->
                 runCatching {
+                    wv.removeJavascriptInterface("AndroidNavHost")
                     wv.stopLoading()
                     wv.loadUrl("about:blank")
                     wv.onPause()
@@ -244,8 +249,8 @@ internal fun NavigationPage(
         }
     }
 
-    // Pause WebGL rendering when off-tab so Clock/Media/Msgs stay effortless with 0% background GPU burn
-    LaunchedEffect(active, pageReady, webViewRef) {
+    // Pause WebGL rendering when Park Mode or a Web App covers the screen
+    LaunchedEffect(active, pageReady, bridgeReadyToken, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (active) {
             wv.onResume()
@@ -261,8 +266,8 @@ internal fun NavigationPage(
         }
     }
 
-    // Sync car Day/Night headlight sensor with Drive3D theme
-    LaunchedEffect(nightMode, pageReady, webViewRef) {
+    // Sync car Day/Night headlight sensor (or Settings override) with Drive3D theme
+    LaunchedEffect(nightMode, pageReady, bridgeReadyToken, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
         val theme = if (nightMode) "night" else "day"
@@ -270,14 +275,14 @@ internal fun NavigationPage(
     }
 
     // Reserve safe HUD margins for floating Cielo chrome while WebGL renders 100% edge-to-edge
-    LaunchedEffect(safeInsets, pageReady, webViewRef) {
+    LaunchedEffect(safeInsets, pageReady, bridgeReadyToken, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
         wv.evaluateJavascript(safeInsets.toBridgeScript(), null)
     }
 
-    // Stream live Android GPS fixes straight into Drive3D
-    LaunchedEffect(gpsFix, pageReady, webViewRef) {
+    // Stream live car & phone GPS fixes straight into Drive3D (replays automatically once bridgeReadyToken fires)
+    LaunchedEffect(gpsFix, pageReady, bridgeReadyToken, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         val fix = gpsFix ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
@@ -285,8 +290,16 @@ internal fun NavigationPage(
         wv.evaluateJavascript(js, null)
     }
 
+    // Handle explicit Recenter GPS trigger from Cielo Settings
+    LaunchedEffect(recenterGpsToken, pageReady, bridgeReadyToken, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!pageReady || recenterGpsToken <= lastHandledRecenterToken) return@LaunchedEffect
+        lastHandledRecenterToken = recenterGpsToken
+        wv.evaluateJavascript("window.NavBridge&&window.NavBridge.recenterGps&&window.NavBridge.recenterGps();", null)
+    }
+
     // Dispatch destinations sent from voice search or the phone companion screen
-    LaunchedEffect(pendingDest, pageReady, webViewRef) {
+    LaunchedEffect(pendingDest, pageReady, bridgeReadyToken, webViewRef) {
         val wv = webViewRef ?: return@LaunchedEffect
         val req = pendingDest ?: return@LaunchedEffect
         if (!pageReady) return@LaunchedEffect
@@ -312,7 +325,7 @@ internal fun NavigationPage(
         if (navSourceUrl != null) {
             wv.clearCache(true)
         }
-        AppLog.i("Reloading Drive3D Navigation tab: $targetUrl")
+        AppLog.i("Reloading Drive3D Navigation: $targetUrl")
         wv.loadUrl(targetUrl)
     }
 
@@ -329,9 +342,8 @@ internal fun NavigationPage(
         }
     }
 
-    // When off-tab (Clock, Web, Media, Messages, or Driving Park Gate), collapse to 0dp with NO
-    // opaque background so the WebView stays mounted (preserving active routes) without covering
-    // or intercepting touches on sibling tabs.
+    // When Park Mode or a Web App covers the display, collapse to 0dp with NO opaque background
+    // so the WebView stays mounted (preserving active routes) without intercepting touches.
     val containerMod = if (!active) {
         Modifier.size(0.dp)
     } else if (roundedCorners) {
@@ -390,6 +402,19 @@ internal fun NavigationPage(
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     }
 
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onBridgeReady() {
+                                mainHandler.post {
+                                    pageReady = true
+                                    bridgeReadyToken++
+                                }
+                            }
+                        },
+                        "AndroidNavHost",
+                    )
+
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(
                             view: WebView?,
@@ -434,7 +459,7 @@ internal fun NavigationPage(
                     loadedSourceUrl = activeSource
                     loadedReloadToken = CarNavHub.navReloadToken.value
                     val initialUrl = CarNavAssets.startUrl(nightMode, activeSource)
-                    AppLog.i("Launching Drive3D Navigation tab: $initialUrl")
+                    AppLog.i("Launching Drive3D Navigation: $initialUrl")
                     loadUrl(initialUrl)
                     webViewRef = this
                 }

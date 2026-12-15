@@ -151,6 +151,18 @@ class CarBluetoothMediaManager(
         }
     }
 
+    /**
+     * Temporarily restores car Bluetooth A2DP when USB playback capture is unavailable or blocked
+     * by a DRM/AAudio media app (e.g. Spotify), preventing audio from falling back to phone speakers.
+     */
+    fun restoreForBlockedCapture(reason: String) {
+        if (stoppedDevice != null) {
+            restoreA2dpIfNeeded()
+            main.postDelayed({ onA2dpRouteChanged() }, 400L)
+        }
+        updateStatus(reason)
+    }
+
     /** Called when AAP projection ends: restores car A2DP if we stopped it and cleans up. Main thread. */
     fun onProjectionStopped() {
         active = false

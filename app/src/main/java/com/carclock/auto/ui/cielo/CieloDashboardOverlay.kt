@@ -66,6 +66,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.carclock.auto.car.CarUiState
+import com.carclock.auto.launcher.WebAppStore
+import com.carclock.auto.launcher.WebAppStore.WebApp
 import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.media.CarMediaNotificationListener
 import com.carclock.auto.media.SpotifyAppRemoteConfig
@@ -74,6 +77,7 @@ import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.messaging.CarMessageStore.ChannelType
 import com.carclock.auto.messaging.CarMessageStore.ConversationThread
 import com.carclock.auto.nav.CarNavHub
+import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -85,7 +89,7 @@ private const val HEADS_UP_AUTO_DISMISS_MS = 8_500L
  * Spatial Android Auto **Cielo** UI overlay rendered directly over the edge-to-edge 3D Drive3D
  * map ([NavigationPage]).
  *
- * Strictly focused on the 3 core driving domains:
+ * Full-bleed standalone car dashboard with zero top bar or tab strip:
  * 1. **Maps rendering** — full-bleed edge-to-edge 3D map with dynamic safe HUD insets, optical
  *    camera re-centering, and edge-pinned hands-free voice destination search
  * 2. **Media rendering** — artwork-tinted Material 3 Expressive floating card (morphing play/pause,
@@ -93,13 +97,23 @@ private const val HEADS_UP_AUTO_DISMISS_MS = 8_500L
  * 3. **Messaging management** — swipe-dismissible incoming heads-up banner with live TTS Stop,
  *    glanceable Messages deck card, driving-adapted overlapping Inbox & Thread window, Quick
  *    Replies, and Gemini Nano hands-free voice replies
+ * 4. **Settings** — launched from the floating rail for Exit to Car, Park Mode, Day/Night/Auto
+ *    theme, Car Audio diagnostics & test tone, Live GPS recenter, and parked Web Apps
  */
 @Composable
 internal fun CieloDashboardOverlay(
+    carState: CarUiState,
     nightMode: Boolean,
+    themeOverride: CieloThemeOverride,
     drivingRestricted: Boolean,
     navVoicePhase: NavVoicePhase,
     navVoiceMicLevel: Float,
+    onSelectTheme: (CieloThemeOverride) -> Unit,
+    onEnterParkMode: () -> Unit,
+    onOpenWebApp: (WebApp) -> Unit,
+    onExitToCar: (() -> Unit)?,
+    onTestCarAudio: (() -> Unit)?,
+    onRequestAudioCapture: (() -> Unit)?,
     onTriggerNavVoice: () -> Unit,
     onFinishNavVoice: () -> Unit,
     onCancelNavVoice: () -> Unit,
@@ -121,6 +135,9 @@ internal fun CieloDashboardOverlay(
     val speakingThreadKey by CarMessageSpeaker.speakingThreadKey.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
     val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
+    val serviceState by ProjectionService.state.collectAsState()
+    val gpsFix by CarNavHub.gpsFix.collectAsState()
+    val webApps by WebAppStore.apps.collectAsState()
 
     // Spatial Cielo windowing & card deck state
     var activeDeckCard by remember { mutableStateOf(CieloDeckCard.MEDIA) }
@@ -150,6 +167,7 @@ internal fun CieloDashboardOverlay(
 
     LaunchedEffect(Unit) {
         CarMediaHub.refresh(context)
+        WebAppStore.ensureLoaded(context)
         GeminiNanoSpeechEngine.prepareAsync(context)
     }
 
@@ -462,6 +480,13 @@ internal fun CieloDashboardOverlay(
                         onTriggerNavVoice()
                     }
                 },
+                onSettingsClick = {
+                    openWindow = if (openWindow == CieloOverlayWindow.SETTINGS) {
+                        CieloOverlayWindow.NONE
+                    } else {
+                        CieloOverlayWindow.SETTINGS
+                    }
+                },
                 modifier = Modifier
                     .align(Alignment.CenterStart)
                     .padding(start = 14.dp)
@@ -511,6 +536,13 @@ internal fun CieloDashboardOverlay(
                         startVoiceReplyFor(target)
                     } else {
                         onTriggerNavVoice()
+                    }
+                },
+                onSettingsClick = {
+                    openWindow = if (openWindow == CieloOverlayWindow.SETTINGS) {
+                        CieloOverlayWindow.NONE
+                    } else {
+                        CieloOverlayWindow.SETTINGS
                     }
                 },
                 modifier = Modifier
@@ -752,6 +784,35 @@ internal fun CieloDashboardOverlay(
                     modifier = Modifier.fillMaxSize(),
                 )
 
+                CieloOverlayWindow.SETTINGS -> CieloSettingsWindow(
+                    carState = carState,
+                    themeOverride = themeOverride,
+                    audioStatus = serviceState.audioStatus,
+                    audioCaptureAuthorized = serviceState.audioCaptureAuthorized,
+                    gpsFix = gpsFix,
+                    webApps = webApps,
+                    tokens = tokens,
+                    compact = compact,
+                    onSelectTheme = onSelectTheme,
+                    onEnterParkMode = {
+                        openWindow = CieloOverlayWindow.NONE
+                        onEnterParkMode()
+                    },
+                    onExitToCar = onExitToCar,
+                    onTestCarAudio = onTestCarAudio,
+                    onRequestAudioCapture = onRequestAudioCapture,
+                    onRecenterGps = {
+                        CarNavHub.requestRecenterGps()
+                        openWindow = CieloOverlayWindow.NONE
+                    },
+                    onOpenWebApp = { app ->
+                        openWindow = CieloOverlayWindow.NONE
+                        onOpenWebApp(app)
+                    },
+                    onCloseWindow = { openWindow = CieloOverlayWindow.NONE },
+                    modifier = Modifier.fillMaxSize(),
+                )
+
                 CieloOverlayWindow.NONE -> Unit
             }
         }
@@ -795,7 +856,7 @@ internal fun CieloDashboardOverlay(
 
 /**
  * Floating Material 3 Expressive Taskbar / Rail anchored cleanly along the driver's edge over
- * the edge-to-edge 3D map. Strictly exposes only Maps, Media, Messaging, and context-aware Voice.
+ * the edge-to-edge 3D map. Exposes Maps, Media, Messaging, Settings, and context-aware Voice.
  */
 @Composable
 internal fun CieloFloatingRail(
@@ -812,6 +873,7 @@ internal fun CieloFloatingRail(
     onMediaClick: () -> Unit,
     onMessagesClick: () -> Unit,
     onVoiceClick: () -> Unit,
+    onSettingsClick: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val railBg by animateColorAsState(
@@ -835,7 +897,7 @@ internal fun CieloFloatingRail(
     if (vertical) {
         Column(
             modifier = modifier.then(itemMod),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CieloRailButton(
@@ -864,6 +926,14 @@ internal fun CieloFloatingRail(
                 compact = compact,
                 onClick = onMessagesClick,
             )
+            CieloRailButton(
+                icon = CarIcons.Settings,
+                contentDescription = "Settings",
+                selected = openWindow == CieloOverlayWindow.SETTINGS,
+                tokens = tokens,
+                compact = compact,
+                onClick = onSettingsClick,
+            )
             Box(
                 modifier = Modifier
                     .width(28.dp)
@@ -884,7 +954,7 @@ internal fun CieloFloatingRail(
     } else {
         Row(
             modifier = modifier.then(itemMod),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 12.dp, Alignment.CenterHorizontally),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             CieloRailButton(
@@ -912,6 +982,14 @@ internal fun CieloFloatingRail(
                 tokens = tokens,
                 compact = compact,
                 onClick = onMessagesClick,
+            )
+            CieloRailButton(
+                icon = CarIcons.Settings,
+                contentDescription = "Settings",
+                selected = openWindow == CieloOverlayWindow.SETTINGS,
+                tokens = tokens,
+                compact = compact,
+                onClick = onSettingsClick,
             )
             Box(
                 modifier = Modifier
