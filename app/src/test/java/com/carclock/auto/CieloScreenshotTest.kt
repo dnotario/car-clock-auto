@@ -38,6 +38,7 @@ import com.carclock.auto.ui.CieloMediaWindow
 import com.carclock.auto.ui.CieloMessageHeadsUpBanner
 import com.carclock.auto.ui.CieloMessagingWindow
 import com.carclock.auto.ui.CieloOverlayWindow
+import com.carclock.auto.ui.CieloSpotifyVoicePhase
 import com.carclock.auto.ui.CieloSwipeableCardDeck
 import com.carclock.auto.ui.CieloVoiceReplyPhase
 import com.carclock.auto.ui.CieloWideDashboardColumn
@@ -107,6 +108,17 @@ class CieloScreenshotTest {
             isPlaying = true,
             canSkipPrevious = true,
             canSkipNext = true,
+            canSeek = true,
+            canSave = true,
+            canToggleShuffle = true,
+            canToggleRepeat = true,
+            isSaved = true,
+            isShuffling = true,
+            repeatMode = CarMediaHub.RepeatMode.ALL,
+            trackUri = "spotify:track:1eyzqe2QqGZUmfcPZtrIyt",
+            albumUri = "spotify:album:6R0ynY7ELXiVWqbvJZvzer",
+            contextUri = "spotify:playlist:37i9dQZF1DXdLEN7aqioXM",
+            contextTitle = "Night Drive Synthwave",
             artwork = art1,
             durationMs = 244_000L,
             positionMs = 112_000L,
@@ -243,6 +255,9 @@ class CieloScreenshotTest {
                     onToggleReadThread = {},
                     onVoiceReplyThread = {},
                     onMarkRead = {},
+                    onOpenJumpTarget = {},
+                    onOpenContextTarget = {},
+                    onOpenQueue = {},
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
@@ -313,6 +328,9 @@ class CieloScreenshotTest {
                     onToggleReadThread = {},
                     onVoiceReplyThread = {},
                     onMarkRead = {},
+                    onOpenJumpTarget = {},
+                    onOpenContextTarget = {},
+                    onOpenQueue = {},
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
@@ -341,10 +359,10 @@ class CieloScreenshotTest {
             app = spotifyApp,
             stack = listOf(CarMediaHub.BrowseNode("root", "Your Library")),
             items = listOf(
-                CarMediaHub.BrowseItem("pl1", "Night Drive Synthwave", "Playlist • 42 tracks", isBrowsable = true, isPlayable = false, icon = nowPlaying.artwork),
-                CarMediaHub.BrowseItem("tr1", "Midnight City", "M83 • Hurry Up, We're Dreaming", isBrowsable = false, isPlayable = true, icon = nowPlaying.artwork),
-                CarMediaHub.BrowseItem("tr2", "Nightcall", "Kavinsky • OutRun", isBrowsable = false, isPlayable = true),
-                CarMediaHub.BrowseItem("pl2", "Pacific Coast Highway", "Playlist • 28 tracks", isBrowsable = true, isPlayable = false),
+                CarMediaHub.BrowseItem("web:playlist:pl1", "Night Drive Synthwave", "Playlist • 42 tracks", isBrowsable = true, isPlayable = true, icon = nowPlaying.artwork),
+                CarMediaHub.BrowseItem("spotify:track:1eyzqe2QqGZUmfcPZtrIyt", "Midnight City", "M83 • Hurry Up, We're Dreaming", isBrowsable = false, isPlayable = true, icon = nowPlaying.artwork, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:track:nightcall", "Nightcall", "Kavinsky • OutRun", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("web:album:alb2", "Pacific Coast Highway", "Album • 12 tracks", isBrowsable = true, isPlayable = true),
             ),
         )
 
@@ -388,6 +406,10 @@ class CieloScreenshotTest {
                     onPlayItem = {},
                     onNavigateUp = {},
                     onCloseWindow = {},
+                    onStartVoiceSearch = {},
+                    onOpenKeyboardSearch = {},
+                    onOpenQueue = {},
+                    onOpenJumpTarget = {},
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
@@ -795,6 +817,357 @@ class CieloScreenshotTest {
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
                         .width(436.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo10NightPodcastCard() {
+        val (_, threads, speech) = sampleData()
+        val podArt = makeAlbumArt(0xFF7C3AED.toInt(), 0xFF1E1B4B.toInt(), 0xFFF59E0B.toInt())
+        val spotifyPodcast = CarMediaHub.PlaybackSnapshot(
+            packageName = "com.spotify.music",
+            appLabel = "Spotify",
+            title = "Designing Car Interfaces for 65 MPH",
+            subtitle = "Waveform • Spotify",
+            artist = "Waveform",
+            album = "Waveform: The MKBHD Podcast",
+            isPlaying = true,
+            canSkipPrevious = true,
+            canSkipNext = true,
+            canSeek = true,
+            isPodcast = true,
+            canSave = true,
+            isSaved = true,
+            playbackSpeed = 1.5f,
+            trackUri = "spotify:episode:ep123",
+            albumUri = "spotify:show:show99",
+            contextUri = "spotify:show:show99",
+            contextTitle = "Waveform: The MKBHD Podcast",
+            artwork = podArt,
+            durationMs = 3_420_000L,
+            positionMs = 1_140_000L,
+        )
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(podArt))
+        val mapBg = loadMapBg("map_night_deck.png")
+
+        captureScene("cielo_10_night_podcast_card.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                CieloWideDashboardColumn(
+                    nowPlaying = spotifyPodcast,
+                    activeSessions = listOf(spotifyPodcast),
+                    mediaActionStatus = null,
+                    threads = threads,
+                    speakingThreadKey = null,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onMarkRead = {},
+                    onOpenJumpTarget = {},
+                    onOpenContextTarget = {},
+                    onOpenQueue = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(436.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo11NightSpotifyPodcastEpisodesWindow() {
+        val (_, threads, _) = sampleData()
+        val podArt = makeAlbumArt(0xFF7C3AED.toInt(), 0xFF1E1B4B.toInt(), 0xFFF59E0B.toInt())
+        val spotifyPodcast = CarMediaHub.PlaybackSnapshot(
+            packageName = "com.spotify.music",
+            appLabel = "Spotify",
+            title = "Designing Car Interfaces for 65 MPH",
+            subtitle = "Waveform • Spotify",
+            artist = "Waveform",
+            album = "Waveform: The MKBHD Podcast",
+            isPlaying = true,
+            canSkipPrevious = true,
+            canSkipNext = true,
+            canSeek = true,
+            isPodcast = true,
+            canSave = true,
+            isSaved = true,
+            playbackSpeed = 1.5f,
+            trackUri = "spotify:episode:ep123",
+            albumUri = "spotify:show:show99",
+            artwork = podArt,
+            durationMs = 3_420_000L,
+            positionMs = 1_140_000L,
+        )
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(podArt))
+        val mapBg = loadMapBg("map_night_window.png")
+        val spotifyApp = MediaAppDiscovery.MediaAppEntry(
+            packageName = "com.spotify.music",
+            label = "Spotify",
+            hasActiveSession = true,
+            isPlaying = true,
+            isCarMedia = true,
+        )
+        val browserState = CarMediaHub.BrowserState(
+            app = spotifyApp,
+            stack = listOf(
+                CarMediaHub.BrowseNode("root", "Your Library"),
+                CarMediaHub.BrowseNode("web:show:show99", "Waveform Episodes"),
+            ),
+            items = listOf(
+                CarMediaHub.BrowseItem("spotify:episode:ep123", "Designing Car Interfaces for 65 MPH", "Episode • 57 min • Today", isBrowsable = false, isPlayable = true, icon = podArt, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:episode:ep122", "Apple CarPlay Ultra Hands-On", "Episode • 48 min • 3 days ago", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:episode:ep121", "The Future of EV Infotainment", "Episode • 62 min • Last week", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:episode:ep120", "Why Physical Buttons Are Coming Back", "Episode • 51 min • 2 weeks ago", isBrowsable = false, isPlayable = true, canQueue = true),
+            ),
+        )
+
+        captureScene("cielo_11_night_spotify_podcast_episodes.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.MEDIA,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                CieloMediaWindow(
+                    apps = listOf(spotifyApp),
+                    nowPlaying = spotifyPodcast,
+                    activeSessions = listOf(spotifyPodcast),
+                    browserState = browserState,
+                    sessionAccessGranted = true,
+                    spotifyConfigured = true,
+                    actionStatus = null,
+                    isWideLayout = true,
+                    tokens = tokens,
+                    compact = false,
+                    onRefresh = {},
+                    onSelectApp = {},
+                    onSelectSession = {},
+                    onOpenFolder = {},
+                    onPlayItem = {},
+                    onNavigateUp = {},
+                    onCloseWindow = {},
+                    onStartVoiceSearch = {},
+                    onOpenKeyboardSearch = {},
+                    onOpenQueue = {},
+                    onOpenJumpTarget = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(590.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo12DaySpotifyWindowLightMode() {
+        val (sessions, threads, _) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = false, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_day_window.png")
+        val spotifyApp = MediaAppDiscovery.MediaAppEntry(
+            packageName = "com.spotify.music",
+            label = "Spotify",
+            hasActiveSession = true,
+            isPlaying = true,
+            isCarMedia = true,
+        )
+        val browserState = CarMediaHub.BrowserState(
+            app = spotifyApp,
+            stack = listOf(
+                CarMediaHub.BrowseNode("root", "Your Library"),
+                CarMediaHub.BrowseNode("web:queue", "Up Next Queue"),
+            ),
+            items = listOf(
+                CarMediaHub.BrowseItem("spotify:track:1eyzqe2QqGZUmfcPZtrIyt", "Midnight City", "Now Playing • M83", isBrowsable = false, isPlayable = true, icon = nowPlaying.artwork, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:track:t2", "A Real Hero", "Up Next • College & Electric Youth", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:track:t3", "Resonance", "Up Next • HOME", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("spotify:track:t4", "Sunset", "Up Next • The Midnight", isBrowsable = false, isPlayable = true, canQueue = true),
+            ),
+        )
+
+        captureScene("cielo_12_day_spotify_queue_window.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFFE6ECF5)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.MEDIA,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                CieloMediaWindow(
+                    apps = listOf(spotifyApp),
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    browserState = browserState,
+                    sessionAccessGranted = true,
+                    spotifyConfigured = true,
+                    actionStatus = null,
+                    isWideLayout = true,
+                    tokens = tokens,
+                    compact = false,
+                    onRefresh = {},
+                    onSelectApp = {},
+                    onSelectSession = {},
+                    onOpenFolder = {},
+                    onPlayItem = {},
+                    onNavigateUp = {},
+                    onCloseWindow = {},
+                    onStartVoiceSearch = {},
+                    onOpenKeyboardSearch = {},
+                    onOpenQueue = {},
+                    onOpenJumpTarget = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(590.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo13NightSpotifyVoiceSearch() {
+        val (sessions, threads, _) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_night_window.png")
+        val spotifyApp = MediaAppDiscovery.MediaAppEntry(
+            packageName = "com.spotify.music",
+            label = "Spotify",
+            hasActiveSession = true,
+            isPlaying = true,
+            isCarMedia = true,
+        )
+        val browserState = CarMediaHub.BrowserState(
+            app = spotifyApp,
+            stack = listOf(
+                CarMediaHub.BrowseNode("root", "Your Library"),
+                CarMediaHub.BrowseNode("web:search:daft punk", "Search: daft punk"),
+            ),
+            items = listOf(
+                CarMediaHub.BrowseItem("spotify:track:dp1", "Instant Crush", "Song • Daft Punk, Julian Casablancas", isBrowsable = false, isPlayable = true, canQueue = true),
+                CarMediaHub.BrowseItem("web:album:ram", "Random Access Memories", "Album • Daft Punk", isBrowsable = true, isPlayable = true),
+                CarMediaHub.BrowseItem("web:show:synth", "Synthwave Classics Podcast", "Podcast • Retro FM", isBrowsable = true, isPlayable = true),
+            ),
+        )
+
+        captureScene("cielo_13_night_spotify_voice_search.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.MEDIA,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = true,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                CieloMediaWindow(
+                    apps = listOf(spotifyApp),
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    browserState = browserState,
+                    sessionAccessGranted = true,
+                    spotifyConfigured = true,
+                    actionStatus = null,
+                    isWideLayout = true,
+                    tokens = tokens,
+                    compact = false,
+                    onRefresh = {},
+                    onSelectApp = {},
+                    onSelectSession = {},
+                    onOpenFolder = {},
+                    onPlayItem = {},
+                    onNavigateUp = {},
+                    onCloseWindow = {},
+                    spotifyVoicePhase = CieloSpotifyVoicePhase.Listening(
+                        sourceLabel = "Car Mic",
+                        liveText = "Play Daft Punk Random Access Memories",
+                    ),
+                    spotifyVoiceMicLevel = 0.68f,
+                    onStartVoiceSearch = {},
+                    onFinishVoiceSearch = {},
+                    onCancelVoiceSearch = {},
+                    onOpenKeyboardSearch = {},
+                    onOpenQueue = {},
+                    onOpenJumpTarget = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(590.dp)
                         .fillMaxHeight(),
                 )
             }

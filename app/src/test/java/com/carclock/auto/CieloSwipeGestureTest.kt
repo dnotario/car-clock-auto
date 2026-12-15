@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -20,7 +23,9 @@ import com.carclock.auto.messaging.CarMessageStore.ConversationThread
 import com.carclock.auto.messaging.CarMessageStore.MessageLine
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import com.carclock.auto.ui.CieloMessageHeadsUpBanner
+import com.carclock.auto.ui.CieloSwipeExclusionRegistry
 import com.carclock.auto.ui.CieloWideDashboardColumn
+import com.carclock.auto.ui.LocalCieloSwipeExclusion
 import com.carclock.auto.ui.cieloTokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,7 +40,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * Verifies that full-surface directional swiping works starting from ANYWHERE on Cielo cards and
  * banners — including directly on top of clickable buttons, track info, and quick-reply chips —
- * without firing accidental clicks, while normal taps remain 100% responsive.
+ * without firing accidental clicks, while normal taps and horizontal playback scrubbing remain
+ * 100% responsive without collapsing the enclosing dashboard column.
  */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -55,6 +61,7 @@ class CieloSwipeGestureTest {
         isPlaying = true,
         canSkipPrevious = true,
         canSkipNext = true,
+        canSeek = true,
         artwork = null,
         durationMs = 244_000L,
         positionMs = 112_000L,
@@ -92,29 +99,32 @@ class CieloSwipeGestureTest {
         )
 
         composeRule.setContent {
-            MaterialTheme {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    CieloWideDashboardColumn(
-                        nowPlaying = snap,
-                        activeSessions = listOf(snap),
-                        mediaActionStatus = null,
-                        threads = listOf(thread),
-                        speakingThreadKey = null,
-                        listenerEnabled = true,
-                        speechStatus = speech,
-                        tokens = tokens,
-                        compact = false,
-                        onHideColumn = { hideCount++ },
-                        onOpenMediaWindow = { openMediaCount++ },
-                        onOpenMessagingWindow = {},
-                        onToggleReadThread = { listenCount++ },
-                        onVoiceReplyThread = {},
-                        onQuickReply = { _, _ -> quickReplyCount++ },
-                        onMarkRead = {},
-                        modifier = Modifier
-                            .width(436.dp)
-                            .fillMaxHeight(),
-                    )
+            val exclusion = remember { CieloSwipeExclusionRegistry() }
+            CompositionLocalProvider(LocalCieloSwipeExclusion provides exclusion) {
+                MaterialTheme {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CieloWideDashboardColumn(
+                            nowPlaying = snap,
+                            activeSessions = listOf(snap),
+                            mediaActionStatus = null,
+                            threads = listOf(thread),
+                            speakingThreadKey = null,
+                            listenerEnabled = true,
+                            speechStatus = speech,
+                            tokens = tokens,
+                            compact = false,
+                            onHideColumn = { hideCount++ },
+                            onOpenMediaWindow = { openMediaCount++ },
+                            onOpenMessagingWindow = {},
+                            onToggleReadThread = { listenCount++ },
+                            onVoiceReplyThread = {},
+                            onQuickReply = { _, _ -> quickReplyCount++ },
+                            onMarkRead = {},
+                            modifier = Modifier
+                                .width(436.dp)
+                                .fillMaxHeight(),
+                        )
+                    }
                 }
             }
         }
@@ -150,6 +160,71 @@ class CieloSwipeGestureTest {
         assertEquals(1, listenCount)
         assertEquals(1, quickReplyCount)
         assertEquals(3, hideCount)
+    }
+
+    @Test
+    fun draggingRightOnPlaybackScrubberSeeksWithoutCollapsingDashboardColumn() {
+        var hideCount = 0
+        var lastSeekMs: Long? = null
+        val tokens = cieloTokens(nightMode = true)
+        val snap = sampleSnapshot()
+        val thread = sampleThread()
+        val speech = GeminiNanoSpeechEngine.EngineStatus(
+            phase = GeminiNanoSpeechEngine.EnginePhase.READY,
+            speechMode = GeminiNanoSpeechEngine.SpeechMode.ADVANCED,
+            detail = "Ready",
+        )
+
+        composeRule.setContent {
+            val exclusion = remember { CieloSwipeExclusionRegistry() }
+            CompositionLocalProvider(LocalCieloSwipeExclusion provides exclusion) {
+                MaterialTheme {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CieloWideDashboardColumn(
+                            nowPlaying = snap,
+                            activeSessions = listOf(snap),
+                            mediaActionStatus = null,
+                            threads = listOf(thread),
+                            speakingThreadKey = null,
+                            listenerEnabled = true,
+                            speechStatus = speech,
+                            tokens = tokens,
+                            compact = false,
+                            onHideColumn = { hideCount++ },
+                            onOpenMediaWindow = {},
+                            onOpenMessagingWindow = {},
+                            onToggleReadThread = {},
+                            onVoiceReplyThread = {},
+                            onMarkRead = {},
+                            onSeekTo = { lastSeekMs = it },
+                            modifier = Modifier
+                                .width(436.dp)
+                                .fillMaxHeight(),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Drag right across the interactive scrubber bar: must seek, must NOT collapse column
+        composeRule.onNodeWithContentDescription("Playback progress").performTouchInput {
+            swipeRight(startX = width * 0.20f, endX = width * 0.80f, durationMillis = 180L)
+        }
+        composeRule.waitForIdle()
+        assertEquals("Dragging right on playback scrubber must NOT collapse column", 0, hideCount)
+        val seekVal = lastSeekMs
+        assertTrue(
+            "Dragging right on playback scrubber must invoke onSeekTo toward ~80%, got $seekVal",
+            seekVal != null && seekVal > 150_000L,
+        )
+
+        // Dragging right on the track title above the scrubber must still collapse column
+        composeRule.onNodeWithText("Midnight City").performTouchInput {
+            swipeRight(startX = centerLeft.x, endX = centerLeft.x + 260f, durationMillis = 180L)
+        }
+        composeRule.waitForIdle()
+        assertEquals("Swiping right on track title must still collapse column", 1, hideCount)
     }
 
     @Test

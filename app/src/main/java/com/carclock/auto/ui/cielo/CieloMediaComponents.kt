@@ -71,6 +71,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -85,7 +87,9 @@ import com.carclock.auto.media.MediaAppDiscovery.MediaAppEntry
 import com.carclock.auto.media.SpotifyAppRemoteConfig
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.roundToLong
 import kotlin.math.sin
 
@@ -281,6 +285,8 @@ internal fun CieloMediaCard(
         if (nowPlaying != null) {
             val jumpTarget = remember(nowPlaying) { CarMediaHub.resolveJumpTarget(nowPlaying) }
             val contextTarget = remember(nowPlaying) { CarMediaHub.resolveContextTarget(nowPlaying) }
+            val showRichRow = nowPlaying.isSpotify || nowPlaying.isPodcast || nowPlaying.canSave ||
+                nowPlaying.canToggleShuffle || nowPlaying.canToggleRepeat
 
             // Animated Track Hero (vivid framed album art)
             AnimatedContent(
@@ -314,9 +320,10 @@ internal fun CieloMediaCard(
                     CieloArtworkThumb(
                         snapshot = nowPlaying,
                         sizeDp = when {
-                            compact -> 60
+                            compact -> 58
+                            fillHeight && showRichRow -> 72
                             fillHeight -> 82
-                            else -> 72
+                            else -> 70
                         },
                         tokens = tokens,
                         primaryColor = primaryColor,
@@ -330,10 +337,10 @@ internal fun CieloMediaCard(
                             text = nowPlaying.title,
                             color = tokens.textPrimary,
                             fontSize = if (compact) CieloType.TitleCompact else CieloType.Title,
-                            lineHeight = if (compact) 24.sp else 29.sp,
+                            lineHeight = if (compact) 23.sp else 27.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.4).sp,
-                            maxLines = if (fillHeight) 2 else 1,
+                            maxLines = if (fillHeight && !showRichRow) 2 else 1,
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
@@ -344,33 +351,51 @@ internal fun CieloMediaCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
+                        val hasDistinctContext = actionStatus == null &&
+                            nowPlaying.contextTitle.isNotBlank() &&
+                            nowPlaying.contextTitle != nowPlaying.album
                         val metaLine = when {
                             actionStatus != null -> ""
-                            nowPlaying.contextTitle.isNotBlank() && nowPlaying.contextTitle != nowPlaying.album ->
-                                "Playing from ${nowPlaying.contextTitle}"
+                            hasDistinctContext -> "From ${nowPlaying.contextTitle} ▸"
                             nowPlaying.album.isNotBlank() -> nowPlaying.album
                             else -> ""
                         }
-                        if (fillHeight && metaLine.isNotBlank()) {
+                        if ((fillHeight || hasDistinctContext) && metaLine.isNotBlank()) {
+                            val metaMod = if (hasDistinctContext && onOpenContextTarget != null &&
+                                contextTarget != null && contextTarget.webNodeId != jumpTarget?.webNodeId
+                            ) {
+                                Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .cieloTactileClickable(pressedScale = 0.96f, onClick = onOpenContextTarget)
+                                    .padding(vertical = 1.dp)
+                            } else {
+                                Modifier
+                            }
                             Text(
                                 text = metaLine,
-                                color = tokens.textMuted,
-                                fontSize = CieloType.Label,
-                                fontWeight = FontWeight.Medium,
+                                color = if (hasDistinctContext && onOpenContextTarget != null) {
+                                    primaryColor
+                                } else {
+                                    tokens.textMuted
+                                },
+                                fontSize = if (compact) CieloType.Meta else CieloType.LabelCompact,
+                                fontWeight = if (hasDistinctContext) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
+                                modifier = metaMod,
                             )
                         }
                     }
                 }
             }
 
-            // Interactive live playback progress scrubber with tabular numerals
+            // Interactive live playback progress scrubber with tabular numerals (swipe-excluded)
             if (nowPlaying.durationMs > 0L) {
                 CieloPlaybackProgressBar(
                     positionMs = nowPlaying.positionMs,
                     durationMs = nowPlaying.durationMs,
                     isPlaying = nowPlaying.isPlaying,
+                    isPodcast = nowPlaying.isPodcast,
                     trackKey = "${nowPlaying.packageName}:${nowPlaying.title}:${nowPlaying.positionMs}",
                     accentColor = primaryColor,
                     tokens = tokens,
@@ -387,8 +412,8 @@ internal fun CieloMediaCard(
             ) {
                 if (nowPlaying.isPodcast) {
                     CieloSkipDeltaButton(
-                        icon = CarIcons.Replay15,
-                        badge = "-15s",
+                        forward = false,
+                        seconds = 15,
                         contentDescription = "Rewind 15 seconds",
                         tokens = tokens,
                         compact = compact,
@@ -415,8 +440,8 @@ internal fun CieloMediaCard(
 
                 if (nowPlaying.isPodcast) {
                     CieloSkipDeltaButton(
-                        icon = CarIcons.Forward15,
-                        badge = "+15s",
+                        forward = true,
+                        seconds = 15,
                         contentDescription = "Forward 15 seconds",
                         tokens = tokens,
                         compact = compact,
@@ -434,107 +459,22 @@ internal fun CieloMediaCard(
                 }
             }
 
-            // Secondary Spotify / Podcast quick pills (Like, Speed, Go to Episodes/Album, Context, Queue, Shuffle, Repeat)
-            val showRichRow = nowPlaying.isSpotify || nowPlaying.isPodcast || nowPlaying.canSave ||
-                nowPlaying.canToggleShuffle || nowPlaying.canToggleRepeat
+            // Zero-scroll, full-width, car-safe Action Dock (never conflicts with card right-swipe)
             if (showRichRow) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (nowPlaying.isSpotify || nowPlaying.canSave) {
-                        val liked = nowPlaying.isSaved == true
-                        CieloMediaMiniChip(
-                            icon = if (liked) CarIcons.Favorite else CarIcons.FavoriteBorder,
-                            label = if (liked) "Liked" else "Like",
-                            active = liked,
-                            activeColor = tokens.playingGreen,
-                            tokens = tokens,
-                            onClick = onToggleLike,
-                        )
-                    }
-
-                    if (nowPlaying.isPodcast) {
-                        CieloMediaMiniChip(
-                            icon = null,
-                            label = CarMediaHub.formatPlaybackSpeed(nowPlaying.playbackSpeed),
-                            active = abs(nowPlaying.playbackSpeed - 1.0f) > 0.08f,
-                            activeColor = primaryColor,
-                            tokens = tokens,
-                            onClick = onCyclePodcastSpeed,
-                        )
-                    }
-
-                    if (onOpenJumpTarget != null && (jumpTarget != null || nowPlaying.isSpotify)) {
-                        val jumpLabel = when {
-                            nowPlaying.isPodcast -> "Episodes"
-                            jumpTarget != null -> jumpTarget.label
-                            else -> "Album"
-                        }
-                        val jumpIcon = if (nowPlaying.isPodcast) CarIcons.Podcasts else CarIcons.Album
-                        CieloMediaMiniChip(
-                            icon = jumpIcon,
-                            label = jumpLabel,
-                            active = false,
-                            activeColor = primaryColor,
-                            tokens = tokens,
-                            onClick = onOpenJumpTarget,
-                        )
-                    }
-
-                    if (onOpenContextTarget != null && contextTarget != null && contextTarget.webNodeId != jumpTarget?.webNodeId) {
-                        CieloMediaMiniChip(
-                            icon = CarIcons.Folder,
-                            label = contextTarget.label.take(18),
-                            active = false,
-                            activeColor = primaryColor,
-                            tokens = tokens,
-                            onClick = onOpenContextTarget,
-                        )
-                    }
-
-                    if (onOpenQueue != null && nowPlaying.isSpotify) {
-                        CieloMediaMiniChip(
-                            icon = CarIcons.QueueMusic,
-                            label = "Queue",
-                            active = false,
-                            activeColor = primaryColor,
-                            tokens = tokens,
-                            onClick = onOpenQueue,
-                        )
-                    }
-
-                    if (!nowPlaying.isPodcast && nowPlaying.canToggleShuffle) {
-                        CieloMediaMiniChip(
-                            icon = CarIcons.Shuffle,
-                            label = null,
-                            contentDescription = if (nowPlaying.isShuffling) "Shuffle on" else "Shuffle off",
-                            active = nowPlaying.isShuffling,
-                            activeColor = primaryColor,
-                            tokens = tokens,
-                            onClick = onToggleShuffle,
-                        )
-                    }
-
-                    if (!nowPlaying.isPodcast && nowPlaying.canToggleRepeat) {
-                        CieloMediaMiniChip(
-                            icon = if (nowPlaying.repeatMode == CarMediaHub.RepeatMode.ONE) {
-                                CarIcons.RepeatOne
-                            } else {
-                                CarIcons.Repeat
-                            },
-                            label = null,
-                            contentDescription = "Repeat ${nowPlaying.repeatMode.name}",
-                            active = nowPlaying.repeatMode != CarMediaHub.RepeatMode.OFF,
-                            activeColor = primaryColor,
-                            tokens = tokens,
-                            onClick = onToggleRepeat,
-                        )
-                    }
-                }
+                CieloMediaActionDock(
+                    nowPlaying = nowPlaying,
+                    jumpTarget = jumpTarget,
+                    tokens = tokens,
+                    primaryColor = primaryColor,
+                    compact = compact,
+                    onToggleLike = onToggleLike,
+                    onCyclePodcastSpeed = onCyclePodcastSpeed,
+                    onOpenJumpTarget = onOpenJumpTarget,
+                    onOpenQueue = onOpenQueue,
+                    onOpenMediaWindow = onOpenMediaWindow,
+                    onToggleShuffle = onToggleShuffle,
+                    onToggleRepeat = onToggleRepeat,
+                )
             }
         } else {
             // Clean Expressive idle state
@@ -717,7 +657,7 @@ internal fun CieloMediaWindow(
                     .weight(1f)
                     .fillMaxHeight()
                     .padding(
-                        start = if (isWideLayout) 0.dp else 14.dp,
+                        start = if (isWideLayout) 4.dp else 14.dp,
                         end = if (compact) 12.dp else 16.dp,
                         top = if (compact) 10.dp else 14.dp,
                         bottom = if (compact) 12.dp else 16.dp,
@@ -864,6 +804,7 @@ internal fun CieloMediaWindow(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .cieloExcludeHorizontalSwipe("media_window_sessions", enabled = true)
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                     ) {
@@ -899,125 +840,155 @@ internal fun CieloMediaWindow(
                     }
                 }
 
-                // Compact Now Playing strip inside the floating window
+                // Compact Now Playing strip with hairline playback progress bar along bottom edge
                 nowPlaying?.let { np ->
-                    Row(
+                    val stripShape = RoundedCornerShape(CieloShape.TileRadius)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(CieloShape.TileRadius))
+                            .clip(stripShape)
                             .background(tokens.cardSurfaceElevated)
-                            .border(1.25.dp, tokens.outlineSubtle, RoundedCornerShape(CieloShape.TileRadius))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            .border(1.25.dp, tokens.outlineSubtle, stripShape),
                     ) {
                         Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(12.dp))
-                                .cieloTactileClickable(pressedScale = 0.98f) {
-                                    if (np.isSpotify && onOpenJumpTarget != null) onOpenJumpTarget()
-                                },
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            CieloArtworkThumb(
-                                snapshot = np,
-                                sizeDp = if (compact) 46 else 54,
-                                tokens = tokens,
-                                primaryColor = primaryColor,
-                            )
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text(
-                                    text = np.title,
-                                    color = tokens.textPrimary,
-                                    fontSize = if (compact) CieloType.BodyCompact else CieloType.BodyLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .cieloTactileClickable(pressedScale = 0.98f) {
+                                        if (np.isSpotify && onOpenJumpTarget != null) onOpenJumpTarget()
+                                    },
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                CieloArtworkThumb(
+                                    snapshot = np,
+                                    sizeDp = if (compact) 46 else 54,
+                                    tokens = tokens,
+                                    primaryColor = primaryColor,
                                 )
-                                Text(
-                                    text = np.subtitle,
-                                    color = tokens.textSecondary,
-                                    fontSize = CieloType.Label,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = np.title,
+                                        color = tokens.textPrimary,
+                                        fontSize = if (compact) CieloType.BodyCompact else CieloType.BodyLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = np.subtitle,
+                                        color = tokens.textSecondary,
+                                        fontSize = CieloType.Label,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+
+                            if (np.isSpotify || np.canSave) {
+                                val liked = np.isSaved == true
+                                val heartColor = if (tokens.isDark) tokens.playingGreen else Color(0xFF047857)
+                                Box(
+                                    modifier = Modifier
+                                        .size(CieloTouch.CompactTarget)
+                                        .clip(CircleShape)
+                                        .background(if (liked) tokens.playingGreen.copy(alpha = if (tokens.isDark) 0.22f else 0.18f) else tokens.tonalContainer)
+                                        .border(
+                                            1.dp,
+                                            if (liked) tokens.playingGreen.copy(alpha = 0.55f) else tokens.outlineSubtle,
+                                            CircleShape,
+                                        )
+                                        .cieloTactileClickable(onClick = onToggleLike),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = if (liked) CarIcons.Favorite else CarIcons.FavoriteBorder,
+                                        contentDescription = if (liked) "Remove from library" else "Save to library",
+                                        tint = if (liked) heartColor else tokens.textSecondary,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+
+                            if (np.isPodcast) {
+                                CieloSkipDeltaButton(
+                                    forward = false,
+                                    seconds = 15,
+                                    contentDescription = "Rewind 15s",
+                                    tokens = tokens,
+                                    compact = true,
+                                    onClick = { onSeekRelative(-15_000L) },
+                                )
+                            } else {
+                                CieloTransportIconButton(
+                                    icon = CarIcons.SkipPrevious,
+                                    contentDescription = "Previous",
+                                    enabled = np.canSkipPrevious,
+                                    tokens = tokens,
+                                    compact = true,
+                                    onClick = { CarMediaHub.skipPrevious() },
+                                )
+                            }
+                            CieloMorphingPlayPauseButton(
+                                isPlaying = np.isPlaying,
+                                accentColor = primaryColor,
+                                onAccentColor = tokens.onPrimary,
+                                compact = true,
+                                onClick = { CarMediaHub.togglePlayPause() },
+                            )
+                            if (np.isPodcast) {
+                                CieloSkipDeltaButton(
+                                    forward = true,
+                                    seconds = 15,
+                                    contentDescription = "Forward 15s",
+                                    tokens = tokens,
+                                    compact = true,
+                                    onClick = { onSeekRelative(15_000L) },
+                                )
+                            } else {
+                                CieloTransportIconButton(
+                                    icon = CarIcons.SkipNext,
+                                    contentDescription = "Next",
+                                    enabled = np.canSkipNext,
+                                    tokens = tokens,
+                                    compact = true,
+                                    onClick = { CarMediaHub.skipNext() },
                                 )
                             }
                         }
 
-                        if (np.isSpotify || np.canSave) {
-                            val liked = np.isSaved == true
+                        if (np.durationMs > 0L) {
+                            val frac = (np.positionMs.toFloat() / np.durationMs.toFloat()).coerceIn(0f, 1f)
                             Box(
                                 modifier = Modifier
-                                    .size(CieloTouch.CompactTarget)
-                                    .clip(CircleShape)
-                                    .background(if (liked) tokens.playingGreen.copy(alpha = 0.20f) else tokens.tonalContainer)
-                                    .cieloTactileClickable(onClick = onToggleLike),
-                                contentAlignment = Alignment.Center,
+                                    .fillMaxWidth()
+                                    .height(3.5.dp)
+                                    .background(tokens.tonalContainer.copy(alpha = 0.85f)),
                             ) {
-                                Icon(
-                                    imageVector = if (liked) CarIcons.Favorite else CarIcons.FavoriteBorder,
-                                    contentDescription = if (liked) "Remove from library" else "Save to library",
-                                    tint = if (liked) tokens.playingGreen else tokens.textSecondary,
-                                    modifier = Modifier.size(22.dp),
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(frac.coerceAtLeast(0.02f))
+                                        .fillMaxHeight()
+                                        .background(primaryColor),
                                 )
                             }
-                        }
-
-                        if (np.isPodcast) {
-                            CieloSkipDeltaButton(
-                                icon = CarIcons.Replay15,
-                                badge = "-15",
-                                contentDescription = "Rewind 15s",
-                                tokens = tokens,
-                                compact = true,
-                                onClick = { onSeekRelative(-15_000L) },
-                            )
-                        } else {
-                            CieloTransportIconButton(
-                                icon = CarIcons.SkipPrevious,
-                                contentDescription = "Previous",
-                                enabled = np.canSkipPrevious,
-                                tokens = tokens,
-                                compact = true,
-                                onClick = { CarMediaHub.skipPrevious() },
-                            )
-                        }
-                        CieloMorphingPlayPauseButton(
-                            isPlaying = np.isPlaying,
-                            accentColor = primaryColor,
-                            onAccentColor = tokens.onPrimary,
-                            compact = true,
-                            onClick = { CarMediaHub.togglePlayPause() },
-                        )
-                        if (np.isPodcast) {
-                            CieloSkipDeltaButton(
-                                icon = CarIcons.Forward15,
-                                badge = "+15",
-                                contentDescription = "Forward 15s",
-                                tokens = tokens,
-                                compact = true,
-                                onClick = { onSeekRelative(15_000L) },
-                            )
-                        } else {
-                            CieloTransportIconButton(
-                                icon = CarIcons.SkipNext,
-                                contentDescription = "Next",
-                                enabled = np.canSkipNext,
-                                tokens = tokens,
-                                compact = true,
-                                onClick = { CarMediaHub.skipNext() },
-                            )
                         }
                     }
                 }
 
-                // Spotify Quick Tools Bar (Voice Search, Type Search, Up Next Queue, Go to Episodes/Album)
+                // Balanced zero-scroll Spotify Quick Tools Dock (Voice, Search, Queue, Episodes/Album)
                 val showSpotifyTools = spotifyConfigured &&
                     (openApp == null || SpotifyAppRemoteConfig.isSpotifyPackage(openApp.packageName)) &&
-                    (onStartVoiceSearch != null || onOpenKeyboardSearch != null || onOpenQueue != null)
+                    (onStartVoiceSearch != null || onOpenKeyboardSearch != null || onOpenQueue != null ||
+                        (onOpenJumpTarget != null && nowPlaying?.isSpotify == true))
                 if (showSpotifyTools) {
                     if (spotifyVoicePhase !is CieloSpotifyVoicePhase.Idle) {
                         CieloSpotifyVoiceSearchBanner(
@@ -1029,53 +1000,69 @@ internal fun CieloMediaWindow(
                             onCancel = { onCancelVoiceSearch?.invoke() },
                         )
                     } else {
+                        val toolHeight = if (compact) 46.dp else 50.dp
+                        val currentNodeId = browserState.stack.lastOrNull()?.mediaId.orEmpty()
+                        val isSearchNode = currentNodeId.startsWith("web:search:")
+                        val isQueueNode = currentNodeId == "web:queue"
+                        val isJumpNode = if (nowPlaying?.isPodcast == true) {
+                            currentNodeId.startsWith("web:show:")
+                        } else {
+                            currentNodeId.startsWith("web:album:")
+                        }
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (onStartVoiceSearch != null) {
-                                CieloMediaMiniChip(
+                                CieloDockActionButton(
                                     icon = CarIcons.Mic,
-                                    label = "Voice Search",
-                                    active = true,
+                                    label = "Voice",
+                                    active = false,
                                     activeColor = primaryColor,
+                                    iconTintOverride = primaryColor,
                                     tokens = tokens,
+                                    height = toolHeight,
                                     onClick = onStartVoiceSearch,
+                                    modifier = Modifier.weight(1.0f),
                                 )
                             }
                             if (onOpenKeyboardSearch != null) {
-                                CieloMediaMiniChip(
+                                CieloDockActionButton(
                                     icon = CarIcons.Search,
                                     label = "Search",
-                                    active = false,
+                                    active = isSearchNode,
                                     activeColor = primaryColor,
                                     tokens = tokens,
+                                    height = toolHeight,
                                     onClick = onOpenKeyboardSearch,
+                                    modifier = Modifier.weight(1.0f),
                                 )
                             }
                             if (onOpenQueue != null) {
-                                CieloMediaMiniChip(
+                                CieloDockActionButton(
                                     icon = CarIcons.QueueMusic,
                                     label = "Queue",
-                                    active = browserState.stack.lastOrNull()?.mediaId == "web:queue",
+                                    active = isQueueNode,
                                     activeColor = primaryColor,
                                     tokens = tokens,
+                                    height = toolHeight,
                                     onClick = onOpenQueue,
+                                    modifier = Modifier.weight(0.95f),
                                 )
                             }
                             if (onOpenJumpTarget != null && nowPlaying?.isSpotify == true) {
-                                val jumpLabel = if (nowPlaying.isPodcast) "Go to Episodes" else "Go to Album"
+                                val jumpLabel = if (nowPlaying.isPodcast) "Episodes" else "Album"
                                 val jumpIcon = if (nowPlaying.isPodcast) CarIcons.Podcasts else CarIcons.Album
-                                CieloMediaMiniChip(
+                                CieloDockActionButton(
                                     icon = jumpIcon,
                                     label = jumpLabel,
-                                    active = false,
-                                    activeColor = tokens.playingGreen,
+                                    active = isJumpNode,
+                                    activeColor = primaryColor,
                                     tokens = tokens,
+                                    height = toolHeight,
                                     onClick = onOpenJumpTarget,
+                                    modifier = Modifier.weight(1.05f),
                                 )
                             }
                         }
@@ -1234,6 +1221,7 @@ internal fun CieloMediaWindow(
                             )
                         }
                     } else {
+                        val playingTitleColor = if (tokens.isDark) tokens.playingGreen else Color(0xFF047857)
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
@@ -1243,12 +1231,30 @@ internal fun CieloMediaWindow(
                                 items = browserState.items,
                                 key = { index, item -> "${item.mediaId}#$index" },
                             ) { _, item ->
+                                val isCurrentPlaying = isBrowseItemCurrentlyPlaying(item, nowPlaying)
+                                val rowShape = RoundedCornerShape(CieloShape.TileRadius)
+                                val rowBg = if (isCurrentPlaying) {
+                                    tokens.playingGreen.copy(alpha = if (tokens.isDark) 0.16f else 0.12f)
+                                } else {
+                                    tokens.tonalContainer.copy(alpha = 0.72f)
+                                }
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .defaultMinSize(minHeight = if (compact) 68.dp else 80.dp)
-                                        .clip(RoundedCornerShape(CieloShape.TileRadius))
-                                        .background(tokens.tonalContainer.copy(alpha = 0.72f))
+                                        .clip(rowShape)
+                                        .background(rowBg)
+                                        .then(
+                                            if (isCurrentPlaying) {
+                                                Modifier.border(
+                                                    1.5.dp,
+                                                    tokens.playingGreen.copy(alpha = 0.65f),
+                                                    rowShape,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
                                         .cieloTactileClickable(pressedScale = 0.98f) {
                                             if (item.isBrowsable) onOpenFolder(item)
                                             else if (item.isPlayable) onPlayItem(item)
@@ -1272,13 +1278,19 @@ internal fun CieloMediaWindow(
                                             modifier = Modifier
                                                 .size(56.dp)
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .background(tokens.primaryContainer.copy(alpha = 0.80f)),
+                                                .background(
+                                                    if (isCurrentPlaying) {
+                                                        tokens.playingGreen.copy(alpha = 0.22f)
+                                                    } else {
+                                                        tokens.primaryContainer.copy(alpha = 0.80f)
+                                                    },
+                                                ),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                imageVector = if (item.isBrowsable && !item.isPlayable) CarIcons.Folder else CarIcons.MusicNote,
+                                                imageVector = resolveBrowseItemFallbackIcon(item),
                                                 contentDescription = null,
-                                                tint = tokens.onPrimaryContainer,
+                                                tint = if (isCurrentPlaying) playingTitleColor else tokens.onPrimaryContainer,
                                                 modifier = Modifier.size(26.dp),
                                             )
                                         }
@@ -1287,7 +1299,7 @@ internal fun CieloMediaWindow(
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             text = item.title,
-                                            color = tokens.textPrimary,
+                                            color = if (isCurrentPlaying) playingTitleColor else tokens.textPrimary,
                                             fontSize = CieloType.BodyLarge,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
@@ -1308,7 +1320,7 @@ internal fun CieloMediaWindow(
                                     if (item.canQueue) {
                                         Box(
                                             modifier = Modifier
-                                                .size(46.dp)
+                                                .size(50.dp)
                                                 .clip(CircleShape)
                                                 .background(tokens.cardSurfaceElevated)
                                                 .border(1.dp, tokens.outlineSubtle, CircleShape)
@@ -1319,7 +1331,7 @@ internal fun CieloMediaWindow(
                                                 imageVector = CarIcons.PlaylistAdd,
                                                 contentDescription = "Add to Queue",
                                                 tint = primaryColor,
-                                                modifier = Modifier.size(22.dp),
+                                                modifier = Modifier.size(23.dp),
                                             )
                                         }
                                     }
@@ -1327,7 +1339,7 @@ internal fun CieloMediaWindow(
                                     if (item.isBrowsable && item.isPlayable) {
                                         Box(
                                             modifier = Modifier
-                                                .size(46.dp)
+                                                .size(50.dp)
                                                 .clip(CircleShape)
                                                 .background(primaryColor.copy(alpha = 0.20f))
                                                 .border(1.dp, primaryColor.copy(alpha = 0.45f), CircleShape)
@@ -1338,21 +1350,28 @@ internal fun CieloMediaWindow(
                                                 imageVector = CarIcons.PlayArrow,
                                                 contentDescription = "Play ${item.title}",
                                                 tint = primaryColor,
-                                                modifier = Modifier.size(24.dp),
+                                                modifier = Modifier.size(25.dp),
                                             )
                                         }
                                     }
 
-                                    Icon(
-                                        imageVector = if (item.isBrowsable) {
-                                            CarIcons.ChevronRight
-                                        } else {
-                                            CarIcons.PlayArrow
-                                        },
-                                        contentDescription = null,
-                                        tint = if (!item.isBrowsable && item.isPlayable) primaryColor else tokens.textSecondary,
-                                        modifier = Modifier.size(28.dp),
-                                    )
+                                    if (isCurrentPlaying) {
+                                        CieloPlayingEqualizer(
+                                            color = playingTitleColor,
+                                            modifier = Modifier.padding(horizontal = 4.dp),
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (item.isBrowsable) {
+                                                CarIcons.ChevronRight
+                                            } else {
+                                                CarIcons.PlayArrow
+                                            },
+                                            contentDescription = null,
+                                            tint = if (!item.isBrowsable && item.isPlayable) primaryColor else tokens.textSecondary,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1455,6 +1474,7 @@ private fun CieloPlaybackProgressBar(
     positionMs: Long,
     durationMs: Long,
     isPlaying: Boolean,
+    isPodcast: Boolean = false,
     trackKey: String,
     accentColor: Color,
     tokens: CieloTokens,
@@ -1502,11 +1522,13 @@ private fun CieloPlaybackProgressBar(
     val thumbRim = if (tokens.isDark) Color.White.copy(alpha = 0.90f) else Color.White
     val interactive = canSeek && onSeekTo != null && durationMs > 0L
 
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(30.dp)
+                .height(34.dp)
+                .semantics { contentDescription = "Playback progress" }
+                .cieloExcludeHorizontalSwipe("media_scrubber", enabled = interactive)
                 .then(
                     if (interactive) {
                         Modifier
@@ -1549,7 +1571,7 @@ private fun CieloPlaybackProgressBar(
         ) {
             val midY = size.height / 2f
             val strokePx = 4.5.dp.toPx()
-            val thumbRadius = (if (draggingFraction != null) 8.5f else 6.5f).dp.toPx()
+            val thumbRadius = (if (draggingFraction != null) 9f else 6.5f).dp.toPx()
             val padX = thumbRadius + 1.dp.toPx()
             val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
             val progressX = padX + usableW * animatedFraction.coerceIn(0.02f, 1f)
@@ -1621,13 +1643,18 @@ private fun CieloPlaybackProgressBar(
                 text = formatMediaDuration(displayedMs),
                 color = if (draggingFraction != null) accentColor else tokens.textMuted,
                 style = TextStyle(
-                    fontSize = CieloType.Meta,
-                    fontWeight = FontWeight.SemiBold,
+                    fontSize = if (draggingFraction != null) CieloType.LabelCompact else CieloType.Meta,
+                    fontWeight = if (draggingFraction != null) FontWeight.Bold else FontWeight.SemiBold,
                     fontFeatureSettings = "tnum",
                 ),
             )
+            val rightTimeLabel = if (isPodcast || draggingFraction != null) {
+                "-${formatMediaDuration((durationMs - displayedMs).coerceAtLeast(0L))}"
+            } else {
+                formatMediaDuration(durationMs)
+            }
             Text(
-                text = formatMediaDuration(durationMs),
+                text = rightTimeLabel,
                 color = tokens.textMuted,
                 style = TextStyle(
                     fontSize = CieloType.Meta,
@@ -1724,18 +1751,25 @@ private fun CieloTransportIconButton(
     }
 }
 
+/**
+ * CarPlay / Android Auto-grade circular skip-15 podcast control with a crisp directional arc arrow
+ * encircling bold tabular numerals (`15`) for instant glanceability while driving.
+ */
 @Composable
 private fun CieloSkipDeltaButton(
-    icon: ImageVector,
-    badge: String,
+    forward: Boolean,
+    seconds: Int,
     contentDescription: String,
     tokens: CieloTokens,
     compact: Boolean,
     onClick: () -> Unit,
 ) {
+    val fg = tokens.textPrimary
+    val btnSize = if (compact) CieloTouch.CompactTarget else CieloTouch.StandardTarget
     Box(
         modifier = Modifier
-            .size(if (compact) CieloTouch.CompactTarget else CieloTouch.StandardTarget)
+            .size(btnSize)
+            .semantics { this.contentDescription = contentDescription }
             .clip(CircleShape)
             .background(tokens.tonalContainer.copy(alpha = 0.96f))
             .border(
@@ -1746,72 +1780,363 @@ private fun CieloSkipDeltaButton(
             .cieloTactileClickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
+        Canvas(
+            modifier = Modifier.size(if (compact) 36.dp else 42.dp),
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = tokens.textPrimary,
-                modifier = Modifier.size(if (compact) 18.dp else 22.dp),
+            val stroke = (if (compact) 2.2f else 2.6f).dp.toPx()
+            val cx = size.width / 2f
+            val cy = size.height / 2f + 1.5.dp.toPx()
+            val radius = (size.minDimension - stroke * 3.6f) / 2f
+            val topLeft = Offset(cx - radius, cy - radius)
+            val arcSize = androidx.compose.ui.geometry.Size(radius * 2f, radius * 2f)
+
+            // Forward (+15): starts at 2:00 (-30 deg), sweeps +300 deg CW arriving at 12:00 heading RIGHT.
+            // Rewind  (-15): starts at 10:00 (-150 deg), sweeps -300 deg CCW arriving at 12:00 heading LEFT.
+            val startDeg = if (forward) -30f else -150f
+            val sweepDeg = if (forward) 300f else -300f
+            drawArc(
+                color = fg,
+                startAngle = startDeg,
+                sweepAngle = sweepDeg,
+                useCenter = false,
+                topLeft = topLeft,
+                size = arcSize,
+                style = Stroke(width = stroke, cap = StrokeCap.Round),
             )
-            Text(
-                text = badge,
-                color = tokens.textSecondary,
-                style = TextStyle(
-                    fontSize = if (compact) 10.sp else 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontFeatureSettings = "tnum",
-                ),
-                maxLines = 1,
+            // Crisp horizontal chevron arrowhead at 12 o'clock tangent to the arc end
+            val tipX = cx
+            val tipY = cy - radius
+            val headLen = (if (compact) 5.0f else 6.0f).dp.toPx()
+            val dir = if (forward) 1f else -1f
+            val arrowPath = Path().apply {
+                moveTo(tipX - dir * headLen * 0.78f, tipY - headLen * 0.68f)
+                lineTo(tipX + dir * headLen * 0.22f, tipY)
+                lineTo(tipX - dir * headLen * 0.78f, tipY + headLen * 0.68f)
+            }
+            drawPath(
+                path = arrowPath,
+                color = fg,
+                style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+        Text(
+            text = "$seconds",
+            color = fg,
+            style = TextStyle(
+                fontSize = if (compact) 12.sp else 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                fontFeatureSettings = "tnum",
+                letterSpacing = (-0.5).sp,
+            ),
+            maxLines = 1,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}
+
+/**
+ * Balanced, zero-scroll, full-width secondary action dock for [CieloMediaCard].
+ * Adapts automatically between Music mode (`Like`, `Album`, `Queue`, `Shuffle`, `Repeat`) and
+ * Podcast mode (`Like`, `Speed`, `Episodes`, `Queue`) without horizontal scrolling, ensuring zero
+ * conflict with full-surface swipe-right dismissal and zero awkward orphan chips.
+ */
+@Composable
+private fun CieloMediaActionDock(
+    nowPlaying: PlaybackSnapshot,
+    jumpTarget: CarMediaHub.SpotifyJumpTarget?,
+    tokens: CieloTokens,
+    primaryColor: Color,
+    compact: Boolean,
+    onToggleLike: () -> Unit,
+    onCyclePodcastSpeed: () -> Unit,
+    onOpenJumpTarget: (() -> Unit)?,
+    onOpenQueue: (() -> Unit)?,
+    onOpenMediaWindow: () -> Unit,
+    onToggleShuffle: () -> Unit,
+    onToggleRepeat: () -> Unit,
+) {
+    val dockHeight = if (compact) 44.dp else 48.dp
+    val showLike = nowPlaying.isSpotify || nowPlaying.canSave
+    val showJump = onOpenJumpTarget != null && (jumpTarget != null || nowPlaying.isSpotify)
+    val showQueue = onOpenQueue != null && nowPlaying.isSpotify
+    val showShuffle = !nowPlaying.isPodcast && nowPlaying.canToggleShuffle
+    val showRepeat = !nowPlaying.isPodcast && nowPlaying.canToggleRepeat
+    val liked = nowPlaying.isSaved == true
+
+    // Count how many peers sit alongside Like so a lone Like expands into a balanced pill
+    val companionCount = listOf(
+        nowPlaying.isPodcast,
+        showJump,
+        showQueue,
+        showShuffle,
+        showRepeat,
+    ).count { it }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (showLike) {
+            if (companionCount == 0) {
+                CieloDockActionButton(
+                    icon = if (liked) CarIcons.Favorite else CarIcons.FavoriteBorder,
+                    label = if (liked) "Liked" else "Like",
+                    active = liked,
+                    activeColor = tokens.playingGreen,
+                    tokens = tokens,
+                    height = dockHeight,
+                    onClick = onToggleLike,
+                    modifier = Modifier.weight(1f),
+                )
+                CieloDockActionButton(
+                    icon = CarIcons.QueueMusic,
+                    label = "Library",
+                    active = false,
+                    activeColor = primaryColor,
+                    tokens = tokens,
+                    height = dockHeight,
+                    onClick = onOpenMediaWindow,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                CieloDockIconButton(
+                    icon = if (liked) CarIcons.Favorite else CarIcons.FavoriteBorder,
+                    contentDescription = if (liked) "Remove from library" else "Save to library",
+                    active = liked,
+                    activeColor = tokens.playingGreen,
+                    tokens = tokens,
+                    size = dockHeight,
+                    onClick = onToggleLike,
+                )
+            }
+        }
+
+        if (nowPlaying.isPodcast) {
+            val speedActive = abs(nowPlaying.playbackSpeed - 1.0f) > 0.08f
+            val speedLabel = CarMediaHub.formatPlaybackSpeed(nowPlaying.playbackSpeed)
+            CieloDockActionButton(
+                icon = null,
+                label = if (!showJump && !showQueue) "Speed $speedLabel" else speedLabel,
+                active = speedActive,
+                activeColor = primaryColor,
+                tokens = tokens,
+                height = dockHeight,
+                tabularNumerals = true,
+                onClick = onCyclePodcastSpeed,
+                modifier = if (!showJump && !showQueue) {
+                    Modifier.weight(1f)
+                } else {
+                    Modifier.width(if (compact) 60.dp else 68.dp)
+                },
+            )
+        }
+
+        if (onOpenJumpTarget != null && (jumpTarget != null || nowPlaying.isSpotify)) {
+            val jumpLabel = when {
+                nowPlaying.isPodcast -> "Episodes"
+                jumpTarget != null -> jumpTarget.label
+                else -> "Album"
+            }
+            val jumpIcon = if (nowPlaying.isPodcast) CarIcons.Podcasts else CarIcons.Album
+            CieloDockActionButton(
+                icon = jumpIcon,
+                label = jumpLabel,
+                active = false,
+                activeColor = primaryColor,
+                tokens = tokens,
+                height = dockHeight,
+                onClick = onOpenJumpTarget,
+                modifier = Modifier.weight(1.05f),
+            )
+        }
+
+        if (onOpenQueue != null && nowPlaying.isSpotify) {
+            CieloDockActionButton(
+                icon = CarIcons.QueueMusic,
+                label = "Queue",
+                active = false,
+                activeColor = primaryColor,
+                tokens = tokens,
+                height = dockHeight,
+                onClick = onOpenQueue,
+                modifier = Modifier.weight(0.92f),
+            )
+        }
+
+        if (showShuffle) {
+            CieloDockIconButton(
+                icon = CarIcons.Shuffle,
+                contentDescription = if (nowPlaying.isShuffling) "Shuffle on" else "Shuffle off",
+                active = nowPlaying.isShuffling,
+                activeColor = primaryColor,
+                tokens = tokens,
+                size = dockHeight,
+                showActiveDot = true,
+                onClick = onToggleShuffle,
+            )
+        }
+
+        if (showRepeat) {
+            CieloDockIconButton(
+                icon = if (nowPlaying.repeatMode == CarMediaHub.RepeatMode.ONE) {
+                    CarIcons.RepeatOne
+                } else {
+                    CarIcons.Repeat
+                },
+                contentDescription = "Repeat ${nowPlaying.repeatMode.name}",
+                active = nowPlaying.repeatMode != CarMediaHub.RepeatMode.OFF,
+                activeColor = primaryColor,
+                tokens = tokens,
+                size = dockHeight,
+                showActiveDot = true,
+                onClick = onToggleRepeat,
             )
         }
     }
 }
 
 @Composable
-private fun CieloMediaMiniChip(
+private fun CieloDockActionButton(
     icon: ImageVector?,
-    label: String?,
+    label: String,
     active: Boolean,
     activeColor: Color,
     tokens: CieloTokens,
-    contentDescription: String? = label,
+    height: androidx.compose.ui.unit.Dp,
+    tabularNumerals: Boolean = false,
+    iconTintOverride: Color? = null,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val bg = if (active) activeColor.copy(alpha = 0.22f) else tokens.tonalContainer.copy(alpha = 0.88f)
-    val borderColor = if (active) activeColor.copy(alpha = 0.70f) else tokens.outlineSubtle
-    val fg = if (active) activeColor else tokens.textPrimary
+    val bg = if (active) {
+        activeColor.copy(alpha = if (tokens.isDark) 0.24f else 0.18f)
+    } else {
+        tokens.tonalContainer.copy(alpha = 0.90f)
+    }
+    val borderColor = if (active) {
+        activeColor.copy(alpha = 0.72f)
+    } else {
+        tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f)
+    }
+    val fg = when {
+        active && !tokens.isDark && activeColor == tokens.playingGreen -> Color(0xFF047857)
+        active -> activeColor
+        else -> tokens.textPrimary
+    }
     Row(
-        modifier = Modifier
-            .defaultMinSize(minWidth = 44.dp, minHeight = 42.dp)
+        modifier = modifier
+            .height(height)
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, borderColor, CircleShape)
             .cieloTactileClickable(onClick = onClick)
-            .padding(horizontal = if (label != null) 13.dp else 11.dp, vertical = 8.dp),
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally),
     ) {
         if (icon != null) {
             Icon(
                 imageVector = icon,
-                contentDescription = contentDescription,
-                tint = fg,
+                contentDescription = null,
+                tint = if (active) fg else (iconTintOverride ?: fg),
                 modifier = Modifier.size(19.dp),
             )
         }
-        if (!label.isNullOrBlank()) {
-            Text(
-                text = label,
-                color = fg,
+        Text(
+            text = label,
+            color = fg,
+            style = TextStyle(
                 fontSize = CieloType.LabelCompact,
                 fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                softWrap = false,
+                fontFeatureSettings = if (tabularNumerals) "tnum" else null,
+            ),
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun CieloDockIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    active: Boolean,
+    activeColor: Color,
+    tokens: CieloTokens,
+    size: androidx.compose.ui.unit.Dp,
+    showActiveDot: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val bg = if (active) {
+        activeColor.copy(alpha = if (tokens.isDark) 0.24f else 0.18f)
+    } else {
+        tokens.tonalContainer.copy(alpha = 0.90f)
+    }
+    val borderColor = if (active) {
+        activeColor.copy(alpha = 0.72f)
+    } else {
+        tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f)
+    }
+    val fg = when {
+        active && !tokens.isDark && activeColor == tokens.playingGreen -> Color(0xFF047857)
+        active -> activeColor
+        else -> tokens.textSecondary
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, borderColor, CircleShape)
+            .cieloTactileClickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = fg,
+            modifier = Modifier.size(21.dp),
+        )
+        if (showActiveDot && active) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 5.dp)
+                    .size(4.5.dp)
+                    .clip(CircleShape)
+                    .background(fg),
             )
         }
+    }
+}
+
+private fun isBrowseItemCurrentlyPlaying(
+    item: BrowseItem,
+    nowPlaying: PlaybackSnapshot?,
+): Boolean {
+    if (nowPlaying == null || item.isBrowsable || !item.isPlayable) return false
+    val trackUri = nowPlaying.trackUri
+    if (!trackUri.isNullOrBlank() && item.mediaId.contains(trackUri)) {
+        return true
+    }
+    if (item.title.equals(nowPlaying.title, ignoreCase = true)) {
+        return nowPlaying.artist.isBlank() || item.subtitle.contains(nowPlaying.artist, ignoreCase = true)
+    }
+    return false
+}
+
+private fun resolveBrowseItemFallbackIcon(item: BrowseItem): ImageVector {
+    val id = item.mediaId.lowercase(Locale.US)
+    val sub = item.subtitle.lowercase(Locale.US)
+    return when {
+        id == "web:queue" -> CarIcons.QueueMusic
+        id == "web:shows" || id.contains(":show:") || id.contains(":episode:") ||
+            sub.startsWith("podcast") || sub.startsWith("episode") -> CarIcons.Podcasts
+        id == "web:albums" || id.contains(":album:") || sub.startsWith("album") -> CarIcons.Album
+        item.isBrowsable && !item.isPlayable -> CarIcons.Folder
+        else -> CarIcons.MusicNote
     }
 }
 

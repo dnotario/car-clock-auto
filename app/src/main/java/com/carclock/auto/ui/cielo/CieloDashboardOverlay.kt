@@ -465,9 +465,13 @@ internal fun CieloDashboardOverlay(
     DisposableEffect(glassRegistry) {
         onDispose { glassRegistry.clear() }
     }
+    val swipeExclusionRegistry = remember { CieloSwipeExclusionRegistry() }
     var measuredPortraitDeckHeightDp by remember { mutableIntStateOf(0) }
 
-    CompositionLocalProvider(LocalCieloGlassRegistry provides glassRegistry) {
+    CompositionLocalProvider(
+        LocalCieloGlassRegistry provides glassRegistry,
+        LocalCieloSwipeExclusion provides swipeExclusionRegistry,
+    ) {
     // Outer full-bleed anchor matches NavigationPage's exact (0, 0) origin so stained-glass
     // backdrop lenses stay pixel-locked even when displaySafeInsets shift Cielo UI off cutouts.
     Box(
@@ -1552,6 +1556,7 @@ internal fun CieloWideDashboardColumn(
     onVoiceReplyThread: (ConversationThread) -> Unit,
     onQuickReply: (ConversationThread, String) -> Unit = { _, _ -> },
     onMarkRead: (ConversationThread) -> Unit,
+    onSeekTo: (Long) -> Unit = { CarMediaHub.seekTo(it) },
     onOpenJumpTarget: (() -> Unit)? = null,
     onOpenContextTarget: (() -> Unit)? = null,
     onOpenQueue: (() -> Unit)? = null,
@@ -1601,11 +1606,12 @@ internal fun CieloWideDashboardColumn(
             onCycleSession = { CarMediaHub.cycleSession(it) },
             onOpenMediaWindow = onOpenMediaWindow,
             onCollapseColumn = onHideColumn,
+            onSeekTo = onSeekTo,
             onOpenJumpTarget = onOpenJumpTarget,
             onOpenContextTarget = onOpenContextTarget,
             onOpenQueue = onOpenQueue,
             modifier = Modifier
-                .weight(0.51f)
+                .weight(0.53f)
                 .fillMaxWidth(),
         )
 
@@ -1623,7 +1629,7 @@ internal fun CieloWideDashboardColumn(
             onMarkRead = onMarkRead,
             onOpenMessagingWindow = onOpenMessagingWindow,
             modifier = Modifier
-                .weight(0.49f)
+                .weight(0.47f)
                 .fillMaxWidth(),
         )
     }
