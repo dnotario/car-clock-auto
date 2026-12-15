@@ -272,9 +272,9 @@ internal fun Modifier.cieloStainedGlass(
     val bottomTint = lerp(
         baseColor,
         (if (tokens.isDark) Color(0xFF060B18) else Color(0xFFE3EDFB)).copy(
-            alpha = (baseColor.alpha + 0.08f).coerceAtMost(0.84f),
+            alpha = (baseColor.alpha + 0.05f).coerceAtMost(0.68f),
         ),
-        0.34f,
+        0.30f,
     )
     val rimBrush = Brush.linearGradient(
         colors = listOf(
@@ -283,8 +283,8 @@ internal fun Modifier.cieloStainedGlass(
             tokens.outline,
         ),
     )
-    val sheenAlpha = if (tokens.isDark) 0.16f else 0.56f
-    val bloomAlpha = if (tokens.isDark) 0.20f else 0.14f
+    val sheenAlpha = if (tokens.isDark) 0.14f else 0.38f
+    val bloomAlpha = if (tokens.isDark) 0.18f else 0.12f
     val effectiveElevation = if (tokens.isDark) elevation else (elevation + 6.dp)
 
     val positioned = if (glassId != null && registry != null) {
@@ -333,7 +333,7 @@ internal fun Modifier.cieloStainedGlass(
             drawRect(
                 brush = Brush.verticalGradient(
                     colors = listOf(
-                        Color.White.copy(alpha = if (tokens.isDark) 0.14f else 0.48f),
+                        Color.White.copy(alpha = if (tokens.isDark) 0.15f else 0.44f),
                         Color.Transparent,
                     ),
                     startY = 0f,
@@ -390,7 +390,7 @@ internal fun cieloTokens(
         } else {
             Color.White
         }
-        val primaryContainer = lerp(Color(0xFF182D4F), primary, 0.22f).copy(alpha = 0.82f)
+        val primaryContainer = lerp(Color(0xFF182D4F), primary, 0.22f).copy(alpha = 0.78f)
         val onPrimaryContainer = ensureContrast(Color(0xFFEEF4FF), primaryContainer.copy(alpha = 1f), minRatio = 7.8f, preferLight = true)
         val textPrimary = ensureContrast(Color(0xFFF4F7FD), opaqueCardBase, minRatio = 11.5f, preferLight = true)
         val textSecondary = ensureContrast(Color(0xFFCDD8EB), opaqueCardBase, minRatio = 7.2f, preferLight = true)
@@ -398,15 +398,15 @@ internal fun cieloTokens(
 
         CieloTokens(
             isDark = true,
-            railSurface = lerp(Color(0xFF0E1626), primary, 0.10f).copy(alpha = 0.60f),
-            cardSurface = opaqueCardBase.copy(alpha = 0.62f),
-            cardSurfaceElevated = lerp(Color(0xFF142038), primary, 0.14f).copy(alpha = 0.72f),
-            windowSurface = opaqueWindowBase.copy(alpha = 0.68f),
-            tonalContainer = lerp(Color(0xFF1E2B44), primary, 0.10f).copy(alpha = 0.66f),
+            railSurface = lerp(Color(0xFF0E1626), primary, 0.10f).copy(alpha = 0.46f),
+            cardSurface = opaqueCardBase.copy(alpha = 0.48f),
+            cardSurfaceElevated = lerp(Color(0xFF142038), primary, 0.14f).copy(alpha = 0.58f),
+            windowSurface = opaqueWindowBase.copy(alpha = 0.54f),
+            tonalContainer = lerp(Color(0xFF1E2B44), primary, 0.10f).copy(alpha = 0.52f),
             tonalContainerActive = primary.copy(alpha = 0.30f),
-            outline = Color.White.copy(alpha = 0.22f),
-            outlineSubtle = Color.White.copy(alpha = 0.13f),
-            glassRim = Color.White.copy(alpha = 0.38f),
+            outline = Color.White.copy(alpha = 0.24f),
+            outlineSubtle = Color.White.copy(alpha = 0.14f),
+            glassRim = Color.White.copy(alpha = 0.42f),
             primary = primary,
             onPrimary = onPrimary,
             primaryContainer = primaryContainer,
@@ -417,7 +417,7 @@ internal fun cieloTokens(
             playingGreen = ensureContrast(Color(0xFF4ADE80), opaqueCardBase, minRatio = 6.5f, preferLight = true),
             messageBadgeBg = Color(0xFFEF4444),
             messageBadgeText = Color.White,
-            scrim = Color.Black.copy(alpha = 0.32f),
+            scrim = Color.Black.copy(alpha = 0.28f),
             shadowAmbient = Color.Black.copy(alpha = 0.66f),
         )
     } else {
@@ -437,7 +437,7 @@ internal fun cieloTokens(
         } else {
             Color(0xFF050D1E)
         }
-        val primaryContainer = lerp(Color(0xFFD0E3FF), primary, 0.18f).copy(alpha = 0.84f)
+        val primaryContainer = lerp(Color(0xFFD0E3FF), primary, 0.18f).copy(alpha = 0.80f)
         val onPrimaryContainer = ensureContrast(Color(0xFF041D47), primaryContainer.copy(alpha = 1f), minRatio = 7.5f, preferLight = false)
         val textPrimary = ensureContrast(Color(0xFF081020), opaqueCardBase, minRatio = 13.0f, preferLight = false)
         val textSecondary = ensureContrast(Color(0xFF283548), opaqueCardBase, minRatio = 7.2f, preferLight = false)
@@ -445,14 +445,14 @@ internal fun cieloTokens(
 
         CieloTokens(
             isDark = false,
-            railSurface = lerp(Color(0xFFF6FAFF), primary, 0.06f).copy(alpha = 0.66f),
-            cardSurface = opaqueCardBase.copy(alpha = 0.68f),
-            cardSurfaceElevated = lerp(Color(0xFFFFFFFF), primary, 0.06f).copy(alpha = 0.76f),
-            windowSurface = opaqueWindowBase.copy(alpha = 0.74f),
-            tonalContainer = lerp(Color(0xFFDCE8F8), primary, 0.08f).copy(alpha = 0.68f),
-            tonalContainerActive = primary.copy(alpha = 0.20f),
-            outline = Color(0xFF0F172A).copy(alpha = 0.18f),
-            outlineSubtle = Color(0xFF0F172A).copy(alpha = 0.11f),
+            railSurface = lerp(Color(0xFFF6FAFF), primary, 0.06f).copy(alpha = 0.50f),
+            cardSurface = opaqueCardBase.copy(alpha = 0.52f),
+            cardSurfaceElevated = lerp(Color(0xFFFFFFFF), primary, 0.06f).copy(alpha = 0.62f),
+            windowSurface = opaqueWindowBase.copy(alpha = 0.58f),
+            tonalContainer = lerp(Color(0xFFDCE8F8), primary, 0.08f).copy(alpha = 0.54f),
+            tonalContainerActive = primary.copy(alpha = 0.22f),
+            outline = Color(0xFF0F172A).copy(alpha = 0.20f),
+            outlineSubtle = Color(0xFF0F172A).copy(alpha = 0.12f),
             glassRim = Color.White.copy(alpha = 0.96f),
             primary = primary,
             onPrimary = onPrimary,
@@ -464,7 +464,7 @@ internal fun cieloTokens(
             playingGreen = ensureContrast(Color(0xFF15803D), opaqueCardBase, minRatio = 5.0f, preferLight = false),
             messageBadgeBg = Color(0xFFDC2626),
             messageBadgeText = Color.White,
-            scrim = Color(0xFF0F172A).copy(alpha = 0.20f),
+            scrim = Color(0xFF0F172A).copy(alpha = 0.18f),
             shadowAmbient = Color(0xFF0F172A).copy(alpha = 0.26f),
         )
     }
