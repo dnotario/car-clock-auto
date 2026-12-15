@@ -67,14 +67,11 @@ class PlaybackCapturePcmSource(
             failureReason = "Requires Android 10+"
             return false
         }
-        val captureConfig = AudioPlaybackCaptureConfiguration.Builder(projection)
-            .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
-            .addMatchingUsage(AudioAttributes.USAGE_GAME)
-            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANT)
-            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
-            .addMatchingUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
-            .build()
+        val captureConfigBuilder = AudioPlaybackCaptureConfiguration.Builder(projection)
+        for (usage in ALLOWED_CAPTURE_USAGES) {
+            captureConfigBuilder.addMatchingUsage(usage)
+        }
+        val captureConfig = captureConfigBuilder.build()
 
         val channelMask = if (channelCount == 2) {
             AudioFormat.CHANNEL_IN_STEREO
@@ -115,6 +112,19 @@ class PlaybackCapturePcmSource(
         }
         record = null
     }
+
+    companion object {
+        /**
+         * Strictly the three usages permitted by Android 10–16's third-party `AudioPlaybackCapture`
+         * policy (adding privacy-restricted usages like `USAGE_ASSISTANT` or `USAGE_ASSISTANCE_*`
+         * violates Android's capture contract and can fail `AudioRecord` registration).
+         */
+        val ALLOWED_CAPTURE_USAGES: IntArray = intArrayOf(
+            AudioAttributes.USAGE_MEDIA,
+            AudioAttributes.USAGE_GAME,
+            AudioAttributes.USAGE_UNKNOWN,
+        )
+    }
 }
 
 /**
@@ -125,8 +135,9 @@ class PlaybackCapturePcmSource(
  *   `AUDIO_FOCUS_GAIN`, buffers up to [MAX_QUEUED_MS] while waiting for the car's focus grant,
  *   primes [PRIME_MS] to absorb capture jitter, and sends Android Auto's standard PCM chunk size
  *   with the 10-byte framing headroom required by [AudioChannel.sendPcm].
- * - Reports live capture activity via [onAudibleChanged] so [PhoneAudioMuter] only mutes the phone
- *   speaker once non-silent PCM is confirmed flowing (and detects apps that opt out of capture).
+ * - Reports live capture activity via [onAudibleChanged] ONLY once non-silent PCM is confirmed
+ *   actively streaming to the car (`sink.started && focus.mediaGranted`) so [PhoneAudioMuter]
+ *   never silences the phone before the car actually takes audio output.
  * - Closes the AAP stream and releases audio focus after [silenceMs] of silence, or closes cleanly
  *   when the car revokes audio focus mid-stream.
  */
@@ -157,6 +168,9 @@ class CarAudioStreamer(
         private set
     @Volatile
     var isAudible: Boolean = false
+        private set
+    @Volatile
+    var chunksSent: Long = 0L
         private set
 
     private var worker: Thread? = null
@@ -222,7 +236,7 @@ class CarAudioStreamer(
 
         val buf = ByteArray(PCM_HEADROOM_BYTES + chunkSize)
         val queued = ArrayDeque<Pair<ByteArray, Long>>()
-        val startClockUs = clockNanos() / 1_000L
+        var streamStartUs = clockNanos() / 1_000L
         val framesPerChunk = chunkSize / (2 * sink.channelCount)
 
         var framesSent = 0L
@@ -252,6 +266,12 @@ class CarAudioStreamer(
             while (queued.size > maxQueuedChunks) queued.removeFirst()
         }
 
+        fun sendChunk(chunk: ByteArray, tsUs: Long) {
+            if (sink.sendPcm(chunk, PCM_HEADROOM_BYTES, chunkSize, tsUs)) {
+                chunksSent++
+            }
+        }
+
         try {
             while (running) {
                 var got = 0
@@ -275,15 +295,19 @@ class CarAudioStreamer(
                 if (!silent) {
                     lastSoundMs = now
                     lastAudibleAtMs = now
-                    setAudible(true)
+                    if (sink.started && focus.mediaGranted) {
+                        setAudible(true)
+                    }
                 } else if (reportedAudible && now - lastSoundMs > AUDIBLE_DROP_MS) {
                     setAudible(false)
                 }
 
-                val tsUs = startClockUs + framesSent * 1_000_000L / sink.sampleRate
+                val tsUs = streamStartUs + framesSent * 1_000_000L / sink.sampleRate
                 framesSent += framesPerChunk
 
                 if (!playing && !silent) {
+                    streamStartUs = clockNanos() / 1_000L
+                    framesSent = 0L
                     focus.requestMedia(playing = true)
                     playing = true
                     reportStatus("Requesting car audio focus…")
@@ -309,43 +333,49 @@ class CarAudioStreamer(
                         enqueue(tsUs)
                         continue
                     }
+                    // Rebase timestamps cleanly for the newly started AAP audio session
+                    streamStartUs = clockNanos() / 1_000L
+                    framesSent = 0L
                     while (queued.size > liveBacklogChunks) queued.removeFirst()
                     priming = true
+                    if (!silent) setAudible(true)
                     reportStatus("Streaming to car speakers ($formatLabel)")
                 } else if (!focus.mediaGranted) {
                     sink.stopPlayback()
                     stoppedAtMs = now
                     queued.clear()
+                    setAudible(false)
                     reportStatus("Paused (car holds audio focus)")
                     continue
                 }
 
+                val freshTsUs = streamStartUs + framesSent * 1_000_000L / sink.sampleRate
                 if (priming) {
-                    enqueue(tsUs)
+                    enqueue(freshTsUs)
                     if (queued.size < primeChunks) continue
                     priming = false
                     while (queued.isNotEmpty() && sink.hasRoom) {
                         val (chunk, ts) = queued.removeFirst()
-                        sink.sendPcm(chunk, PCM_HEADROOM_BYTES, chunkSize, ts)
+                        sendChunk(chunk, ts)
                     }
                     continue
                 }
 
                 if (queued.isEmpty() && sink.hasRoom) {
-                    sink.sendPcm(buf.copyOf(), PCM_HEADROOM_BYTES, chunkSize, tsUs)
+                    sendChunk(buf.copyOf(), freshTsUs)
                     continue
                 }
 
-                enqueue(tsUs)
+                enqueue(freshTsUs)
                 while (queued.isNotEmpty() && sink.hasRoom) {
                     val (chunk, ts) = queued.removeFirst()
-                    sink.sendPcm(chunk, PCM_HEADROOM_BYTES, chunkSize, ts)
+                    sendChunk(chunk, ts)
                 }
 
                 val maxBacklog = if (now < underflowUntilMs) underflowBacklogChunks else liveBacklogChunks
                 while (queued.size > maxBacklog) {
                     val (chunk, ts) = queued.removeFirst()
-                    sink.sendPcm(chunk, PCM_HEADROOM_BYTES, chunkSize, ts)
+                    sendChunk(chunk, ts)
                 }
             }
         } catch (e: Exception) {

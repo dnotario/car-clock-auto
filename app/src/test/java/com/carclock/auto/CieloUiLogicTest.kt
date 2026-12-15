@@ -89,6 +89,21 @@ class CieloUiLogicTest {
         )
         assertEquals(578, wideMediaWindow.rightDp)
 
+        val wideSettingsWindow = computeCieloMapInsets(
+            isWideLayout = true,
+            railWidthDp = 70,
+            dockHeightDp = 68,
+            deckVisible = false,
+            deckWidthDp = 300,
+            deckHeightDp = 204,
+            openWindow = CieloOverlayWindow.SETTINGS,
+            windowWidthDp = 460,
+            headsUpVisible = false,
+            voiceBarVisible = false,
+        )
+        assertEquals(478, wideSettingsWindow.rightDp)
+        assertEquals(88, wideSettingsWindow.leftDp)
+
         val portraitDeck = computeCieloMapInsets(
             isWideLayout = false,
             railWidthDp = 68,

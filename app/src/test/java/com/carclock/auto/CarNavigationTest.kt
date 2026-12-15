@@ -149,4 +149,63 @@ class CarNavigationTest {
         assertTrue(CarNavHub.setNavSourceUrl(null, ""))
         assertNull(CarNavHub.navSourceUrl.value)
     }
+
+    @Test
+    fun aapLocationDecodesValidFixesAndRejectsUnsetOrZeroCoords() {
+        val validProto = aap_protobuf.service.sensorsource.message.LocationDataOuterClass.LocationData.newBuilder()
+            .setLatitudeE7(377749295)
+            .setLongitudeE7(-1224194155)
+            .setBearingE6(-45_000_000)
+            .setSpeedE3(15_250)
+            .setAccuracyE3(4_500)
+            .build()
+        val fix = CarGpsFix.fromAapLocation(validProto, nowMs = 10_000L)
+        assertNotNull(fix)
+        assertEquals(37.7749295, fix!!.lat, 1e-6)
+        assertEquals(-122.4194155, fix.lon, 1e-6)
+        assertEquals(315.0, fix.headingDeg!!, 1e-3)
+        assertEquals(15.25, fix.speedMps!!, 1e-3)
+        assertEquals(4.5f, fix.accuracyM!!, 1e-3f)
+        assertEquals(CarGpsFix.Source.CAR_HEAD_UNIT, fix.source)
+
+        val zeroProto = aap_protobuf.service.sensorsource.message.LocationDataOuterClass.LocationData.newBuilder()
+            .setLatitudeE7(0)
+            .setLongitudeE7(0)
+            .build()
+        assertNull(CarGpsFix.fromAapLocation(zeroProto))
+
+        val unsetProto = aap_protobuf.service.sensorsource.message.LocationDataOuterClass.LocationData.newBuilder().build()
+        assertNull(CarGpsFix.fromAapLocation(unsetProto))
+    }
+
+    @Test
+    fun locationArbitrationPrioritizesCarAndPhoneGpsOverNoisyNetworkAndFallsBackWhenStale() {
+        val t0 = 100_000L
+        val phoneGps = CarGpsFix(37.77, -122.41, accuracyM = 6f, timestampMs = t0, source = CarGpsFix.Source.PHONE_GPS)
+        val cellTower = CarGpsFix(37.80, -122.45, accuracyM = 600f, timestampMs = t0 + 1_000L, source = CarGpsFix.Source.PHONE_NETWORK)
+        val carGps = CarGpsFix(37.7705, -122.4105, accuracyM = 4f, timestampMs = t0 + 2_000L, source = CarGpsFix.Source.CAR_HEAD_UNIT)
+        val degradedBurst = CarGpsFix(37.771, -122.411, accuracyM = 180f, timestampMs = t0 + 3_000L, source = CarGpsFix.Source.CAR_HEAD_UNIT)
+        val staleFallback = CarGpsFix(37.78, -122.42, accuracyM = 20f, timestampMs = t0 + 15_000L, source = CarGpsFix.Source.PHONE_NETWORK)
+
+        assertTrue(com.carclock.auto.nav.CarLocationProvider.shouldAcceptFix(null, phoneGps, t0))
+        // Fresh phone GPS rejects noisy cell-tower fix
+        assertFalse(com.carclock.auto.nav.CarLocationProvider.shouldAcceptFix(phoneGps, cellTower, t0 + 1_000L))
+        // Higher-priority car head-unit GPS replaces phone GPS
+        assertTrue(com.carclock.auto.nav.CarLocationProvider.shouldAcceptFix(phoneGps, carGps, t0 + 2_000L))
+        // Same-tier degraded accuracy burst rejected while fresh
+        assertFalse(com.carclock.auto.nav.CarLocationProvider.shouldAcceptFix(carGps, degradedBurst, t0 + 3_000L))
+        // Lower-priority source accepted once higher-priority source goes stale (> 12s)
+        assertTrue(com.carclock.auto.nav.CarLocationProvider.shouldAcceptFix(carGps, staleFallback, t0 + 15_000L))
+
+        // Verify CarNavHub.updateGpsFix applies arbitration and requestRecenterGps increments token
+        CarNavHub.updateGpsFix(phoneGps)
+        CarNavHub.updateGpsFix(cellTower)
+        assertEquals(CarGpsFix.Source.PHONE_GPS, CarNavHub.gpsFix.value?.source)
+        CarNavHub.updateGpsFix(carGps)
+        assertEquals(CarGpsFix.Source.CAR_HEAD_UNIT, CarNavHub.gpsFix.value?.source)
+
+        val beforeRecenter = CarNavHub.recenterGpsToken.value
+        CarNavHub.requestRecenterGps()
+        assertTrue(CarNavHub.recenterGpsToken.value > beforeRecenter)
+    }
 }

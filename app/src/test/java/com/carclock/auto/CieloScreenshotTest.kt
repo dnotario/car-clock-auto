@@ -483,6 +483,75 @@ class CieloScreenshotTest {
         }
     }
 
+    @Test
+    fun renderCielo5SettingsWindow() {
+        val (sessions, threads, _) = sampleData()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(sessions.first().artwork))
+        val mapBg = loadMapBg("map_night_window.png")
+
+        captureScene("cielo_5_settings_window.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.SETTINGS,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(70.dp),
+                )
+
+                com.carclock.auto.ui.CieloSettingsWindow(
+                    carState = com.carclock.auto.car.CarUiState(
+                        headUnitName = "Honda Civic",
+                        drivingRestricted = false,
+                        nightMode = true,
+                        speedKmh = 0,
+                        videoInfo = "1280x720 60fps",
+                    ),
+                    themeOverride = com.carclock.auto.ui.CieloThemeOverride.AUTO,
+                    audioStatus = "Streaming 48000 Hz stereo",
+                    audioCaptureAuthorized = true,
+                    gpsFix = com.carclock.auto.nav.CarGpsFix(
+                        lat = 37.7749,
+                        lon = -122.4194,
+                        headingDeg = 90.0,
+                        speedMps = 0.0,
+                        accuracyM = 5.0f,
+                        source = com.carclock.auto.nav.CarGpsFix.Source.CAR_HEAD_UNIT,
+                    ),
+                    webApps = emptyList(),
+                    tokens = tokens,
+                    compact = false,
+                    onSelectTheme = {},
+                    onEnterParkMode = {},
+                    onExitToCar = {},
+                    onTestCarAudio = {},
+                    onRequestAudioCapture = {},
+                    onRecenterGps = {},
+                    onOpenWebApp = {},
+                    onCloseWindow = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(530.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
     @Composable
     private fun SceneFrame(
         mapBg: ImageBitmap?,

@@ -42,6 +42,17 @@ internal enum class CieloOverlayWindow {
     NONE,
     MEDIA,
     MESSAGING,
+    SETTINGS,
+}
+
+/**
+ * Display theme selection in Cielo Settings: follows the car's headlight sensor by default
+ * ([AUTO]) or overrides to [DAY] / [NIGHT].
+ */
+internal enum class CieloThemeOverride(val label: String) {
+    AUTO("Auto"),
+    DAY("Day"),
+    NIGHT("Night"),
 }
 
 /**

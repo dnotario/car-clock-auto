@@ -241,6 +241,9 @@ private fun CompanionScreen(
             grants[Manifest.permission.ACCESS_COARSE_LOCATION] == true ||
             CarLocationProvider.hasLocationPermission(context)
         locationGranted = granted
+        if (granted) {
+            ProjectionService.refreshLocationPermission(context)
+        }
         AppLog.i(if (granted) "Navigation GPS location permission granted" else "Navigation GPS location permission denied")
     }
 
@@ -627,7 +630,7 @@ private fun CompanionScreen(
             if (serviceState.connected) {
                 Spacer(Modifier.height(6.dp))
                 val ui = serviceState.carUi
-                val driveLabel = if (ui.drivingRestricted) "DRIVING (Nav Allowed)" else "PARKED (All Tabs Active)"
+                val driveLabel = if (ui.drivingRestricted) "DRIVING (Cielo)" else "PARKED (Cielo + Park Mode)"
                 val lightLabel = if (ui.nightMode) "Night" else "Day"
                 Text("State: $driveLabel  •  Theme: $lightLabel", color = Color(0xFFCBD5E1), fontSize = 13.sp)
                 if (ui.videoInfo.isNotBlank()) {
@@ -709,11 +712,11 @@ private fun CompanionScreen(
                 }
                 OutlinedButton(
                     onClick = {
-                        CarNavHub.requestNavTab()
-                        navStatusMessage = "Switched Car display to Nav tab"
+                        CarNavHub.requestRecenterGps()
+                        navStatusMessage = "Recentering Cielo map on live GPS"
                     },
                 ) {
-                    Text("Open Nav Tab")
+                    Text("Recenter GPS")
                 }
             }
             if (navStatusMessage != null) {
@@ -1112,7 +1115,7 @@ private fun CompanionScreen(
                 }
                 if (mediaApps.size > 8) {
                     Text(
-                        text = "…and ${mediaApps.size - 8} more in the car Media tab",
+                        text = "…and ${mediaApps.size - 8} more in Cielo Media",
                         color = Color(0xFF94A3B8),
                         fontSize = 12.sp,
                     )
@@ -1455,6 +1458,15 @@ private fun CompanionScreen(
                     color = Color(0xFFCBD5E1),
                     fontSize = 12.sp,
                 )
+            }
+            if (serviceState.connected) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = { ProjectionService.playTestCarAudio(context) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("Test Car Speakers (Direct USB Chime)")
+                }
             }
 
             Spacer(Modifier.height(10.dp))
