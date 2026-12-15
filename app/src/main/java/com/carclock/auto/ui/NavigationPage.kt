@@ -359,7 +359,7 @@ internal fun NavigationPage(
         loadedReloadToken = navReloadToken
         pageReady = false
         if (BuildConfig.DEBUG || navSourceUrl != null) {
-            runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+            try { WebView.setWebContentsDebuggingEnabled(true) } catch (_: Throwable) {}
         }
         val targetUrl = CarNavAssets.startUrl(nightMode, navSourceUrl)
         if (navSourceUrl != null) {
@@ -415,7 +415,7 @@ internal fun NavigationPage(
             },
             factory = { ctx ->
                 if (BuildConfig.DEBUG || CarNavHub.navSourceUrl.value != null) {
-                    runCatching { WebView.setWebContentsDebuggingEnabled(true) }
+                    try { WebView.setWebContentsDebuggingEnabled(true) } catch (_: Throwable) {}
                 }
                 WebView(ctx).apply {
                     layoutParams = ViewGroup.LayoutParams(

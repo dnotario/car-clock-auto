@@ -1270,7 +1270,7 @@ private fun CompanionScreen(
             } else {
                 OutlinedButton(
                     onClick = {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }
+                        try { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) } catch (_: Throwable) {}
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -1711,7 +1711,7 @@ private fun CompanionScreen(
                 Spacer(Modifier.height(4.dp))
                 OutlinedButton(
                     onClick = {
-                        runCatching { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) }
+                        try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Throwable) {}
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {

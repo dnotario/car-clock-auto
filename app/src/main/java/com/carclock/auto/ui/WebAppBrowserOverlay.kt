@@ -91,15 +91,15 @@ internal fun WebAppBrowserOverlay(
 
     DisposableEffect(app.id) {
         onDispose {
-            runCatching { CookieManager.getInstance().flush() }
+            try { CookieManager.getInstance().flush() } catch (_: Throwable) {}
             fullscreenCallback?.onCustomViewHidden()
             webViewRef?.let { wv ->
-                runCatching {
+                try {
                     wv.stopLoading()
                     wv.loadUrl("about:blank")
                     wv.onPause()
                     wv.destroy()
-                }
+                } catch (_: Throwable) {}
             }
             webViewRef = null
         }
@@ -125,8 +125,8 @@ internal fun WebAppBrowserOverlay(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(palette.chipBg)
-                        .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp),
+                        .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     BrowserIconButton(
@@ -154,12 +154,12 @@ internal fun WebAppBrowserOverlay(
                         onClick = { webViewRef?.reload() },
                     )
 
-                    Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                    Column(modifier = Modifier.weight(1f).padding(horizontal = 6.dp)) {
                         Text(
                             text = pageTitle,
                             color = palette.primaryText,
-                            fontSize = if (compact) 13.sp else 15.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = if (compact) 16.sp else 18.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -167,19 +167,20 @@ internal fun WebAppBrowserOverlay(
                             Text(
                                 text = app.hostLabel,
                                 color = palette.secondaryText,
-                                fontSize = 11.sp,
+                                fontSize = 13.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
 
-                    // Desktop / Mobile user-agent toggle
+                    // Desktop / Mobile user-agent toggle (48dp touch target, adaptive Icon-Only on compact screens)
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (desktopMode) palette.accent.copy(alpha = 0.24f) else Color.Transparent)
-                            .border(1.dp, if (desktopMode) palette.accent else palette.border, RoundedCornerShape(10.dp))
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(if (desktopMode) palette.accent.copy(alpha = 0.22f) else Color.Transparent)
+                            .border(1.25.dp, if (desktopMode) palette.accent else palette.border, RoundedCornerShape(14.dp))
                             .clickable {
                                 desktopMode = !desktopMode
                                 webViewRef?.let { wv ->
@@ -187,70 +188,75 @@ internal fun WebAppBrowserOverlay(
                                     wv.reload()
                                 }
                             }
-                            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 5.dp else 7.dp),
+                            .padding(horizontal = if (compact) 12.dp else 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
                             imageVector = CarIcons.Desktop,
-                            contentDescription = "Desktop mode",
+                            contentDescription = if (desktopMode) "Desktop mode" else "Mobile mode",
                             tint = if (desktopMode) palette.accent else palette.secondaryText,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(20.dp),
                         )
-                        Text(
-                            text = if (desktopMode) "Desktop" else "Mobile",
-                            color = palette.primaryText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                        if (!compact) {
+                            Text(
+                                text = if (desktopMode) "Desktop" else "Mobile",
+                                color = palette.primaryText,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
 
-                    // Full-screen collapse button
+                    // Full-screen collapse button (48dp touch target)
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, palette.border, RoundedCornerShape(10.dp))
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.25.dp, palette.border, RoundedCornerShape(14.dp))
                             .clickable { immersive = true }
-                            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 5.dp else 7.dp),
+                            .padding(horizontal = if (compact) 12.dp else 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
                             text = "Full",
                             color = palette.primaryText,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             softWrap = false,
                         )
                     }
 
-                    // Close back to Clock / Web Apps
+                    // High-contrast Day/Night Close button (48dp touch target, adaptive Icon-Only on compact)
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0x33EF4444))
-                            .border(1.dp, Color(0xFFEF4444), RoundedCornerShape(10.dp))
+                            .height(48.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(Color(0xFFDC2626))
                             .clickable(onClick = onClose)
-                            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = if (compact) 5.dp else 7.dp),
+                            .padding(horizontal = if (compact) 14.dp else 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
                         Icon(
                             imageVector = CarIcons.Close,
                             contentDescription = "Close web app",
-                            tint = Color(0xFFFCA5A5),
-                            modifier = Modifier.size(16.dp),
+                            tint = Color.White,
+                            modifier = Modifier.size(20.dp),
                         )
-                        Text(
-                            text = "Close",
-                            color = Color(0xFFFEE2E2),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+                        if (!compact) {
+                            Text(
+                                text = "Close",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
             }
@@ -284,7 +290,6 @@ internal fun WebAppBrowserOverlay(
                         settings.apply {
                             javaScriptEnabled = true
                             domStorageEnabled = true
-                            databaseEnabled = true
                             mediaPlaybackRequiresUserGesture = false
                             useWideViewPort = true
                             loadWithOverviewMode = true
@@ -316,7 +321,7 @@ internal fun WebAppBrowserOverlay(
                                 canGoBack = view?.canGoBack() == true
                                 canGoForward = view?.canGoForward() == true
                                 view?.title?.takeIf { it.isNotBlank() }?.let { pageTitle = it }
-                                runCatching { CookieManager.getInstance().flush() }
+                                try { CookieManager.getInstance().flush() } catch (_: Throwable) {}
                             }
                         }
 
@@ -351,48 +356,54 @@ internal fun WebAppBrowserOverlay(
             )
         }
 
-        // Unobtrusive floating corner controls when running edge-to-edge full screen
+        // Unobtrusive floating corner controls when running edge-to-edge full screen (48dp car targets)
         if (immersive && fullscreenView == null) {
             Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(if (compact) 6.dp else 10.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xCC0F172A))
-                    .border(1.dp, Color(0xFF475569), RoundedCornerShape(12.dp))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(if (compact) 8.dp else 12.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color(0xE60F172A))
+                    .border(1.25.dp, Color(0xFF475569), RoundedCornerShape(16.dp))
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (canGoBack) {
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { webViewRef?.goBack() }
-                            .padding(6.dp),
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { webViewRef?.goBack() },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Icon(CarIcons.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(CarIcons.ArrowBack, contentDescription = "Back", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable { immersive = false }
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                        .padding(horizontal = 14.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Text("Bar", color = Color(0xFFCBD5E1), fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                    Text("Bar", color = Color(0xFFE2E8F0), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 }
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color(0x44EF4444))
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFDC2626))
                         .clickable(onClick = onClose)
-                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                        .padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
-                    Icon(CarIcons.Close, contentDescription = "Close web app", tint = Color(0xFFFCA5A5), modifier = Modifier.size(15.dp))
-                    Text("Close", color = Color(0xFFFEE2E2), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(CarIcons.Close, contentDescription = "Close web app", tint = Color.White, modifier = Modifier.size(20.dp))
+                    if (!compact) {
+                        Text("Close", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         }
@@ -423,21 +434,22 @@ internal fun WebAppBrowserOverlay(
                 Row(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xCC0F172A))
-                        .border(1.dp, Color(0xFF475569), RoundedCornerShape(10.dp))
+                        .padding(14.dp)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Color(0xE60F172A))
+                        .border(1.25.dp, Color(0xFF475569), RoundedCornerShape(14.dp))
                         .clickable {
                             fullscreenView = null
                             fullscreenCallback?.onCustomViewHidden()
                             fullscreenCallback = null
                         }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(CarIcons.Close, contentDescription = "Exit fullscreen", tint = Color.White, modifier = Modifier.size(16.dp))
-                    Text("Exit Fullscreen", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(CarIcons.Close, contentDescription = "Exit fullscreen", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Text("Exit Fullscreen", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -455,17 +467,17 @@ private fun BrowserIconButton(
 ) {
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
+            .size(48.dp)
+            .clip(RoundedCornerShape(14.dp))
             .background(if (enabled) palette.border.copy(alpha = 0.35f) else Color.Transparent)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(if (compact) 6.dp else 8.dp),
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (enabled) palette.primaryText else palette.secondaryText.copy(alpha = 0.35f),
-            modifier = Modifier.size(if (compact) 18.dp else 20.dp),
+            modifier = Modifier.size(if (compact) 21.dp else 23.dp),
         )
     }
 }

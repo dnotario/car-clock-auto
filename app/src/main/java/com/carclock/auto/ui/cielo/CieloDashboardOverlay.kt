@@ -2007,13 +2007,13 @@ internal fun CieloEdgeVoiceBar(
             .widthIn(max = 580.dp)
             .cieloStainedGlass(
                 shape = shape,
-                baseColor = tokens.cardSurfaceElevated,
+                baseColor = tokens.bannerSurface,
                 accentColor = Color(0xFF9B72CB),
                 tokens = tokens,
                 glassId = "voice",
                 cornerRadiusDp = 28,
                 borderWidth = 0.dp,
-                elevation = 18.dp,
+                elevation = 22.dp,
             )
             .border(1.75.dp, glowBrush, shape)
             .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 8.dp else 10.dp),
@@ -2175,13 +2175,13 @@ internal fun CieloAssistantVoiceBar(
             }
             .cieloStainedGlass(
                 shape = shape,
-                baseColor = tokens.cardSurfaceElevated,
+                baseColor = tokens.bannerSurface,
                 accentColor = accentColor,
                 tokens = tokens,
                 glassId = "voice",
                 cornerRadiusDp = 28,
                 borderWidth = 0.dp,
-                elevation = 18.dp,
+                elevation = 22.dp,
             )
             .border(1.75.dp, glowBrush, shape)
             .cieloSwipeInterceptor(

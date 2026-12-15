@@ -145,13 +145,13 @@ internal fun CieloMessageHeadsUpBanner(
             }
             .cieloStainedGlass(
                 shape = shape,
-                baseColor = tokens.cardSurfaceElevated,
+                baseColor = tokens.bannerSurface,
                 accentColor = channelAccent,
                 tokens = tokens,
                 glassId = "headsup",
                 cornerRadiusDp = 26,
                 borderWidth = 1.6.dp,
-                elevation = 20.dp,
+                elevation = 22.dp,
             )
             .cieloSwipeInterceptor(
                 key1 = thread.key,
