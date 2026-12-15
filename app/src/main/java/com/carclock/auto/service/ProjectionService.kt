@@ -22,6 +22,7 @@ import com.carclock.auto.AppLog
 import com.carclock.auto.R
 import com.carclock.auto.audio.AudioCapturePromptActivity
 import com.carclock.auto.audio.AudioProjectionHolder
+import com.carclock.auto.audio.CarAudioRoutingPrefs
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarClockSession
 import com.carclock.auto.car.CarUiState
@@ -134,6 +135,12 @@ class ProjectionService : Service() {
             ACTION_REFRESH_MUTE_POLICY -> {
                 session?.onPhoneMutePolicyChanged()
                 session?.onBluetoothMediaPolicyChanged()
+                maybeStopSelf()
+            }
+
+            ACTION_REFRESH_AUDIO_OUTPUT -> {
+                session?.onAudioOutputModeChanged()
+                updateState { it }
                 maybeStopSelf()
             }
 
@@ -399,7 +406,12 @@ class ProjectionService : Service() {
             .setOngoing(true)
             .setContentIntent(openIntent)
         val current = _state.value
-        if (current.connected && !current.audioCaptureAuthorized) {
+        if (CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = CarAudioRoutingPrefs.getOutputMode(this),
+                connected = current.connected,
+                audioCaptureAuthorized = current.audioCaptureAuthorized,
+            )
+        ) {
             val enableAudioIntent = PendingIntent.getActivity(
                 this,
                 1,
@@ -435,6 +447,7 @@ class ProjectionService : Service() {
         private const val ACTION_CLEAR_AUDIO_CAPTURE = "com.carclock.auto.CLEAR_AUDIO_CAPTURE"
         private const val ACTION_REFRESH_AUDIO = "com.carclock.auto.REFRESH_AUDIO"
         private const val ACTION_REFRESH_MUTE_POLICY = "com.carclock.auto.REFRESH_MUTE_POLICY"
+        private const val ACTION_REFRESH_AUDIO_OUTPUT = "com.carclock.auto.REFRESH_AUDIO_OUTPUT"
         private const val ACTION_REFRESH_LOCATION = "com.carclock.auto.REFRESH_LOCATION"
         private const val ACTION_TEST_CAR_AUDIO = "com.carclock.auto.TEST_CAR_AUDIO"
         private const val ACTION_REQUEST_AUDIO_CAPTURE = "com.carclock.auto.REQUEST_AUDIO_CAPTURE"
@@ -489,6 +502,12 @@ class ProjectionService : Service() {
         fun refreshPhoneMutePolicy(context: Context) {
             if (_state.value.connected) {
                 context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REFRESH_MUTE_POLICY))
+            }
+        }
+
+        fun refreshAudioOutputMode(context: Context) {
+            if (_state.value.connected) {
+                context.startService(Intent(context, ProjectionService::class.java).setAction(ACTION_REFRESH_AUDIO_OUTPUT))
             }
         }
 

@@ -67,7 +67,18 @@ class CarBluetoothMediaManager(
             val state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, BluetoothProfile.STATE_DISCONNECTED)
             val device = IntentCompat.getParcelableExtra(intent, BluetoothDevice.EXTRA_DEVICE, BluetoothDevice::class.java)
             onA2dpRouteChanged()
-            if (!active || !isStopBtMediaEnabled(appContext)) return
+            if (!active) return
+            val mode = CarAudioRoutingPrefs.getOutputMode(appContext)
+            if (mode == CarAudioOutputMode.BLUETOOTH) {
+                if (state == BluetoothProfile.STATE_CONNECTED && device != null) {
+                    val label = safeName(device).ifBlank { device.address }
+                    updateStatus("Connected to $label (A2DP)")
+                } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                    updateStatus("Bluetooth audio active — connect car BT")
+                }
+                return
+            }
+            if (!CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(mode, isStopBtMediaEnabled(appContext))) return
             if (state == BluetoothProfile.STATE_CONNECTED && device != null) {
                 val proxy = a2dpProxy ?: return
                 if (matchesTargetCar(device)) {
@@ -88,7 +99,11 @@ class CarBluetoothMediaManager(
                     return@post
                 }
                 a2dpProxy = a2dp
-                enforceStopA2dpIfEnabled()
+                if (CarAudioRoutingPrefs.getOutputMode(appContext) == CarAudioOutputMode.BLUETOOTH) {
+                    ensureCarBluetoothA2dpConnected()
+                } else {
+                    enforceStopA2dpIfEnabled()
+                }
             }
         }
 
@@ -109,6 +124,11 @@ class CarBluetoothMediaManager(
             this.headUnitName = headUnitName.trim()
         }
 
+        val mode = CarAudioRoutingPrefs.getOutputMode(appContext)
+        if (mode == CarAudioOutputMode.BLUETOOTH) {
+            onBluetoothModeActive(this.carAddress, this.headUnitName)
+            return
+        }
         if (!isStopBtMediaEnabled(appContext)) {
             updateStatus("Auto-stop car BT media is off")
             return
@@ -140,10 +160,54 @@ class CarBluetoothMediaManager(
         }
     }
 
+    /**
+     * Keeps car Bluetooth A2DP active (and restores/reconnects it if we previously stopped it
+     * during USB audio mode). Called when [CarAudioOutputMode.BLUETOOTH] is active. Main thread.
+     */
+    fun onBluetoothModeActive(carBtAddress: String?, headUnitName: String) {
+        active = true
+        if (!carBtAddress.isNullOrBlank()) {
+            this.carAddress = carBtAddress.trim().uppercase()
+        }
+        if (headUnitName.isNotBlank()) {
+            this.headUnitName = headUnitName.trim()
+        }
+        if (stoppedDevice != null) {
+            restoreA2dpIfNeeded()
+            main.postDelayed({ onA2dpRouteChanged() }, 400L)
+        }
+        val bt = adapter
+        if (bt == null || !bt.isEnabled) {
+            updateStatus("Bluetooth is off — turn on Bluetooth for car audio")
+            return
+        }
+        if (!hasBluetoothConnectPermission(appContext)) {
+            updateStatus("Bluetooth audio active (Car A2DP)")
+            return
+        }
+        registerReceiverIfNeeded()
+        val existingProxy = a2dpProxy
+        if (existingProxy != null) {
+            ensureCarBluetoothA2dpConnected()
+        } else if (!proxyRequested) {
+            proxyRequested = true
+            val ok = runCatching {
+                bt.getProfileProxy(appContext, profileListener, BluetoothProfile.A2DP)
+            }.getOrDefault(false)
+            if (!ok) {
+                proxyRequested = false
+                updateStatus("Bluetooth audio active (Car A2DP)")
+            }
+        }
+    }
+
     /** Re-evaluates after user toggles the setting or grants Bluetooth permission mid-session. Main thread. */
     fun refreshPolicy() {
         if (!active) return
-        if (isStopBtMediaEnabled(appContext)) {
+        val mode = CarAudioRoutingPrefs.getOutputMode(appContext)
+        if (mode == CarAudioOutputMode.BLUETOOTH) {
+            onBluetoothModeActive(carAddress, headUnitName)
+        } else if (isStopBtMediaEnabled(appContext)) {
             onProjectionStarted(carAddress, headUnitName)
         } else {
             restoreA2dpIfNeeded()
@@ -180,8 +244,64 @@ class CarBluetoothMediaManager(
     }
 
     @SuppressLint("MissingPermission")
+    private fun ensureCarBluetoothA2dpConnected() {
+        if (!active || !hasBluetoothConnectPermission(appContext)) return
+        val proxy = a2dpProxy ?: return
+        val connected = runCatching { proxy.connectedDevices }.getOrDefault(emptyList())
+        val associated = associatedMacAddresses(appContext)
+        if (connected.isNotEmpty()) {
+            val candidates = connected.map { dev ->
+                BtCandidate(
+                    address = dev.address.orEmpty().uppercase(),
+                    name = safeName(dev),
+                    deviceClass = runCatching { dev.bluetoothClass?.deviceClass ?: 0 }.getOrDefault(0),
+                )
+            }
+            val chosen = selectCarA2dpDevice(
+                connected = candidates,
+                carBtAddress = carAddress,
+                headUnitName = headUnitName,
+                associatedAddresses = associated,
+            ) ?: candidates.first()
+            val label = chosen.name.ifBlank { chosen.address }
+            updateStatus("Connected to $label (A2DP)")
+            return
+        }
+
+        // Not connected yet: best-effort reconnect to paired car device if bonded.
+        val bonded = runCatching { adapter?.bondedDevices?.toList() }.getOrNull().orEmpty()
+        if (bonded.isNotEmpty()) {
+            val bondedCandidates = bonded.map { dev ->
+                BtCandidate(
+                    address = dev.address.orEmpty().uppercase(),
+                    name = safeName(dev),
+                    deviceClass = runCatching { dev.bluetoothClass?.deviceClass ?: 0 }.getOrDefault(0),
+                )
+            }
+            val carCandidate = selectCarA2dpDevice(
+                connected = bondedCandidates,
+                carBtAddress = carAddress,
+                headUnitName = headUnitName,
+                associatedAddresses = associated,
+            )
+            val targetDevice = carCandidate?.let { c ->
+                bonded.firstOrNull { it.address.equals(c.address, ignoreCase = true) }
+            }
+            if (targetDevice != null) {
+                val label = safeName(targetDevice).ifBlank { targetDevice.address }
+                val ok = invokeBooleanMethod(proxy, "connect", BluetoothDevice::class.java, targetDevice)
+                AppLog.i("Car BT media: Bluetooth mode connect A2DP on $label -> $ok")
+                updateStatus(if (ok) "Connecting to $label (A2DP)…" else "Ready — connect $label in Bluetooth settings")
+                return
+            }
+        }
+        updateStatus("Ready — connect phone to car Bluetooth")
+    }
+
+    @SuppressLint("MissingPermission")
     private fun enforceStopA2dpIfEnabled() {
-        if (!active || !isStopBtMediaEnabled(appContext) || !hasBluetoothConnectPermission(appContext)) return
+        val mode = CarAudioRoutingPrefs.getOutputMode(appContext)
+        if (!active || !CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(mode, isStopBtMediaEnabled(appContext)) || !hasBluetoothConnectPermission(appContext)) return
         val proxy = a2dpProxy ?: return
         val connected = runCatching { proxy.connectedDevices }.getOrDefault(emptyList())
         if (connected.isEmpty()) {

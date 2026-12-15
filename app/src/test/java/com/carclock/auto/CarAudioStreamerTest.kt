@@ -808,6 +808,61 @@ class CarAudioStreamerTest {
         }
     }
 
+    @Test
+    fun audioOutputModePrefValueRoundTripAndDefault() {
+        assertEquals(
+            com.carclock.auto.audio.CarAudioOutputMode.USB_AAP,
+            com.carclock.auto.audio.CarAudioOutputMode.fromPrefValue(null),
+        )
+        assertEquals(
+            com.carclock.auto.audio.CarAudioOutputMode.USB_AAP,
+            com.carclock.auto.audio.CarAudioOutputMode.fromPrefValue("unknown"),
+        )
+        for (mode in com.carclock.auto.audio.CarAudioOutputMode.entries) {
+            assertEquals(mode, com.carclock.auto.audio.CarAudioOutputMode.fromPrefValue(mode.prefValue))
+        }
+    }
+
+    @Test
+    fun bluetoothAudioOutputModePolicyDisablesUsbCaptureAndKeepsCarA2dp() {
+        val usb = com.carclock.auto.audio.CarAudioOutputMode.USB_AAP
+        val bt = com.carclock.auto.audio.CarAudioOutputMode.BLUETOOTH
+
+        // USB AAP mode allows capture, A2DP suppression (when enabled), capture prompt, and AAP focus-loss pause.
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldRunUsbAudioCapture(usb))
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(usb, stopBtMediaEnabled = true))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(usb, stopBtMediaEnabled = false))
+        assertTrue(
+            com.carclock.auto.audio.CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = usb,
+                connected = true,
+                audioCaptureAuthorized = false,
+            ),
+        )
+        assertFalse(
+            com.carclock.auto.audio.CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = usb,
+                connected = true,
+                audioCaptureAuthorized = true,
+            ),
+        )
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldPauseMediaOnUnsolicitedAapFocusLoss(usb))
+
+        // Bluetooth mode disables USB capture, never suppresses car A2DP, hides the MediaProjection
+        // notification nag, and ignores unsolicited AAP focus loss so Spotify keeps playing over BT!
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldRunUsbAudioCapture(bt))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(bt, stopBtMediaEnabled = true))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(bt, stopBtMediaEnabled = false))
+        assertFalse(
+            com.carclock.auto.audio.CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = bt,
+                connected = true,
+                audioCaptureAuthorized = false,
+            ),
+        )
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldPauseMediaOnUnsolicitedAapFocusLoss(bt))
+    }
+
     private fun generateToneChunk(rate: Int, channels: Int, bytes: Int): ByteArray {
         val out = ByteArray(bytes)
         val frames = bytes / (2 * channels)

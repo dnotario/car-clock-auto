@@ -72,6 +72,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.carclock.auto.AppLog
 import com.carclock.auto.BuildConfig
+import com.carclock.auto.audio.CarAudioOutputMode
+import com.carclock.auto.audio.CarAudioRoutingPrefs
 import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.cert.CertificateStore
@@ -1598,156 +1600,256 @@ private fun CompanionScreen(
             }
         }
 
-        // Car Audio Card (streams Media & Web App audio through car speakers over AAP)
+        // Car Audio Card (Bluetooth A2DP or USB AAP audio through car speakers)
         SectionCard(title = "Car Audio (Play Through Car Speakers)") {
-            Text(
-                "Streams media audio from Media apps and in-display Web Apps to your car's speakers over the Android Auto audio channel (48 kHz PCM). Phone speaker volume is muted automatically while connected and restored on disconnect.",
-                color = Color(0xFF94A3B8),
-                fontSize = 12.sp,
-            )
-            Spacer(Modifier.height(10.dp))
+            remember(context) { CarAudioRoutingPrefs.getOutputMode(context) }
+            val audioOutputMode by CarAudioRoutingPrefs.outputMode.collectAsState()
+            val isBluetoothMode = audioOutputMode == CarAudioOutputMode.BLUETOOTH
 
-            if (recordAudioGranted) {
-                Text(
-                    "1. Audio Capture Permission: Granted",
-                    color = Color(0xFF4ADE80),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-            } else {
-                Button(
-                    onClick = { audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("1. Grant Car Audio Capture Permission")
+            Text(
+                text = "Audio Output Mode",
+                color = Color(0xFFF8FAFC),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (option in CarAudioOutputMode.entries) {
+                    val selected = audioOutputMode == option
+                    val buttonText = when (option) {
+                        CarAudioOutputMode.USB_AAP -> "USB Audio (AAP)"
+                        CarAudioOutputMode.BLUETOOTH -> "Bluetooth (Car A2DP)"
+                    }
+                    if (selected) {
+                        Button(
+                            onClick = {
+                                CarAudioRoutingPrefs.setOutputMode(context, option)
+                                ProjectionService.refreshAudioOutputMode(context)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(buttonText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                CarAudioRoutingPrefs.setOutputMode(context, option)
+                                ProjectionService.refreshAudioOutputMode(context)
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(buttonText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
             }
 
             Spacer(Modifier.height(8.dp))
-            if (serviceState.audioCaptureAuthorized) {
+            if (isBluetoothMode) {
                 Text(
-                    "2. Media Capture (AudioPlaybackCapture): Authorized",
-                    color = Color(0xFF4ADE80),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = { ProjectionService.clearAudioCapture(context) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Revoke Media Capture")
-                }
-            } else {
-                Button(
-                    onClick = {
-                        val mpm = context.getSystemService(MediaProjectionManager::class.java)
-                        val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
-                        } else {
-                            mpm.createScreenCaptureIntent()
-                        }
-                        audioCaptureLauncher.launch(captureIntent)
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("2. Grant Media Capture (Entire Screen — Car Audio)")
-                }
-            }
-
-            if (recordAudioGranted && serviceState.audioCaptureAuthorized) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = if (serviceState.connected) "Status: ${serviceState.audioStatus}" else "Ready — audio will route through car speakers as soon as you connect.",
-                    color = Color(0xFFCBD5E1),
+                    "Plays all device audio (including Spotify and DRM apps that block Android's AudioPlaybackCapture) directly over your car's Bluetooth A2DP connection while CarClock Auto projects on screen. No Media Capture permission needed.",
+                    color = Color(0xFF94A3B8),
                     fontSize = 12.sp,
                 )
-            }
-            if (serviceState.connected) {
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = { ProjectionService.playTestCarAudio(context) },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Test Car Speakers (Direct USB Chime)")
-                }
-            }
-
-            Spacer(Modifier.height(10.dp))
-            var stopCarBtMedia by remember { mutableStateOf(CarBluetoothMediaManager.isStopBtMediaEnabled(context)) }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("Stop car Bluetooth media while projecting", color = Color(0xFFF8FAFC), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    text = if (serviceState.connected) {
+                        "Status: ${serviceState.audioStatus}"
+                    } else {
+                        "Bluetooth Audio Ready — keep your phone paired to car Bluetooth and select Bluetooth audio on your car stereo."
+                    },
+                    color = Color(0xFF4ADE80),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        "Stops car Bluetooth A2DP so media players route cleanly over USB car audio (keeps Bluetooth phone calls on) and restores A2DP on disconnect.",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
+                        text = "Car Bluetooth: $btMediaStatus",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp,
                     )
                 }
-                Switch(
-                    checked = stopCarBtMedia,
-                    onCheckedChange = { enabled ->
-                        stopCarBtMedia = enabled
-                        CarBluetoothMediaManager.setStopBtMediaEnabled(context, enabled)
-                        ProjectionService.refreshPhoneMutePolicy(context)
-                    },
-                )
-            }
-
-            if (stopCarBtMedia) {
-                Spacer(Modifier.height(6.dp))
+                if (serviceState.connected) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { ProjectionService.playTestCarAudio(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Test Bluetooth Audio (Car A2DP Chime)")
+                    }
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btConnectGranted) {
+                    Spacer(Modifier.height(6.dp))
                     Button(
                         onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("3. Grant Nearby Devices Permission (Stop Car BT Media)")
+                        Text("Grant Nearby Devices Permission (Auto-Reconnect Car BT)")
                     }
-                } else {
-                    Text(
-                        text = if (serviceState.connected) "Car Bluetooth Media: $btMediaStatus" else "3. Nearby Devices Permission: Granted (will stop car BT media on connect)",
-                        color = if (btMediaStatus.contains("blocked", ignoreCase = true)) Color(0xFFFBBF24) else Color(0xFF4ADE80),
-                        fontSize = 12.sp,
-                    )
                 }
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = {
                         try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Throwable) {}
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Open Bluetooth Settings (Manual Media Audio Toggle)")
+                    Text("Open Bluetooth Settings")
                 }
-            }
+            } else {
+                Text(
+                    "Streams media audio from apps that allow AudioPlaybackCapture and in-display Web Apps to your car's speakers over USB AAP (48 kHz PCM). Note: Spotify blocks AudioPlaybackCapture — switch to Bluetooth above for Spotify audio.",
+                    color = Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                )
+                Spacer(Modifier.height(10.dp))
 
-            Spacer(Modifier.height(10.dp))
-            var mutePhoneSpeaker by remember { mutableStateOf(PhoneAudioMuter.isMuteSpeakerEnabled(context)) }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                    Text("Mute phone speaker while streaming", color = Color(0xFFF8FAFC), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                if (recordAudioGranted) {
                     Text(
-                        "Skips Bluetooth A2DP automatically and auto-unmutes if an app blocks USB playback capture.",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
+                        "1. Audio Capture Permission: Granted",
+                        color = Color(0xFF4ADE80),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                } else {
+                    Button(
+                        onClick = { audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("1. Grant Car Audio Capture Permission")
+                    }
+                }
+
+                Spacer(Modifier.height(8.dp))
+                if (serviceState.audioCaptureAuthorized) {
+                    Text(
+                        "2. Media Capture (AudioPlaybackCapture): Authorized",
+                        color = Color(0xFF4ADE80),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = { ProjectionService.clearAudioCapture(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Revoke Media Capture")
+                    }
+                } else {
+                    Button(
+                        onClick = {
+                            val mpm = context.getSystemService(MediaProjectionManager::class.java)
+                            val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                                mpm.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+                            } else {
+                                mpm.createScreenCaptureIntent()
+                            }
+                            audioCaptureLauncher.launch(captureIntent)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("2. Grant Media Capture (Entire Screen — Car Audio)")
+                    }
+                }
+
+                if (recordAudioGranted && serviceState.audioCaptureAuthorized) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = if (serviceState.connected) "Status: ${serviceState.audioStatus}" else "Ready — audio will route through car speakers as soon as you connect.",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 12.sp,
                     )
                 }
-                Switch(
-                    checked = mutePhoneSpeaker,
-                    onCheckedChange = { enabled ->
-                        mutePhoneSpeaker = enabled
-                        PhoneAudioMuter.setMuteSpeakerEnabled(context, enabled)
-                        ProjectionService.refreshPhoneMutePolicy(context)
-                    },
-                )
+                if (serviceState.connected) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { ProjectionService.playTestCarAudio(context) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Test Car Speakers (Direct USB Chime)")
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                var stopCarBtMedia by remember { mutableStateOf(CarBluetoothMediaManager.isStopBtMediaEnabled(context)) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Stop car Bluetooth media while projecting", color = Color(0xFFF8FAFC), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Stops car Bluetooth A2DP so media players route cleanly over USB car audio (keeps Bluetooth phone calls on) and restores A2DP on disconnect.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Switch(
+                        checked = stopCarBtMedia,
+                        onCheckedChange = { enabled ->
+                            stopCarBtMedia = enabled
+                            CarBluetoothMediaManager.setStopBtMediaEnabled(context, enabled)
+                            ProjectionService.refreshPhoneMutePolicy(context)
+                        },
+                    )
+                }
+
+                if (stopCarBtMedia) {
+                    Spacer(Modifier.height(6.dp))
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btConnectGranted) {
+                        Button(
+                            onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("3. Grant Nearby Devices Permission (Stop Car BT Media)")
+                        }
+                    } else {
+                        Text(
+                            text = if (serviceState.connected) "Car Bluetooth Media: $btMediaStatus" else "3. Nearby Devices Permission: Granted (will stop car BT media on connect)",
+                            color = if (btMediaStatus.contains("blocked", ignoreCase = true)) Color(0xFFFBBF24) else Color(0xFF4ADE80),
+                            fontSize = 12.sp,
+                        )
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    OutlinedButton(
+                        onClick = {
+                            try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Throwable) {}
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Bluetooth Settings (Manual Media Audio Toggle)")
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                var mutePhoneSpeaker by remember { mutableStateOf(PhoneAudioMuter.isMuteSpeakerEnabled(context)) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Mute phone speaker while streaming", color = Color(0xFFF8FAFC), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Skips Bluetooth A2DP automatically and auto-unmutes if an app blocks USB playback capture.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                        )
+                    }
+                    Switch(
+                        checked = mutePhoneSpeaker,
+                        onCheckedChange = { enabled ->
+                            mutePhoneSpeaker = enabled
+                            PhoneAudioMuter.setMuteSpeakerEnabled(context, enabled)
+                            ProjectionService.refreshPhoneMutePolicy(context)
+                        },
+                    )
+                }
             }
         }
 

@@ -48,6 +48,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.carclock.auto.audio.CarAudioOutputMode
+import com.carclock.auto.audio.CarAudioRoutingPrefs
 import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarUiState
@@ -63,7 +65,7 @@ import java.util.Locale
  * - **Exit to Car** (returns to native infotainment screen)
  * - **Display Theme** (`Auto` / `Day` / `Night`)
  * - **Spotify & Media** (live Web API / App Remote status + 1-tap Library & Refresh)
- * - **Car Speakers & Audio** (live status, direct AAP test chime, Media Capture prompt, mute/BT toggles)
+ * - **Car Speakers & Audio** (`USB Audio` vs `Bluetooth` output, live status, test chime, mute/BT toggles)
  * - **Live GPS** (car head-unit vs phone GPS readout + 1-tap Recenter GPS)
  * - **Parked Web Apps / PWAs** quick launcher (when parked)
  */
@@ -93,6 +95,8 @@ internal fun CieloSettingsWindow(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    remember(context) { CarAudioRoutingPrefs.getOutputMode(context) }
+    val audioOutputMode by CarAudioRoutingPrefs.outputMode.collectAsState()
     var mutePhoneSpeaker by remember { mutableStateOf(PhoneAudioMuter.isMuteSpeakerEnabled(context)) }
     var stopCarBtMedia by remember { mutableStateOf(CarBluetoothMediaManager.isStopBtMediaEnabled(context)) }
     val btMediaStatus by CarBluetoothMediaManager.status.collectAsState()
@@ -402,106 +406,225 @@ internal fun CieloSettingsWindow(
                         }
                     }
 
-                    // 4. Car Speakers & Audio Diagnostics + Controls
+                    // 4. Car Speakers & Audio Diagnostics + Output Mode (USB Audio vs Bluetooth)
                     CieloSettingsSection(title = "Car Speakers & Audio", tokens = tokens) {
-                        val audioHealthy = audioStatus.startsWith("Streaming", ignoreCase = true) ||
-                            audioStatus.startsWith("Ready", ignoreCase = true) ||
-                            audioStatus.startsWith("Test chime sent", ignoreCase = true)
-                        Text(
-                            text = audioStatus.ifBlank { if (audioCaptureAuthorized) "USB Audio Ready" else "Media Capture not authorized" },
-                            color = if (audioHealthy) accessibleGreen else accessibleAmber,
-                            fontSize = CieloType.Label,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
+                        val isBluetoothMode = audioOutputMode == CarAudioOutputMode.BLUETOOTH
+
+                        // Output Mode segmented selector (USB Audio | Bluetooth — adapts full -> short -> Icon-Only)
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val slotTextBudget = ((maxWidth - CieloTouch.MinSpacing) / 2f - 51.dp).coerceAtLeast(0.dp)
+                            val fullLabelsFit = rememberCieloTextFits(
+                                text = CarAudioOutputMode.USB_AAP.label,
+                                fontSize = CieloType.Action,
+                                availableWidthDp = slotTextBudget,
+                            ) && rememberCieloTextFits(
+                                text = CarAudioOutputMode.BLUETOOTH.label,
+                                fontSize = CieloType.Action,
+                                availableWidthDp = slotTextBudget,
+                            )
+                            val shortLabelsFit = !fullLabelsFit &&
+                                rememberCieloTextFits(
+                                    text = CarAudioOutputMode.USB_AAP.shortLabel,
+                                    fontSize = CieloType.Action,
+                                    availableWidthDp = slotTextBudget,
+                                ) && rememberCieloTextFits(
+                                    text = CarAudioOutputMode.BLUETOOTH.shortLabel,
+                                    fontSize = CieloType.Action,
+                                    availableWidthDp = slotTextBudget,
+                                )
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                            ) {
+                                for (option in CarAudioOutputMode.entries) {
+                                    val selected = audioOutputMode == option
+                                    val icon = when (option) {
+                                        CarAudioOutputMode.USB_AAP -> CarIcons.Usb
+                                        CarAudioOutputMode.BLUETOOTH -> CarIcons.Bluetooth
+                                    }
+                                    val textLabel = when {
+                                        fullLabelsFit -> option.label
+                                        shortLabelsFit -> option.shortLabel
+                                        else -> null
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = CieloTouch.CompactTarget)
+                                            .clip(RoundedCornerShape(CieloShape.PillRadius))
+                                            .background(if (selected) tokens.primaryContainer else tokens.tonalContainer)
+                                            .border(
+                                                width = 1.25.dp,
+                                                color = if (selected) tokens.primary else tokens.outlineSubtle,
+                                                shape = RoundedCornerShape(CieloShape.PillRadius),
+                                            )
+                                            .semantics { contentDescription = "Audio output: ${option.label}" }
+                                            .cieloTactileClickable {
+                                                CarAudioRoutingPrefs.setOutputMode(context, option)
+                                                ProjectionService.refreshAudioOutputMode(context)
+                                            }
+                                            .padding(horizontal = if (textLabel != null) 12.dp else 0.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) tokens.onPrimaryContainer else tokens.textSecondary,
+                                            modifier = Modifier.size(if (textLabel != null) 20.dp else 25.dp),
+                                        )
+                                        if (textLabel != null) {
+                                            Text(
+                                                text = textLabel,
+                                                color = if (selected) tokens.onPrimaryContainer else tokens.textPrimary,
+                                                fontSize = CieloType.Action,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (isBluetoothMode) {
+                            val btHealthy = !btMediaStatus.contains("off", ignoreCase = true)
+                            val primaryStatus = audioStatus.takeIf {
+                                it.contains("Bluetooth", ignoreCase = true)
+                            } ?: "Bluetooth audio active (Car A2DP)"
                             Text(
-                                text = "BT: $btMediaStatus",
+                                text = primaryStatus,
+                                color = if (btHealthy) accessibleGreen else accessibleAmber,
+                                fontSize = CieloType.Label,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
+                                    "BT: $btMediaStatus • Works with Spotify & all apps"
+                                } else {
+                                    "Uses car Bluetooth A2DP — works with Spotify & all apps"
+                                },
                                 color = tokens.textSecondary,
                                 fontSize = CieloType.Meta,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
-                        ) {
                             if (onTestCarAudio != null) {
                                 CieloSettingsPillButton(
                                     icon = CarIcons.VolumeUp,
-                                    label = "Test Car Speakers",
-                                    shortLabel = "Test Audio",
+                                    label = "Test Bluetooth Audio",
+                                    shortLabel = "Test BT",
                                     highlighted = true,
                                     tokens = tokens,
                                     onClick = onTestCarAudio,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                             }
-                            if (!audioCaptureAuthorized && onRequestAudioCapture != null) {
-                                CieloSettingsPillButton(
-                                    icon = CarIcons.MusicNote,
-                                    label = "Enable USB Audio",
-                                    shortLabel = "USB Audio",
-                                    highlighted = false,
-                                    tokens = tokens,
-                                    onClick = onRequestAudioCapture,
-                                    modifier = Modifier.weight(1f),
+                        } else {
+                            val audioHealthy = audioStatus.startsWith("Streaming", ignoreCase = true) ||
+                                audioStatus.startsWith("Ready", ignoreCase = true) ||
+                                audioStatus.startsWith("Test chime sent", ignoreCase = true)
+                            Text(
+                                text = audioStatus.ifBlank { if (audioCaptureAuthorized) "USB Audio Ready" else "Media Capture not authorized" },
+                                color = if (audioHealthy) accessibleGreen else accessibleAmber,
+                                fontSize = CieloType.Label,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
+                                Text(
+                                    text = "BT: $btMediaStatus",
+                                    color = tokens.textSecondary,
+                                    fontSize = CieloType.Meta,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                        }
-
-                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                            val chipWidth = ((maxWidth - CieloTouch.MinSpacing) / 2f).coerceAtLeast(0.dp)
-                            val chipTextBudget = (chipWidth - 24.dp - 10.dp - 7.dp).coerceAtLeast(0.dp)
-                            val muteLabel = if (mutePhoneSpeaker) "Mute Phone: On" else "Mute Phone: Off"
-                            val muteShort = if (mutePhoneSpeaker) "Mute: On" else "Mute: Off"
-                            val btLabel = if (stopCarBtMedia) "USB Audio Priority" else "Keep Car BT"
-                            val btShort = if (stopCarBtMedia) "USB Priority" else "Car BT"
-                            val bothFullFit = rememberCieloTextFits(muteLabel, CieloType.Label, availableWidthDp = chipTextBudget) &&
-                                rememberCieloTextFits(btLabel, CieloType.Label, availableWidthDp = chipTextBudget)
-                            val bothShortNormalFit = !bothFullFit &&
-                                rememberCieloTextFits(muteShort, CieloType.Label, availableWidthDp = chipTextBudget) &&
-                                rememberCieloTextFits(btShort, CieloType.Label, availableWidthDp = chipTextBudget)
-                            val sharedChipSize = if (bothFullFit || bothShortNormalFit) CieloType.Label else 15.sp
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                             ) {
-                                CieloSettingsToggleChip(
-                                    label = muteLabel,
-                                    shortLabel = muteShort,
-                                    checked = mutePhoneSpeaker,
-                                    tokens = tokens,
-                                    fontSizeOverride = sharedChipSize,
-                                    forceShortLabel = !bothFullFit,
-                                    onClick = {
-                                        val next = !mutePhoneSpeaker
-                                        mutePhoneSpeaker = next
-                                        PhoneAudioMuter.setMuteSpeakerEnabled(context, next)
-                                        ProjectionService.refreshPhoneMutePolicy(context)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
-                                CieloSettingsToggleChip(
-                                    label = btLabel,
-                                    shortLabel = btShort,
-                                    checked = stopCarBtMedia,
-                                    tokens = tokens,
-                                    fontSizeOverride = sharedChipSize,
-                                    forceShortLabel = !bothFullFit,
-                                    onClick = {
-                                        val next = !stopCarBtMedia
-                                        stopCarBtMedia = next
-                                        CarBluetoothMediaManager.setStopBtMediaEnabled(context, next)
-                                        ProjectionService.refreshPhoneMutePolicy(context)
-                                    },
-                                    modifier = Modifier.weight(1f),
-                                )
+                                if (onTestCarAudio != null) {
+                                    CieloSettingsPillButton(
+                                        icon = CarIcons.VolumeUp,
+                                        label = "Test Car Speakers",
+                                        shortLabel = "Test Audio",
+                                        highlighted = true,
+                                        tokens = tokens,
+                                        onClick = onTestCarAudio,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                                if (!audioCaptureAuthorized && onRequestAudioCapture != null) {
+                                    CieloSettingsPillButton(
+                                        icon = CarIcons.MusicNote,
+                                        label = "Enable USB Audio",
+                                        shortLabel = "USB Audio",
+                                        highlighted = false,
+                                        tokens = tokens,
+                                        onClick = onRequestAudioCapture,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
+                            }
+
+                            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                                val chipWidth = ((maxWidth - CieloTouch.MinSpacing) / 2f).coerceAtLeast(0.dp)
+                                val chipTextBudget = (chipWidth - 24.dp - 10.dp - 7.dp).coerceAtLeast(0.dp)
+                                val muteLabel = if (mutePhoneSpeaker) "Mute Phone: On" else "Mute Phone: Off"
+                                val muteShort = if (mutePhoneSpeaker) "Mute: On" else "Mute: Off"
+                                val btLabel = if (stopCarBtMedia) "USB Audio Priority" else "Keep Car BT"
+                                val btShort = if (stopCarBtMedia) "USB Priority" else "Car BT"
+                                val bothFullFit = rememberCieloTextFits(muteLabel, CieloType.Label, availableWidthDp = chipTextBudget) &&
+                                    rememberCieloTextFits(btLabel, CieloType.Label, availableWidthDp = chipTextBudget)
+                                val bothShortNormalFit = !bothFullFit &&
+                                    rememberCieloTextFits(muteShort, CieloType.Label, availableWidthDp = chipTextBudget) &&
+                                    rememberCieloTextFits(btShort, CieloType.Label, availableWidthDp = chipTextBudget)
+                                val sharedChipSize = if (bothFullFit || bothShortNormalFit) CieloType.Label else 15.sp
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                                ) {
+                                    CieloSettingsToggleChip(
+                                        label = muteLabel,
+                                        shortLabel = muteShort,
+                                        checked = mutePhoneSpeaker,
+                                        tokens = tokens,
+                                        fontSizeOverride = sharedChipSize,
+                                        forceShortLabel = !bothFullFit,
+                                        onClick = {
+                                            val next = !mutePhoneSpeaker
+                                            mutePhoneSpeaker = next
+                                            PhoneAudioMuter.setMuteSpeakerEnabled(context, next)
+                                            ProjectionService.refreshPhoneMutePolicy(context)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    CieloSettingsToggleChip(
+                                        label = btLabel,
+                                        shortLabel = btShort,
+                                        checked = stopCarBtMedia,
+                                        tokens = tokens,
+                                        fontSizeOverride = sharedChipSize,
+                                        forceShortLabel = !bothFullFit,
+                                        onClick = {
+                                            val next = !stopCarBtMedia
+                                            stopCarBtMedia = next
+                                            CarBluetoothMediaManager.setStopBtMediaEnabled(context, next)
+                                            ProjectionService.refreshPhoneMutePolicy(context)
+                                        },
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                }
                             }
                         }
                     }
