@@ -105,7 +105,7 @@ private const val HEADS_UP_AUTO_DISMISS_MS = 8_500L
  * 3. **Messaging management** — swipe-dismissible incoming heads-up banner with live TTS Stop,
  *    glanceable Messages deck card, driving-adapted overlapping Inbox & Thread window, Quick
  *    Replies, and Gemini Nano hands-free voice replies
- * 4. **Settings** — launched from the floating rail for Exit to Car, Park Mode, Day/Night/Auto
+ * 4. **Settings** — launched from the floating rail for Exit to Car, Day/Night/Auto
  *    theme, Car Audio diagnostics & test tone, Live GPS recenter, and parked Web Apps
  */
 @Composable
@@ -118,7 +118,6 @@ internal fun CieloDashboardOverlay(
     navVoiceMicLevel: Float,
     displaySafeInsets: CarNavHub.MapSafeInsets = CarNavHub.MapSafeInsets.Zero,
     onSelectTheme: (CieloThemeOverride) -> Unit,
-    onEnterParkMode: () -> Unit,
     onOpenWebApp: (WebApp) -> Unit,
     onExitToCar: (() -> Unit)?,
     onTestCarAudio: (() -> Unit)?,
@@ -501,7 +500,6 @@ internal fun CieloDashboardOverlay(
                 tokens = tokens,
                 compact = compact,
                 gpsLocked = gpsFix != null,
-                onClockClick = onEnterParkMode,
                 onMapsClick = {
                     if (openWindow != CieloOverlayWindow.NONE) {
                         openWindow = CieloOverlayWindow.NONE
@@ -561,7 +559,6 @@ internal fun CieloDashboardOverlay(
                 tokens = tokens,
                 compact = compact,
                 gpsLocked = gpsFix != null,
-                onClockClick = onEnterParkMode,
                 onMapsClick = {
                     if (openWindow != CieloOverlayWindow.NONE) {
                         openWindow = CieloOverlayWindow.NONE
@@ -864,10 +861,6 @@ internal fun CieloDashboardOverlay(
                     tokens = tokens,
                     compact = compact,
                     onSelectTheme = onSelectTheme,
-                    onEnterParkMode = {
-                        openWindow = CieloOverlayWindow.NONE
-                        onEnterParkMode()
-                    },
                     onExitToCar = onExitToCar,
                     onTestCarAudio = onTestCarAudio,
                     onRequestAudioCapture = onRequestAudioCapture,
@@ -943,7 +936,6 @@ internal fun CieloFloatingRail(
     compact: Boolean,
     gpsLocked: Boolean = true,
     clockOverride: String? = null,
-    onClockClick: () -> Unit = {},
     onMapsClick: () -> Unit,
     onMediaClick: () -> Unit,
     onMessagesClick: () -> Unit,
@@ -995,7 +987,6 @@ internal fun CieloFloatingRail(
                 gpsLocked = gpsLocked,
                 tokens = tokens,
                 compact = compact,
-                onClick = onClockClick,
             )
             Box(
                 modifier = Modifier
@@ -1070,7 +1061,6 @@ internal fun CieloFloatingRail(
                 gpsLocked = gpsLocked,
                 tokens = tokens,
                 compact = true,
-                onClick = onClockClick,
             )
             Box(
                 modifier = Modifier
@@ -1149,12 +1139,10 @@ private fun CieloRailClockCluster(
     gpsLocked: Boolean,
     tokens: CieloTokens,
     compact: Boolean,
-    onClick: () -> Unit,
 ) {
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(16.dp))
-            .cieloTactileClickable(onClick = onClick)
             .padding(horizontal = 4.dp, vertical = if (compact) 4.dp else 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),

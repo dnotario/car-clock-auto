@@ -50,7 +50,7 @@ private class CarViewConfiguration(
  * - Honors both phone display cutouts / visible system bars (`WindowInsets.displayCutout` +
  *   `WindowInsets.systemBars`) and car AAP content/cutout insets ([displaySafeInsets]) so zero UI
  *   or map HUD controls ever render inside a camera cutout or obstructed edge.
- * - Launches Media, Messages, and **Settings** (Exit to Car, Park Mode, Theme, Car Audio test &
+ * - Launches Media, Messages, and **Settings** (Exit to Car, Theme, Car Audio test &
  *   controls, Live GPS recenter, and parked Web Apps) directly from the floating Cielo rail.
  * - Automatically closes parked-only Web Apps when shifting from Park into Drive.
  */
@@ -103,7 +103,6 @@ private fun ClockCarScreenContent(
     val effectiveDisplaySafeInsets = displaySafeInsets.maxWith(windowSafeInsets)
 
     var themeOverride by remember { mutableStateOf(CieloThemeOverride.AUTO) }
-    var parkModeActive by remember { mutableStateOf(false) }
     var navVoiceTriggerToken by remember { mutableLongStateOf(0L) }
     var navVoiceCancelToken by remember { mutableLongStateOf(0L) }
     var navVoicePhase by remember { mutableStateOf<NavVoicePhase>(NavVoicePhase.Idle) }
@@ -129,7 +128,6 @@ private fun ClockCarScreenContent(
     LaunchedEffect(openNavToken) {
         if (openNavToken > lastHandledNavToken) {
             lastHandledNavToken = openNavToken
-            parkModeActive = false
             WebAppStore.closeCarWebApp()
         }
     }
@@ -148,9 +146,9 @@ private fun ClockCarScreenContent(
         val compact = usableHeight < 460.dp || usableWidth < 880.dp
         val openWebApp = activeWebApp
         val showingWebApp = !state.drivingRestricted && openWebApp != null
-        val cieloActive = !showingWebApp && !parkModeActive
+        val cieloActive = !showingWebApp
 
-        // Persistent full-bleed Drive3D 3D map underneath Cielo (stays mounted so active routes survive Park Mode / Web Apps)
+        // Persistent full-bleed Drive3D 3D map underneath Cielo (stays mounted so active routes survive Web Apps)
         NavigationPage(
             nightMode = effectiveNightMode,
             active = cieloActive,
@@ -183,7 +181,6 @@ private fun ClockCarScreenContent(
                 navVoiceMicLevel = navVoiceMicLevel,
                 displaySafeInsets = effectiveDisplaySafeInsets,
                 onSelectTheme = { themeOverride = it },
-                onEnterParkMode = { parkModeActive = true },
                 onOpenWebApp = { WebAppStore.openOnCarScreen(it) },
                 onExitToCar = onExitToCar,
                 onTestCarAudio = onTestCarAudio,
@@ -193,20 +190,6 @@ private fun ClockCarScreenContent(
                 onCancelNavVoice = { navVoiceCancelToken++ },
                 onSafeInsetsChanged = { insets -> cieloMapInsets = insets },
                 onGlassRegionsChanged = { regions -> cieloGlassRegions = regions },
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
-
-        // Full-screen Park Mode / Standby Clock launched from Settings
-        if (parkModeActive && !showingWebApp) {
-            BackHandler { parkModeActive = false }
-            CieloParkModeOverlay(
-                carState = state,
-                nightMode = effectiveNightMode,
-                compact = compact,
-                displaySafeInsets = effectiveDisplaySafeInsets,
-                onReturnToCielo = { parkModeActive = false },
-                onExitToCar = onExitToCar,
                 modifier = Modifier.fillMaxSize(),
             )
         }

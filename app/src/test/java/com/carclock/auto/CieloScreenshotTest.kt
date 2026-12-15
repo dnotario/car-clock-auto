@@ -536,7 +536,6 @@ class CieloScreenshotTest {
                     tokens = tokens,
                     compact = false,
                     onSelectTheme = {},
-                    onEnterParkMode = {},
                     onExitToCar = {},
                     onTestCarAudio = {},
                     onRequestAudioCapture = {},
