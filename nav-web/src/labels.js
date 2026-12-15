@@ -78,7 +78,10 @@ export class MapLabelOverlay {
 
     candidates.sort((a, b) => b.score - a.score);
 
-    const font = `600 12px -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Google Sans', 'Segoe UI', Roboto, sans-serif`;
+    const isCielo = typeof document !== 'undefined' && document.body?.dataset?.cieloMode === 'true';
+    const fontSize = isCielo ? 15.5 : 12;
+    const fontWeight = isCielo ? 700 : 600;
+    const font = `${fontWeight} ${fontSize}px -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Google Sans', 'Segoe UI', Roboto, sans-serif`;
     ctx.font = font;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -86,8 +89,8 @@ export class MapLabelOverlay {
     const drawnNames = new Set();
     let drawnCount = 0;
     let poisDrawn = 0;
-    const MAX_VISIBLE = 10;
-    const MAX_POIS = 4;
+    const MAX_VISIBLE = isCielo ? 8 : 10;
+    const MAX_POIS = isCielo ? 3 : 4;
 
     for (const c of candidates) {
       if (drawnCount >= MAX_VISIBLE) break;
@@ -96,10 +99,10 @@ export class MapLabelOverlay {
 
       const textW = Math.ceil(ctx.measureText(c.item.name).width);
       const isPoi = Boolean(c.item.isPoi || c.item.isDest);
-      const padX = isPoi ? 12 : 11;
-      const dotExtra = isPoi ? 14 : 0;
+      const padX = isCielo ? (isPoi ? 15 : 14) : (isPoi ? 12 : 11);
+      const dotExtra = isPoi ? (isCielo ? 17 : 14) : 0;
       const pillW = textW + padX * 2 + dotExtra;
-      const pillH = 25;
+      const pillH = isCielo ? 32 : 25;
       const box = {
         x: c.sx - pillW * 0.5 - 10,
         y: c.sy - pillH * 0.5 - 8,
@@ -155,17 +158,17 @@ export class MapLabelOverlay {
       ctx.shadowBlur = 0;
       ctx.shadowOffsetY = 0;
       ctx.strokeStyle = isHwy ? theme.labelHighwayBorder : theme.labelBorder;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = isCielo ? 1.25 : 1;
       ctx.stroke();
 
       if (isPoi) {
         ctx.fillStyle = c.item.isDest ? '#ea4335' : (c.item.poiColor || '#1a73e8');
         ctx.beginPath();
-        ctx.arc(rx + 12.5, c.sy, 4.5, 0, Math.PI * 2);
+        ctx.arc(rx + (isCielo ? 15 : 12.5), c.sy, isCielo ? 5.25 : 4.5, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = theme.labelText;
         ctx.textAlign = 'left';
-        ctx.fillText(c.item.name, rx + 21.5, c.sy + 0.5);
+        ctx.fillText(c.item.name, rx + (isCielo ? 26 : 21.5), c.sy + 0.5);
         ctx.textAlign = 'center';
       } else {
         ctx.fillStyle = isHwy ? theme.labelHighwayText : theme.labelText;
