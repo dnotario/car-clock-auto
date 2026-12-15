@@ -167,6 +167,7 @@ html[data-theme='night'] body {
   transition:
     top 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
     left 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    transform 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
     width 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
 }
 
@@ -1866,6 +1867,25 @@ body[data-cielo-mode='true'] .hud-top-left {
 
 body[data-cielo-mode='true'][data-ux-state='explore'] .hud-top-left {
   width: min(530px, calc(100vw - 28px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+/* When no side cards/window occupy the right edge (full-screen map / edge-peek mode),
+   center the top bar symmetrically over the bottom dock inside the safe-inset corridor */
+body[data-cielo-mode='true'][data-cielo-top-align='center'] .hud-top-left {
+  left: calc(50% + (var(--hud-inset-left) - var(--hud-inset-right)) / 2);
+  transform: translateX(-50%);
+}
+
+body[data-cielo-mode='true'][data-cielo-top-align='center'] .category-strip {
+  justify-content: safe center;
+}
+
+body[data-cielo-mode='true'][data-cielo-top-align='center'] .nav-banner-wrap {
+  align-items: center;
+}
+
+body[data-cielo-mode='true'][data-cielo-top-align='center'] .turn-sub-pills {
+  margin-left: 0;
 }
 
 body[data-cielo-mode='true'] .hud-top-right {
