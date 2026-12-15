@@ -848,11 +848,12 @@ html[data-theme='night'] .btn-add-stop {
   position: fixed;
   top: calc(16px + var(--hud-inset-top));
   right: calc(16px + var(--hud-inset-right));
-  z-index: 25;
+  z-index: 32;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 10px;
+  pointer-events: none;
   transition:
     top 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
     right 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
@@ -943,6 +944,8 @@ html[data-theme='night'] .fab-btn.active {
   flex-direction: column;
   gap: 13px;
   z-index: 30;
+  pointer-events: auto;
+  touch-action: pan-y;
 }
 
 .pop-head {
@@ -1141,6 +1144,7 @@ html[data-theme='night'] .fab-btn.active {
   font-size: 12.5px;
   font-weight: 600;
   max-width: 260px;
+  pointer-events: none;
 }
 
 /* =====================================================================
@@ -1614,11 +1618,11 @@ html[data-theme='night'] .fab-btn.active {
     z-index: 30;
   }
 
-  /* Native Apple/Google Maps mobile layout: dock right FAB rail cleanly below the top bar/turn card */
+  /* Native Apple/Google Maps mobile layout: dock top-right toast/popover container cleanly */
   .hud-top-right {
     top: calc(114px + var(--hud-inset-top));
     right: calc(12px + var(--hud-inset-right));
-    z-index: 24;
+    z-index: 32;
   }
 
   body[data-ux-state='navigating'] .hud-top-right {
@@ -1627,12 +1631,6 @@ html[data-theme='night'] .fab-btn.active {
 
   body[data-ux-state='preview'] .hud-top-right {
     top: calc(94px + var(--hud-inset-top));
-  }
-
-  /* Hide right FAB rail while full-width Search or Search Along Route sheets are open */
-  body[data-ux-state='search'] .hud-top-right,
-  body[data-ux-state='along-route'] .hud-top-right {
-    display: none;
   }
 
   .along-cats,
@@ -2025,11 +2023,13 @@ body[data-cielo-mode='true'][data-cielo-pill='stacked'] .map-action-btn svg {
 /* Pop layers settings cleanly above the bottom unified dock pill */
 body[data-cielo-mode='true'] .layers-popover {
   top: auto;
+  left: auto;
   bottom: calc(104px + var(--hud-inset-bottom));
   right: calc(14px + var(--hud-inset-right));
   max-width: calc(100vw - 28px - var(--hud-inset-left) - var(--hud-inset-right));
   max-height: calc(100vh - 130px - var(--hud-inset-top) - var(--hud-inset-bottom));
   overflow-y: auto;
+  pointer-events: auto;
 }
 
 body[data-cielo-mode='true'][data-cielo-pill='stacked'] .layers-popover {
