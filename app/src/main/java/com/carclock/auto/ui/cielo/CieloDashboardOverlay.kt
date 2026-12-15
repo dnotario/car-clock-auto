@@ -155,6 +155,7 @@ internal fun CieloDashboardOverlay(
     val serviceState by ProjectionService.state.collectAsState()
     val gpsFix by CarNavHub.gpsFix.collectAsState()
     val webApps by WebAppStore.apps.collectAsState()
+    val installedPwas by WebAppStore.installedPwas.collectAsState()
 
     // Spatial Cielo windowing & card deck state
     var activeDeckCard by remember { mutableStateOf(CieloDeckCard.MEDIA) }
@@ -605,6 +606,15 @@ internal fun CieloDashboardOverlay(
 
         // 2. FLOATING TASKBAR RAIL (Left vertical capsule on wide car displays, bottom dock on portrait)
         val railVoiceListening = assistantActive || navVoiceActive || replyVoiceActive
+        val openYouTubeFromRail: () -> Unit = {
+            if (!drivingRestricted) {
+                cancelVoiceReply()
+                cancelSpotifyVoiceSearch()
+                if (assistantActive) CarVoiceAssistant.cancel()
+                openWindow = CieloOverlayWindow.NONE
+                onOpenWebApp(WebAppStore.findYouTubeApp(saved = webApps, installed = installedPwas))
+            }
+        }
         if (isWideLayout) {
             CieloFloatingRail(
                 vertical = true,
@@ -617,6 +627,7 @@ internal fun CieloDashboardOverlay(
                 tokens = tokens,
                 compact = compact,
                 gpsLocked = gpsFix != null,
+                drivingRestricted = drivingRestricted,
                 onMapsClick = {
                     if (openWindow != CieloOverlayWindow.NONE) {
                         openWindow = CieloOverlayWindow.NONE
@@ -644,6 +655,7 @@ internal fun CieloDashboardOverlay(
                         openWindow = CieloOverlayWindow.MESSAGING
                     }
                 },
+                onYouTubeClick = openYouTubeFromRail,
                 onVoiceClick = {
                     val focused = if (openWindow == CieloOverlayWindow.MESSAGING) openThread else null
                     CarVoiceAssistant.toggleListening(context, focusedThread = focused)
@@ -672,6 +684,7 @@ internal fun CieloDashboardOverlay(
                 tokens = tokens,
                 compact = compact,
                 gpsLocked = gpsFix != null,
+                drivingRestricted = drivingRestricted,
                 onMapsClick = {
                     if (openWindow != CieloOverlayWindow.NONE) {
                         openWindow = CieloOverlayWindow.NONE
@@ -699,6 +712,7 @@ internal fun CieloDashboardOverlay(
                         openWindow = CieloOverlayWindow.MESSAGING
                     }
                 },
+                onYouTubeClick = openYouTubeFromRail,
                 onVoiceClick = {
                     val focused = if (openWindow == CieloOverlayWindow.MESSAGING) openThread else null
                     CarVoiceAssistant.toggleListening(context, focusedThread = focused)
@@ -1091,7 +1105,7 @@ internal fun CieloDashboardOverlay(
 
 /**
  * Floating Material 3 Expressive Taskbar / Rail anchored cleanly along the driver's edge over
- * the edge-to-edge 3D map. Exposes Maps, Media, Messaging, Settings, and context-aware Voice.
+ * the edge-to-edge 3D map. Exposes Maps, Media, Messaging, YouTube, Settings, and context-aware Voice.
  */
 @Composable
 internal fun CieloFloatingRail(
@@ -1105,10 +1119,12 @@ internal fun CieloFloatingRail(
     tokens: CieloTokens,
     compact: Boolean,
     gpsLocked: Boolean = true,
+    drivingRestricted: Boolean = false,
     clockOverride: String? = null,
     onMapsClick: () -> Unit,
     onMediaClick: () -> Unit,
     onMessagesClick: () -> Unit,
+    onYouTubeClick: () -> Unit = {},
     onVoiceClick: () -> Unit,
     onSettingsClick: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -1133,181 +1149,251 @@ internal fun CieloFloatingRail(
     }
 
     val railShape = RoundedCornerShape(CieloShape.RailRadius)
-    val itemMod = Modifier
-        .cieloStainedGlass(
-            shape = railShape,
-            baseColor = railBg,
-            accentColor = tokens.primary,
-            tokens = tokens,
-            glassId = "rail",
-            cornerRadiusDp = 30,
-            elevation = 18.dp,
-        )
-        .padding(if (compact) 6.dp else 8.dp)
+    val youtubeAccent = if (tokens.isDark) Color(0xFFFF5252) else Color(0xFFDC2626)
 
-    if (vertical) {
-        Column(
-            modifier = modifier.then(itemMod),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            // CarPlay-inspired persistent Live Clock + GPS status anchor at the top of the driver's dock
-            CieloRailClockCluster(
-                timeText = liveClockText,
-                gpsLocked = gpsLocked,
-                tokens = tokens,
-                compact = compact,
-            )
-            Box(
-                modifier = Modifier
-                    .width(36.dp)
-                    .height(1.dp)
-                    .background(tokens.outlineSubtle),
-            )
-            CieloRailButton(
-                icon = CarIcons.Navigation,
-                contentDescription = if (openWindow != CieloOverlayWindow.NONE) "Maps" else if (deckVisible) "Full-screen Map" else "Show Cards",
-                selected = openWindow == CieloOverlayWindow.NONE,
-                verticalRail = true,
-                tokens = tokens,
-                compact = compact,
-                onClick = onMapsClick,
-            )
-            CieloRailButton(
-                icon = CarIcons.MusicNote,
-                contentDescription = "Media",
-                selected = openWindow == CieloOverlayWindow.MEDIA,
-                verticalRail = true,
-                showPlayingDot = isPlaying,
-                tokens = tokens,
-                compact = compact,
-                onClick = onMediaClick,
-            )
-            CieloRailButton(
-                icon = CarIcons.Chat,
-                contentDescription = "Messages",
-                selected = openWindow == CieloOverlayWindow.MESSAGING,
-                verticalRail = true,
-                badgeCount = unreadCount,
-                tokens = tokens,
-                compact = compact,
-                onClick = onMessagesClick,
-            )
-            CieloRailButton(
-                icon = CarIcons.Settings,
-                contentDescription = "Settings",
-                selected = openWindow == CieloOverlayWindow.SETTINGS,
-                verticalRail = true,
-                tokens = tokens,
-                compact = compact,
-                onClick = onSettingsClick,
-            )
-            Box(
-                modifier = Modifier
-                    .width(28.dp)
-                    .height(1.dp)
-                    .background(tokens.outlineSubtle),
-            )
-            val railVoiceBadge = when {
-                voiceModeIsReply -> "MSG"
-                openWindow == CieloOverlayWindow.MEDIA -> "MUS"
-                else -> "ASK"
-            }
-            val railVoiceDesc = when {
-                voiceModeIsReply -> "Voice reply to message"
-                openWindow == CieloOverlayWindow.MEDIA -> "Voice music search"
-                else -> "Voice assistant for navigation, messages & music"
-            }
-            CieloRailButton(
-                icon = CarIcons.Mic,
-                contentDescription = railVoiceDesc,
-                selected = voiceListening,
-                verticalRail = true,
-                isVoiceAction = true,
-                voiceBadgeLabel = railVoiceBadge,
-                tokens = tokens,
-                compact = compact,
-                onClick = onVoiceClick,
-            )
+    BoxWithConstraints(modifier = modifier) {
+        val availableMainDp = if (vertical) {
+            if (constraints.hasBoundedHeight) maxHeight.value.roundToInt() else 0
+        } else {
+            if (constraints.hasBoundedWidth) maxWidth.value.roundToInt() else 0
         }
-    } else {
-        Row(
-            modifier = modifier.then(itemMod),
-            horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 10.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CieloRailClockCluster(
-                timeText = liveClockText,
-                gpsLocked = gpsLocked,
+        val sizing = computeCieloRailSizing(
+            vertical = vertical,
+            compact = compact,
+            availableMainAxisDp = availableMainDp,
+        )
+        val itemMod = Modifier
+            .cieloStainedGlass(
+                shape = railShape,
+                baseColor = railBg,
+                accentColor = tokens.primary,
                 tokens = tokens,
-                compact = true,
+                glassId = "rail",
+                cornerRadiusDp = 30,
+                elevation = 18.dp,
             )
-            Box(
+            .padding(sizing.paddingDp.dp)
+
+        if (vertical) {
+            Column(
                 modifier = Modifier
-                    .height(26.dp)
-                    .width(1.dp)
-                    .background(tokens.outlineSubtle),
-            )
-            CieloRailButton(
-                icon = CarIcons.Navigation,
-                contentDescription = "Maps",
-                selected = openWindow == CieloOverlayWindow.NONE,
-                verticalRail = false,
-                tokens = tokens,
-                compact = compact,
-                onClick = onMapsClick,
-            )
-            CieloRailButton(
-                icon = CarIcons.MusicNote,
-                contentDescription = "Media",
-                selected = openWindow == CieloOverlayWindow.MEDIA,
-                verticalRail = false,
-                showPlayingDot = isPlaying,
-                tokens = tokens,
-                compact = compact,
-                onClick = onMediaClick,
-            )
-            CieloRailButton(
-                icon = CarIcons.Chat,
-                contentDescription = "Messages",
-                selected = openWindow == CieloOverlayWindow.MESSAGING,
-                verticalRail = false,
-                badgeCount = unreadCount,
-                tokens = tokens,
-                compact = compact,
-                onClick = onMessagesClick,
-            )
-            CieloRailButton(
-                icon = CarIcons.Settings,
-                contentDescription = "Settings",
-                selected = openWindow == CieloOverlayWindow.SETTINGS,
-                verticalRail = false,
-                tokens = tokens,
-                compact = compact,
-                onClick = onSettingsClick,
-            )
-            Box(
-                modifier = Modifier
-                    .height(26.dp)
-                    .width(1.dp)
-                    .background(tokens.outlineSubtle),
-            )
-            val dockVoiceBadge = when {
-                voiceModeIsReply -> "MSG"
-                openWindow == CieloOverlayWindow.MEDIA -> "MUS"
-                else -> "ASK"
+                    .fillMaxWidth()
+                    .then(itemMod),
+                verticalArrangement = Arrangement.spacedBy(sizing.spacingDp.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (sizing.showClockCluster) {
+                    // CarPlay-inspired persistent Live Clock + GPS status anchor at the top of the driver's dock
+                    CieloRailClockCluster(
+                        timeText = liveClockText,
+                        gpsLocked = gpsLocked,
+                        tokens = tokens,
+                        compact = compact,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .width(36.dp)
+                            .height(1.dp)
+                            .background(tokens.outlineSubtle),
+                    )
+                }
+                CieloRailButton(
+                    icon = CarIcons.Navigation,
+                    contentDescription = if (openWindow != CieloOverlayWindow.NONE) "Maps" else if (deckVisible) "Full-screen Map" else "Show Cards",
+                    selected = openWindow == CieloOverlayWindow.NONE,
+                    verticalRail = true,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onMapsClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.MusicNote,
+                    contentDescription = "Media",
+                    selected = openWindow == CieloOverlayWindow.MEDIA,
+                    verticalRail = true,
+                    showPlayingDot = isPlaying,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onMediaClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.Chat,
+                    contentDescription = "Messages",
+                    selected = openWindow == CieloOverlayWindow.MESSAGING,
+                    verticalRail = true,
+                    badgeCount = unreadCount,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onMessagesClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.YouTube,
+                    contentDescription = if (drivingRestricted) "YouTube (Park to watch)" else "YouTube",
+                    selected = false,
+                    verticalRail = true,
+                    enabled = !drivingRestricted,
+                    accentTint = if (drivingRestricted) tokens.textMuted.copy(alpha = 0.45f) else youtubeAccent,
+                    cornerBadgeText = if (drivingRestricted) "P" else null,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onYouTubeClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.Settings,
+                    contentDescription = "Settings",
+                    selected = openWindow == CieloOverlayWindow.SETTINGS,
+                    verticalRail = true,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onSettingsClick,
+                )
+                Box(
+                    modifier = Modifier
+                        .width(28.dp)
+                        .height(1.dp)
+                        .background(tokens.outlineSubtle),
+                )
+                val railVoiceBadge = when {
+                    voiceModeIsReply -> "MSG"
+                    openWindow == CieloOverlayWindow.MEDIA -> "MUS"
+                    else -> "ASK"
+                }
+                val railVoiceDesc = when {
+                    voiceModeIsReply -> "Voice reply to message"
+                    openWindow == CieloOverlayWindow.MEDIA -> "Voice music search"
+                    else -> "Voice assistant for navigation, messages & music"
+                }
+                CieloRailButton(
+                    icon = CarIcons.Mic,
+                    contentDescription = railVoiceDesc,
+                    selected = voiceListening,
+                    verticalRail = true,
+                    isVoiceAction = true,
+                    voiceBadgeLabel = railVoiceBadge,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onVoiceClick,
+                )
             }
-            CieloRailButton(
-                icon = CarIcons.Mic,
-                contentDescription = if (voiceModeIsReply) "Voice reply" else "Voice assistant",
-                selected = voiceListening,
-                verticalRail = false,
-                isVoiceAction = true,
-                voiceBadgeLabel = dockVoiceBadge,
-                tokens = tokens,
-                compact = compact,
-                onClick = onVoiceClick,
-            )
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .then(itemMod),
+                horizontalArrangement = Arrangement.spacedBy(sizing.spacingDp.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (sizing.showClockCluster) {
+                    CieloRailClockCluster(
+                        timeText = liveClockText,
+                        gpsLocked = gpsLocked,
+                        tokens = tokens,
+                        compact = true,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .height(26.dp)
+                            .width(1.dp)
+                            .background(tokens.outlineSubtle),
+                    )
+                }
+                CieloRailButton(
+                    icon = CarIcons.Navigation,
+                    contentDescription = "Maps",
+                    selected = openWindow == CieloOverlayWindow.NONE,
+                    verticalRail = false,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onMapsClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.MusicNote,
+                    contentDescription = "Media",
+                    selected = openWindow == CieloOverlayWindow.MEDIA,
+                    verticalRail = false,
+                    showPlayingDot = isPlaying,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onMediaClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.Chat,
+                    contentDescription = "Messages",
+                    selected = openWindow == CieloOverlayWindow.MESSAGING,
+                    verticalRail = false,
+                    badgeCount = unreadCount,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onMessagesClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.YouTube,
+                    contentDescription = if (drivingRestricted) "YouTube (Park to watch)" else "YouTube",
+                    selected = false,
+                    verticalRail = false,
+                    enabled = !drivingRestricted,
+                    accentTint = if (drivingRestricted) tokens.textMuted.copy(alpha = 0.45f) else youtubeAccent,
+                    cornerBadgeText = if (drivingRestricted) "P" else null,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onYouTubeClick,
+                )
+                CieloRailButton(
+                    icon = CarIcons.Settings,
+                    contentDescription = "Settings",
+                    selected = openWindow == CieloOverlayWindow.SETTINGS,
+                    verticalRail = false,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onSettingsClick,
+                )
+                Box(
+                    modifier = Modifier
+                        .height(26.dp)
+                        .width(1.dp)
+                        .background(tokens.outlineSubtle),
+                )
+                val dockVoiceBadge = when {
+                    voiceModeIsReply -> "MSG"
+                    openWindow == CieloOverlayWindow.MEDIA -> "MUS"
+                    else -> "ASK"
+                }
+                CieloRailButton(
+                    icon = CarIcons.Mic,
+                    contentDescription = if (voiceModeIsReply) "Voice reply" else "Voice assistant",
+                    selected = voiceListening,
+                    verticalRail = false,
+                    isVoiceAction = true,
+                    voiceBadgeLabel = dockVoiceBadge,
+                    buttonWidthDp = sizing.buttonWidthDp,
+                    buttonHeightDp = sizing.buttonHeightDp,
+                    tokens = tokens,
+                    compact = compact,
+                    onClick = onVoiceClick,
+                )
+            }
         }
     }
 }
@@ -1384,10 +1470,15 @@ private fun CieloRailButton(
     tokens: CieloTokens,
     compact: Boolean,
     verticalRail: Boolean = true,
+    enabled: Boolean = true,
+    accentTint: Color? = null,
+    cornerBadgeText: String? = null,
     showPlayingDot: Boolean = false,
     badgeCount: Int = 0,
     isVoiceAction: Boolean = false,
     voiceBadgeLabel: String = "ASK",
+    buttonWidthDp: Int = if (compact) 58 else CieloTouch.PrimaryTarget.value.roundToInt(),
+    buttonHeightDp: Int = if (compact) 58 else CieloTouch.PrimaryTarget.value.roundToInt(),
     onClick: () -> Unit,
 ) {
     val bg by animateColorAsState(
@@ -1404,6 +1495,7 @@ private fun CieloRailButton(
         targetValue = when {
             isVoiceAction && selected -> Color.White
             selected -> tokens.onPrimaryContainer
+            accentTint != null -> accentTint
             isVoiceAction -> tokens.primary
             else -> tokens.textSecondary
         },
@@ -1415,11 +1507,27 @@ private fun CieloRailButton(
         animationSpec = CieloMotion.expressiveSpring(),
         label = "cieloRailBtnCorner",
     )
-    val btnSize = if (compact) 58.dp else CieloTouch.PrimaryTarget
+    val minDim = minOf(buttonWidthDp, buttonHeightDp)
+    val normalIconSize = when {
+        minDim >= 68 -> 34.dp
+        minDim >= 54 -> 26.dp
+        else -> 24.dp
+    }
+    val voiceIconSize = when {
+        minDim >= 68 -> 28.dp
+        minDim >= 54 -> 22.dp
+        else -> 20.dp
+    }
+    val voiceBadgeFontSize = when {
+        minDim >= 68 -> CieloType.RailBadge
+        minDim >= 54 -> 12.sp
+        else -> 11.sp
+    }
 
     Box(
         modifier = Modifier
-            .size(btnSize)
+            .width(buttonWidthDp.dp)
+            .height(buttonHeightDp.dp)
             .clip(RoundedCornerShape(corner))
             .background(bg)
             .then(
@@ -1433,7 +1541,7 @@ private fun CieloRailButton(
                     Modifier
                 },
             )
-            .cieloTactileClickable(onClick = onClick),
+            .cieloTactileClickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         // CarPlay-inspired luminous edge indicator bar for the active app
@@ -1459,12 +1567,11 @@ private fun CieloRailButton(
             )
         }
 
-        val voiceBadgeSize = if (compact) 11.5.sp else CieloType.RailBadge
         val showVoiceBadgeText = isVoiceAction && !selected && rememberCieloTextFits(
             text = voiceBadgeLabel,
-            fontSize = voiceBadgeSize,
+            fontSize = voiceBadgeFontSize,
             fontWeight = FontWeight.ExtraBold,
-            availableWidthDp = (btnSize - 12.dp).coerceAtLeast(0.dp),
+            availableWidthDp = (buttonWidthDp.dp - 12.dp).coerceAtLeast(0.dp),
         )
 
         if (showVoiceBadgeText) {
@@ -1476,14 +1583,14 @@ private fun CieloRailButton(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = iconTint,
-                    modifier = Modifier.size(if (compact) 21.dp else 26.dp),
+                    modifier = Modifier.size(voiceIconSize),
                 )
                 Text(
                     text = voiceBadgeLabel,
                     color = tokens.primary,
-                    fontSize = voiceBadgeSize,
+                    fontSize = voiceBadgeFontSize,
                     fontWeight = FontWeight.ExtraBold,
-                    lineHeight = if (compact) 12.sp else 14.sp,
+                    lineHeight = if (minDim >= 68) 14.sp else 12.sp,
                     maxLines = 1,
                     softWrap = false,
                 )
@@ -1493,7 +1600,7 @@ private fun CieloRailButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(if (compact) 26.dp else 34.dp),
+                modifier = Modifier.size(normalIconSize),
             )
         }
 
@@ -1524,6 +1631,28 @@ private fun CieloRailButton(
                         fontSize = CieloType.RailBadge,
                         fontWeight = FontWeight.ExtraBold,
                         fontFeatureSettings = "tnum",
+                    ),
+                )
+            }
+        }
+
+        if (cornerBadgeText != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .clip(CircleShape)
+                    .background(tokens.tonalContainer)
+                    .border(1.dp, tokens.outline, CircleShape)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = cornerBadgeText,
+                    color = tokens.textMuted,
+                    style = TextStyle(
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.ExtraBold,
                     ),
                 )
             }

@@ -179,6 +179,52 @@ class MediaAndWebAppTest {
     }
 
     @Test
+    fun resolvesYouTubeAppPreferringInstalledPwaThenSavedThenBuiltInFallback() {
+        val installedYt = WebAppStore.WebApp(
+            id = "webapk-org.chromium.webapk.yt",
+            name = "YouTube PWA",
+            url = "https://m.youtube.com/",
+            accentArgb = 0xFFEF4444L,
+            fullScreen = true,
+            installedPwaPackage = "org.chromium.webapk.yt",
+        )
+        val ytMusic = WebAppStore.WebApp(
+            id = "custom-ytmusic",
+            name = "YouTube Music",
+            url = "https://music.youtube.com",
+            accentArgb = 0xFFEF4444L,
+        )
+        val customYt = WebAppStore.WebApp(
+            id = "custom-yt",
+            name = "YouTube Desktop",
+            url = "https://www.youtube.com",
+            accentArgb = 0xFFEF4444L,
+            desktopMode = true,
+        )
+
+        assertTrue(WebAppStore.isYouTubeApp(WebAppStore.YOUTUBE_APP))
+        assertTrue(WebAppStore.isYouTubeApp(installedYt))
+        assertTrue(WebAppStore.isYouTubeApp(customYt))
+        assertFalse(WebAppStore.isYouTubeApp(ytMusic))
+
+        // Prefers installed PWA over saved
+        assertEquals(
+            "webapk-org.chromium.webapk.yt",
+            WebAppStore.findYouTubeApp(saved = listOf(customYt), installed = listOf(ytMusic, installedYt)).id,
+        )
+        // Prefers saved YouTube when no installed YouTube PWA exists
+        assertEquals(
+            "custom-yt",
+            WebAppStore.findYouTubeApp(saved = listOf(ytMusic, customYt), installed = emptyList()).id,
+        )
+        // Falls back to built-in YOUTUBE_APP even if user deleted all saved web apps
+        assertEquals(
+            WebAppStore.YOUTUBE_APP,
+            WebAppStore.findYouTubeApp(saved = listOf(ytMusic), installed = emptyList()),
+        )
+    }
+
+    @Test
     fun validatesSpotifyClientIdRedirectUriAndPackageMatching() {
         assertTrue(SpotifyAppRemoteConfig.isValidClientId("0123456789abcdef0123456789abcdef"))
         assertTrue(SpotifyAppRemoteConfig.isValidClientId("  0123456789abcdef0123456789abcdef  "))

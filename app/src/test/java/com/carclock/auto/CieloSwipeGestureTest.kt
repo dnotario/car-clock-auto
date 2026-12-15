@@ -543,4 +543,87 @@ class CieloSwipeGestureTest {
         assertEquals("Listen button must NOT shift vertically on message preview change", initialListenTop.value, updatedListenTop.value, 0.5f)
         assertEquals("Reply button must NOT shift vertically on message preview change", initialReplyTop.value, updatedReplyTop.value, 0.5f)
     }
+
+    @Test
+    fun launcherBarExposesYouTubeEntryWithParkOnlyLockAndFitsNarrowDock() {
+        var youtubeClicks = 0
+        val drivingState = mutableStateOf(false)
+        val verticalState = mutableStateOf(true)
+        val tokens = cieloTokens(nightMode = true)
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (verticalState.value) {
+                        com.carclock.auto.ui.CieloFloatingRail(
+                            vertical = true,
+                            openWindow = com.carclock.auto.ui.CieloOverlayWindow.NONE,
+                            deckVisible = true,
+                            isPlaying = true,
+                            unreadCount = 2,
+                            voiceListening = false,
+                            voiceModeIsReply = false,
+                            tokens = tokens,
+                            compact = false,
+                            drivingRestricted = drivingState.value,
+                            onMapsClick = {},
+                            onMediaClick = {},
+                            onMessagesClick = {},
+                            onYouTubeClick = { youtubeClicks++ },
+                            onVoiceClick = {},
+                            onSettingsClick = {},
+                            modifier = Modifier.width(88.dp),
+                        )
+                    } else {
+                        Box(modifier = Modifier.width(336.dp).height(72.dp)) {
+                            com.carclock.auto.ui.CieloFloatingRail(
+                                vertical = false,
+                                openWindow = com.carclock.auto.ui.CieloOverlayWindow.NONE,
+                                deckVisible = true,
+                                isPlaying = true,
+                                unreadCount = 2,
+                                voiceListening = false,
+                                voiceModeIsReply = false,
+                                tokens = tokens,
+                                compact = true,
+                                drivingRestricted = drivingState.value,
+                                onMapsClick = {},
+                                onMediaClick = {},
+                                onMessagesClick = {},
+                                onYouTubeClick = { youtubeClicks++ },
+                                onVoiceClick = {},
+                                onSettingsClick = {},
+                                modifier = Modifier.height(72.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Parked vertical rail: YouTube entry is clickable and fires onYouTubeClick
+        composeRule.onNodeWithContentDescription("YouTube").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Tapping YouTube in parked launcher bar must launch YouTube", 1, youtubeClicks)
+
+        // 2. Driving vertical rail: YouTube entry switches to Park-only state and ignores taps
+        drivingState.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithContentDescription("YouTube (Park to watch)").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Tapping YouTube while driving must NOT launch YouTube", 1, youtubeClicks)
+
+        // 3. Narrow 336dp horizontal dock (360dp phone with 12dp margins): all 6 buttons fit cleanly inside 336dp
+        drivingState.value = false
+        verticalState.value = false
+        composeRule.waitForIdle()
+        val ytBounds = composeRule.onNodeWithContentDescription("YouTube").getUnclippedBoundsInRoot()
+        val voiceBounds = composeRule.onNodeWithContentDescription("Voice assistant").getUnclippedBoundsInRoot()
+        assertTrue("YouTube button must be visible inside 336dp dock, got $ytBounds", ytBounds.right <= 336.dp)
+        assertTrue("Rightmost Voice button must not clip past 336dp dock, got $voiceBounds", voiceBounds.right <= 336.dp)
+        composeRule.onNodeWithContentDescription("YouTube").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Tapping YouTube in parked horizontal dock must launch YouTube", 2, youtubeClicks)
+    }
 }

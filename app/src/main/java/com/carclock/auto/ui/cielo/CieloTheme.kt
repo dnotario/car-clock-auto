@@ -864,6 +864,84 @@ internal fun computeCieloMapInsets(
 }
 
 /**
+ * Adaptive dimensions for [CieloFloatingRail] so all launcher buttons (Maps, Media, Messages,
+ * YouTube, Settings, Voice) remain crisp and completely unclipped across widescreen car displays,
+ * 480p head units, foldables, and narrow portrait phone screens.
+ */
+internal data class CieloRailSizing(
+    val buttonWidthDp: Int,
+    val buttonHeightDp: Int,
+    val spacingDp: Int,
+    val paddingDp: Int,
+    val showClockCluster: Boolean = true,
+)
+
+internal fun computeCieloRailSizing(
+    vertical: Boolean,
+    compact: Boolean,
+    availableMainAxisDp: Int,
+    buttonCount: Int = 6,
+): CieloRailSizing {
+    val defaultBtn = if (compact) 58 else CieloTouch.PrimaryTarget.value.roundToInt()
+    val defaultPadding = if (compact) 6 else 8
+    val defaultSpacing = if (vertical) {
+        if (compact) 5 else 8
+    } else {
+        if (compact) 6 else 10
+    }
+    val clockExtent = if (vertical) {
+        if (compact) 48 else 56
+    } else {
+        54
+    }
+    val dividersWithClock = 2
+    val gapsWithClock = buttonCount + 2
+    val defaultNeeded = defaultPadding * 2 + clockExtent + dividersWithClock +
+        gapsWithClock * defaultSpacing + buttonCount * defaultBtn
+
+    if (availableMainAxisDp <= 0 || availableMainAxisDp >= defaultNeeded) {
+        return CieloRailSizing(
+            buttonWidthDp = defaultBtn,
+            buttonHeightDp = defaultBtn,
+            spacingDp = defaultSpacing,
+            paddingDp = defaultPadding,
+            showClockCluster = true,
+        )
+    }
+
+    val tightPadding = 6
+    val tightSpacing = if (vertical) 4 else if (availableMainAxisDp >= 420) 4 else 3
+    val tightOverhead = tightPadding * 2 + clockExtent + dividersWithClock + gapsWithClock * tightSpacing
+    val fittedWithClock = (availableMainAxisDp - tightOverhead) / buttonCount
+    val minWithClock = if (vertical) 44 else 46
+
+    if (fittedWithClock >= minWithClock) {
+        val fitted = fittedWithClock.coerceAtMost(defaultBtn)
+        return CieloRailSizing(
+            buttonWidthDp = if (vertical) defaultBtn else fitted,
+            buttonHeightDp = if (vertical) fitted else defaultBtn,
+            spacingDp = tightSpacing,
+            paddingDp = tightPadding,
+            showClockCluster = true,
+        )
+    }
+
+    // Ultra-constrained main axis (e.g. 360dp narrow portrait phone or very short landscape):
+    // omit the rail clock cluster (system bar already shows time) so every button stays >= 48dp.
+    val compactPadding = 4
+    val compactSpacing = 3
+    val overheadNoClock = compactPadding * 2 + 1 + buttonCount * compactSpacing
+    val fittedNoClock = ((availableMainAxisDp - overheadNoClock) / buttonCount).coerceIn(40, defaultBtn)
+    return CieloRailSizing(
+        buttonWidthDp = if (vertical) defaultBtn else fittedNoClock,
+        buttonHeightDp = if (vertical) fittedNoClock else defaultBtn,
+        spacingDp = compactSpacing,
+        paddingDp = compactPadding,
+        showClockCluster = false,
+    )
+}
+
+/**
  * Measures the single-line rendered width (in [Dp]) of [text] at [fontSize] and [fontWeight],
  * automatically respecting the live display density and system font scale.
  */

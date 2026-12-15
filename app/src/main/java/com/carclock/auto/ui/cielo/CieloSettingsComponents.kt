@@ -596,10 +596,15 @@ internal fun CieloSettingsWindow(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                                         ) {
+                                            val isYouTube = com.carclock.auto.launcher.WebAppStore.isYouTubeApp(app)
                                             Icon(
-                                                imageVector = CarIcons.Globe,
+                                                imageVector = if (isYouTube) CarIcons.YouTube else CarIcons.Globe,
                                                 contentDescription = null,
-                                                tint = tokens.primary,
+                                                tint = if (isYouTube) {
+                                                    if (tokens.isDark) Color(0xFFFF5252) else Color(0xFFDC2626)
+                                                } else {
+                                                    tokens.primary
+                                                },
                                                 modifier = Modifier.size(19.dp),
                                             )
                                             Text(
