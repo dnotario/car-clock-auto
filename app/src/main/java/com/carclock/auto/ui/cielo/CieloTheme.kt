@@ -279,12 +279,13 @@ internal fun Modifier.cieloStainedGlass(
     val rimBrush = Brush.linearGradient(
         colors = listOf(
             tokens.glassRim,
-            accentColor.copy(alpha = if (tokens.isDark) 0.42f else 0.30f),
+            accentColor.copy(alpha = if (tokens.isDark) 0.46f else 0.36f),
             tokens.outline,
         ),
     )
-    val sheenAlpha = if (tokens.isDark) 0.14f else 0.46f
-    val bloomAlpha = if (tokens.isDark) 0.18f else 0.12f
+    val sheenAlpha = if (tokens.isDark) 0.16f else 0.56f
+    val bloomAlpha = if (tokens.isDark) 0.20f else 0.14f
+    val effectiveElevation = if (tokens.isDark) elevation else (elevation + 6.dp)
 
     val positioned = if (glassId != null && registry != null) {
         this.onGloballyPositioned { coords ->
@@ -304,7 +305,7 @@ internal fun Modifier.cieloStainedGlass(
 
     positioned
         .shadow(
-            elevation = elevation,
+            elevation = effectiveElevation,
             shape = shape,
             ambientColor = tokens.shadowAmbient,
             spotColor = tokens.shadowAmbient,
@@ -321,11 +322,22 @@ internal fun Modifier.cieloStainedGlass(
                 brush = Brush.linearGradient(
                     colors = listOf(
                         Color.White.copy(alpha = sheenAlpha),
-                        Color.White.copy(alpha = sheenAlpha * 0.22f),
+                        Color.White.copy(alpha = sheenAlpha * 0.24f),
                         Color.Transparent,
                     ),
                     start = Offset(0f, 0f),
                     end = Offset(size.width * 0.72f, size.height * 0.58f),
+                ),
+            )
+            // Crisp liquid-glass top-edge specular highlight line
+            drawRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = if (tokens.isDark) 0.14f else 0.48f),
+                        Color.Transparent,
+                    ),
+                    startY = 0f,
+                    endY = (size.height * 0.08f).coerceAtLeast(10f),
                 ),
             )
             // Stained-glass jewel refraction bloom along the lower-right facet

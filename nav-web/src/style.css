@@ -1715,23 +1715,52 @@ html[data-theme='day'] .cielo-glass-lens {
 }
 
 html[data-theme='day'] body[data-cielo-mode='true'] {
-  --surface: rgba(244, 248, 255, 0.70);
-  --surface-strong: rgba(249, 251, 255, 0.78);
-  --surface-subtle: rgba(220, 232, 248, 0.66);
-  --border: rgba(15, 23, 42, 0.18);
+  --surface: rgba(242, 247, 255, 0.72);
+  --surface-strong: rgba(249, 251, 255, 0.84);
+  --surface-subtle: rgba(214, 228, 246, 0.68);
+  --border: rgba(15, 23, 42, 0.22);
+  --glass-rim: inset 0 1.25px 0 rgba(255, 255, 255, 0.92), inset 1px 0 0 rgba(255, 255, 255, 0.65);
+  --shadow-sm: 0 6px 18px rgba(15, 23, 42, 0.16), 0 1px 3px rgba(15, 23, 42, 0.10);
+  --shadow-md: 0 14px 36px rgba(15, 23, 42, 0.22), 0 3px 10px rgba(15, 23, 42, 0.12);
   --text-primary: #0b1324;
   --text-secondary: #283548;
   --eta-green: #15803d;
 }
 
 html[data-theme='night'] body[data-cielo-mode='true'] {
-  --surface: rgba(14, 22, 38, 0.62);
-  --surface-strong: rgba(18, 28, 46, 0.72);
+  --surface: rgba(14, 22, 38, 0.64);
+  --surface-strong: rgba(18, 28, 46, 0.76);
   --surface-subtle: rgba(34, 48, 72, 0.64);
-  --border: rgba(255, 255, 255, 0.22);
+  --border: rgba(255, 255, 255, 0.24);
+  --glass-rim: inset 0 1.25px 0 rgba(255, 255, 255, 0.30), inset 1px 0 0 rgba(143, 181, 255, 0.22);
+  --shadow-md: 0 16px 40px rgba(2, 6, 16, 0.58), 0 3px 10px rgba(2, 6, 16, 0.36);
   --text-primary: #f4f7fd;
   --text-secondary: #cdd8eb;
   --eta-green: #4ade80;
+}
+
+/* Liquid Glass specular diagonal glaze on all Drive3D floating HUD surfaces in Cielo mode */
+body[data-cielo-mode='true'] .surface {
+  backdrop-filter: blur(26px) saturate(210%);
+  -webkit-backdrop-filter: blur(26px) saturate(210%);
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.14) 0%,
+    rgba(255, 255, 255, 0.03) 42%,
+    rgba(143, 181, 255, 0.08) 100%
+  );
+  box-shadow: var(--shadow-md), var(--glass-rim);
+}
+
+html[data-theme='day'] body[data-cielo-mode='true'] .surface {
+  backdrop-filter: blur(24px) saturate(190%);
+  -webkit-backdrop-filter: blur(24px) saturate(190%);
+  background-image: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(255, 255, 255, 0.14) 45%,
+    rgba(29, 78, 216, 0.08) 100%
+  );
 }
 
 /* ---------- UNIFIED BOTTOM NAV STATE + MAP ACTION PILL ---------- */
