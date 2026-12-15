@@ -692,6 +692,116 @@ class CieloScreenshotTest {
         }
     }
 
+    @Test
+    fun renderCielo8ExploreMode() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_night_explore.png")
+
+        captureScene("cielo_8_explore_mode.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                CieloWideDashboardColumn(
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    mediaActionStatus = null,
+                    threads = threads,
+                    speakingThreadKey = null,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onMarkRead = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(436.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun renderCielo9RoutePreviewMode() {
+        val (sessions, threads, speech) = sampleData()
+        val nowPlaying = sessions.first()
+        val tokens = cieloTokens(nightMode = false, artworkSeed = extractArtworkSeedColor(nowPlaying.artwork))
+        val mapBg = loadMapBg("map_day_preview.png")
+
+        captureScene("cielo_9_route_preview.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFFE6ECF5)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                CieloWideDashboardColumn(
+                    nowPlaying = nowPlaying,
+                    activeSessions = sessions,
+                    mediaActionStatus = null,
+                    threads = threads,
+                    speakingThreadKey = null,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onMarkRead = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(436.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
     @Composable
     private fun SceneFrame(
         mapBg: ImageBitmap?,
