@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -115,6 +116,7 @@ internal fun CieloDashboardOverlay(
     drivingRestricted: Boolean,
     navVoicePhase: NavVoicePhase,
     navVoiceMicLevel: Float,
+    displaySafeInsets: CarNavHub.MapSafeInsets = CarNavHub.MapSafeInsets.Zero,
     onSelectTheme: (CieloThemeOverride) -> Unit,
     onEnterParkMode: () -> Unit,
     onOpenWebApp: (WebApp) -> Unit,
@@ -356,7 +358,9 @@ internal fun CieloDashboardOverlay(
     var measuredPortraitDeckHeightDp by remember { mutableIntStateOf(0) }
 
     CompositionLocalProvider(LocalCieloGlassRegistry provides glassRegistry) {
-    BoxWithConstraints(
+    // Outer full-bleed anchor matches NavigationPage's exact (0, 0) origin so stained-glass
+    // backdrop lenses stay pixel-locked even when displaySafeInsets shift Cielo UI off cutouts.
+    Box(
         modifier = modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
@@ -364,6 +368,18 @@ internal fun CieloDashboardOverlay(
                 glassRegistry.rootOriginX = pos.x
                 glassRegistry.rootOriginY = pos.y
             },
+    ) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                PaddingValues.Absolute(
+                    left = displaySafeInsets.leftDp.dp,
+                    top = displaySafeInsets.topDp.dp,
+                    right = displaySafeInsets.rightDp.dp,
+                    bottom = displaySafeInsets.bottomDp.dp,
+                ),
+            ),
     ) {
         val maxWidthDp = maxWidth.value.roundToInt()
         val maxHeightDp = maxHeight.value.roundToInt()
@@ -390,8 +406,10 @@ internal fun CieloDashboardOverlay(
             (maxWidth.value - 24f).toInt().coerceAtLeast(280)
         }
 
-        // Continuously keep Drive3D HUD safe insets & optical camera view-offset synced with Cielo chrome
+        // Continuously keep Drive3D HUD safe insets & optical camera view-offset synced with BOTH
+        // physical display cutouts/car insets AND floating Cielo chrome.
         val computedInsets = remember(
+            displaySafeInsets,
             isWideLayout,
             railWidthDp,
             dockHeightDp,
@@ -404,7 +422,7 @@ internal fun CieloDashboardOverlay(
             navVoiceActive,
             maxHeightDp,
         ) {
-            computeCieloMapInsets(
+            displaySafeInsets + computeCieloMapInsets(
                 isWideLayout = isWideLayout,
                 railWidthDp = railWidthDp,
                 dockHeightDp = dockHeightDp,
@@ -897,6 +915,7 @@ internal fun CieloDashboardOverlay(
                 onCancel = onCancelNavVoice,
             )
         }
+    }
     }
     }
 }

@@ -3,8 +3,12 @@ package com.carclock.auto.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -19,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.unit.dp
@@ -26,6 +31,7 @@ import com.carclock.auto.car.CarUiState
 import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
+import kotlin.math.ceil
 
 /**
  * Raises Compose's `touchSlop` to 28dp for car touchscreens so slight finger jitter during a tap
@@ -41,6 +47,9 @@ private class CarViewConfiguration(
  * protocol (zero top bar, zero tab strip).
  *
  * - Renders Drive3D Three.js 3D Navigation edge-to-edge underneath [CieloDashboardOverlay].
+ * - Honors both phone display cutouts / visible system bars (`WindowInsets.displayCutout` +
+ *   `WindowInsets.systemBars`) and car AAP content/cutout insets ([displaySafeInsets]) so zero UI
+ *   or map HUD controls ever render inside a camera cutout or obstructed edge.
  * - Launches Media, Messages, and **Settings** (Exit to Car, Park Mode, Theme, Car Audio test &
  *   controls, Live GPS recenter, and parked Web Apps) directly from the floating Cielo rail.
  * - Automatically closes parked-only Web Apps when shifting from Park into Drive.
@@ -48,6 +57,7 @@ private class CarViewConfiguration(
 @Composable
 fun ClockCarScreen(
     state: CarUiState,
+    displaySafeInsets: CarNavHub.MapSafeInsets = CarNavHub.MapSafeInsets.Zero,
     onExitToCar: (() -> Unit)? = null,
     onTestCarAudio: (() -> Unit)? = null,
     onRequestAudioCapture: (() -> Unit)? = null,
@@ -62,6 +72,7 @@ fun ClockCarScreen(
     CompositionLocalProvider(LocalViewConfiguration provides carConfig) {
         ClockCarScreenContent(
             state = state,
+            displaySafeInsets = displaySafeInsets,
             onExitToCar = onExitToCar,
             onTestCarAudio = onTestCarAudio,
             onRequestAudioCapture = onRequestAudioCapture,
@@ -72,10 +83,22 @@ fun ClockCarScreen(
 @Composable
 private fun ClockCarScreenContent(
     state: CarUiState,
+    displaySafeInsets: CarNavHub.MapSafeInsets,
     onExitToCar: (() -> Unit)?,
     onTestCarAudio: (() -> Unit)?,
     onRequestAudioCapture: (() -> Unit)?,
 ) {
+    val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
+    val systemAndCutoutInsets = WindowInsets.displayCutout.union(WindowInsets.systemBars)
+    val windowSafeInsets = CarNavHub.MapSafeInsets(
+        topDp = ceil(with(density) { systemAndCutoutInsets.getTop(density).toDp().value }).toInt(),
+        rightDp = ceil(with(density) { systemAndCutoutInsets.getRight(density, layoutDirection).toDp().value }).toInt(),
+        bottomDp = ceil(with(density) { systemAndCutoutInsets.getBottom(density).toDp().value }).toInt(),
+        leftDp = ceil(with(density) { systemAndCutoutInsets.getLeft(density, layoutDirection).toDp().value }).toInt(),
+    )
+    val effectiveDisplaySafeInsets = displaySafeInsets.maxWith(windowSafeInsets)
+
     var themeOverride by remember { mutableStateOf(CieloThemeOverride.AUTO) }
     var parkModeActive by remember { mutableStateOf(false) }
     var navVoiceTriggerToken by remember { mutableLongStateOf(0L) }
@@ -115,7 +138,11 @@ private fun ClockCarScreenContent(
             .fillMaxSize()
             .background(Brush.verticalGradient(listOf(palette.bgTop, palette.bgBottom))),
     ) {
-        val compact = maxHeight < 460.dp || maxWidth < 880.dp
+        val usableWidth = (maxWidth - effectiveDisplaySafeInsets.leftDp.dp - effectiveDisplaySafeInsets.rightDp.dp)
+            .coerceAtLeast(0.dp)
+        val usableHeight = (maxHeight - effectiveDisplaySafeInsets.topDp.dp - effectiveDisplaySafeInsets.bottomDp.dp)
+            .coerceAtLeast(0.dp)
+        val compact = usableHeight < 460.dp || usableWidth < 880.dp
         val openWebApp = activeWebApp
         val showingWebApp = !state.drivingRestricted && openWebApp != null
         val cieloActive = !showingWebApp && !parkModeActive
@@ -129,7 +156,7 @@ private fun ClockCarScreenContent(
             voiceCancelToken = navVoiceCancelToken,
             palette = palette,
             compact = compact,
-            safeInsets = cieloMapInsets,
+            safeInsets = cieloMapInsets.maxWith(effectiveDisplaySafeInsets),
             glassRegions = cieloGlassRegions,
             showVoiceBanner = false,
             onVoiceStateChanged = { phase, level ->
@@ -148,6 +175,7 @@ private fun ClockCarScreenContent(
                 drivingRestricted = state.drivingRestricted,
                 navVoicePhase = navVoicePhase,
                 navVoiceMicLevel = navVoiceMicLevel,
+                displaySafeInsets = effectiveDisplaySafeInsets,
                 onSelectTheme = { themeOverride = it },
                 onEnterParkMode = { parkModeActive = true },
                 onOpenWebApp = { WebAppStore.openOnCarScreen(it) },
@@ -170,6 +198,7 @@ private fun ClockCarScreenContent(
                 carState = state,
                 nightMode = effectiveNightMode,
                 compact = compact,
+                displaySafeInsets = effectiveDisplaySafeInsets,
                 onReturnToCielo = { parkModeActive = false },
                 onExitToCar = onExitToCar,
                 modifier = Modifier.fillMaxSize(),
@@ -184,6 +213,7 @@ private fun ClockCarScreenContent(
                 palette = palette,
                 compact = compact,
                 paused = state.drivingRestricted,
+                displaySafeInsets = effectiveDisplaySafeInsets,
                 onClose = { WebAppStore.closeCarWebApp() },
             )
         }

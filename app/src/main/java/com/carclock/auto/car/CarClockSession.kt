@@ -826,18 +826,25 @@ class CarClockSession(
             val l = projectionLayout.value ?: layout
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 with(density) {
+                    val carSafeInsets = CarNavHub.MapSafeInsets(
+                        topDp = kotlin.math.ceil(l.insetTop.toDp().value).toInt(),
+                        rightDp = kotlin.math.ceil(l.insetRight.toDp().value).toInt(),
+                        bottomDp = kotlin.math.ceil(l.insetBottom.toDp().value).toInt(),
+                        leftDp = kotlin.math.ceil(l.insetLeft.toDp().value).toInt(),
+                    )
                     Box(
                         Modifier
                             .fillMaxSize()
                             .padding(
-                                start = l.padLeft.toDp(),
-                                top = l.padTop.toDp(),
-                                end = l.padRight.toDp(),
-                                bottom = l.padBottom.toDp(),
+                                start = l.marginLeft.toDp(),
+                                top = l.marginTop.toDp(),
+                                end = l.marginRight.toDp(),
+                                bottom = l.marginBottom.toDp(),
                             ),
                     ) {
                         ClockCarScreen(
                             state = uiState.value,
+                            displaySafeInsets = carSafeInsets,
                             onExitToCar = ::exitToCar,
                             onTestCarAudio = ::playTestTone,
                             onRequestAudioCapture = { ProjectionService.requestAudioCapturePrompt(context) },
@@ -868,7 +875,8 @@ class CarClockSession(
         AppLog.i(
             "Touch layout: panel=${declared?.first ?: 0}x${declared?.second ?: 0}, " +
                 "frame=${layout.width}x${layout.height}, vis=${layout.visibleWidth}x${layout.visibleHeight}, " +
-                "pad=${layout.padLeft},${layout.padTop},${layout.padRight},${layout.padBottom}",
+                "margins=${layout.marginLeft},${layout.marginTop},${layout.marginRight},${layout.marginBottom}, " +
+                "insets=${layout.insetLeft},${layout.insetTop},${layout.insetRight},${layout.insetBottom}",
         )
     }
 
