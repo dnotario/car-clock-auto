@@ -55,6 +55,10 @@ data class CarGpsFix(
             sb.append(",accuracy:")
             sb.append(String.format(Locale.US, "%.1f", accuracyM))
         }
+        if (timestampMs > 0L) {
+            sb.append(",ts:")
+            sb.append(timestampMs)
+        }
         sb.append("});")
         return sb.toString()
     }
@@ -199,13 +203,14 @@ class CarLocationProvider(
             LocationManager.NETWORK_PROVIDER -> CarGpsFix.Source.PHONE_NETWORK
             else -> CarGpsFix.Source.PHONE_FUSED
         }
+        val nowMs = System.currentTimeMillis()
         val fix = CarGpsFix(
             lat = loc.latitude,
             lon = loc.longitude,
             headingDeg = if (loc.hasBearing()) loc.bearing.toDouble() else null,
             speedMps = if (loc.hasSpeed()) loc.speed.toDouble() else null,
             accuracyM = if (loc.hasAccuracy()) loc.accuracy else null,
-            timestampMs = System.currentTimeMillis(),
+            timestampMs = resolveFixTimestampMs(loc.time, nowMs),
             source = source,
         )
         if (!loggedFirstFix) {
@@ -229,6 +234,23 @@ class CarLocationProvider(
         private const val MIN_DISTANCE_M = 0f
         private const val MAX_LAST_KNOWN_AGE_MS = 5 * 60 * 1000L
         private const val HIGH_PRIORITY_STALE_MS = 12_000L
+        private const val MAX_FIX_TIMESTAMP_AGE_MS = 10_000L
+        private const val MAX_FUTURE_SKEW_MS = 500L
+
+        /**
+         * Preserves the real GPS hardware fix timestamp when it falls within a sane window around
+         * [nowMs] so Drive3D can project fixes forward by true receiver/IPC latency, while guarding
+         * against broken OEM GPS clocks or stale `getLastKnownLocation` timestamps.
+         */
+        fun resolveFixTimestampMs(rawLocationTimeMs: Long, nowMs: Long = System.currentTimeMillis()): Long {
+            if (rawLocationTimeMs <= 0L) return nowMs
+            val deltaMs = nowMs - rawLocationTimeMs
+            return if (deltaMs in -MAX_FUTURE_SKEW_MS..MAX_FIX_TIMESTAMP_AGE_MS) {
+                rawLocationTimeMs.coerceAtMost(nowMs)
+            } else {
+                nowMs
+            }
+        }
 
         /**
          * Pure arbitration helper deciding whether [candidate] should replace [current].

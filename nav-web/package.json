@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "build": "vite build --base=./",
+    "test": "node --test",
     "preview": "vite preview --host 0.0.0.0 --port 4173",
     "deploy:pages": "bash ../scripts/deploy-pages.sh",
     "android:reverse": "adb reverse tcp:5173 tcp:5173",

@@ -55,15 +55,29 @@ class CarNavigationTest {
             headingDeg = 182.5,
             speedMps = 13.42,
             accuracyM = 4.2f,
+            timestampMs = 1_700_000_000_123L,
         )
         val js = fix.toBridgeScript()
         assertEquals(
-            "window.NavBridge&&window.NavBridge.setGps({lat:47.6062095,lon:-122.3320708,heading:182.50,speedMps:13.42,accuracy:4.2});",
+            "window.NavBridge&&window.NavBridge.setGps({lat:47.6062095,lon:-122.3320708,heading:182.50,speedMps:13.42,accuracy:4.2,ts:1700000000123});",
             js,
         )
 
         val invalid = CarGpsFix(lat = Double.NaN, lon = -122.33)
         assertNull(invalid.toBridgeScript())
+    }
+
+    @Test
+    fun locationTimestampPreservesFreshHardwareTimeAndClampsBrokenClocks() {
+        val now = 1_700_000_100_000L
+        // Fresh 280 ms old GPS hardware fix timestamp is preserved for latency projection
+        assertEquals(now - 280L, com.carclock.auto.nav.CarLocationProvider.resolveFixTimestampMs(now - 280L, now))
+        // Slight future clock skew clamps to now
+        assertEquals(now, com.carclock.auto.nav.CarLocationProvider.resolveFixTimestampMs(now + 120L, now))
+        // Stale getLastKnownLocation or zero/wild OEM timestamp falls back to now
+        assertEquals(now, com.carclock.auto.nav.CarLocationProvider.resolveFixTimestampMs(now - 60_000L, now))
+        assertEquals(now, com.carclock.auto.nav.CarLocationProvider.resolveFixTimestampMs(0L, now))
+        assertEquals(now, com.carclock.auto.nav.CarLocationProvider.resolveFixTimestampMs(now + 5_000L, now))
     }
 
     @Test
