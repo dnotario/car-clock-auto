@@ -160,6 +160,9 @@ class CarClockSession(
     private var micProvider: CarMicBridge.CarMicProvider? = null
     @Volatile private var micOpenedCb: ((Boolean) -> Unit)? = null
     @Volatile private var micDataCb: ((ByteArray, Int, Int) -> Unit)? = null
+    @Volatile private var lastMicResponseStatus: Int? = null
+    @Volatile private var voiceSessionNotified = false
+    @Volatile private var micTestRunning = false
     private var audioStreamer: CarAudioStreamer? = null
     private var pausedByCar = false
     private var lastSyncedMetaKey: String? = null
@@ -448,6 +451,100 @@ class CarClockSession(
         }
     }
 
+    /**
+     * Runs a brief (~2.2 s) direct AAP car microphone diagnostic probe (bypassing ASR engines)
+     * so the driver can verify whether the head unit opens its cabin mic and streams non-zero PCM.
+     */
+    fun testCarMic() {
+        if (closed || micTestRunning) return
+        val provider = micProvider
+        if (provider == null) {
+            val msg = if (microphone == null) {
+                "Head unit did not advertise a car mic channel"
+            } else {
+                "Car mic channel still initializing…"
+            }
+            AppLog.w("Car mic test: $msg")
+            CarMicBridge.updateDiagnostics(msg, healthy = false)
+            return
+        }
+        micTestRunning = true
+        val chLabel = if (provider.channelCount == 2) "stereo" else "mono"
+        CarMicBridge.updateDiagnostics(
+            "Testing car mic (${provider.sampleRate} Hz $chLabel)… speak now",
+            healthy = true,
+            testing = true,
+        )
+        Thread({
+            var openedFlag: Boolean? = null
+            var packets = 0
+            var totalBytes = 0L
+            var nonZeroPackets = 0
+            var peakRms = 0f
+            try {
+                AppLog.i("Starting direct AAP car mic test (${provider.sampleRate} Hz, ${provider.channelCount}ch, ${provider.bitsPerSample}-bit)")
+                provider.openMic(
+                    onOpened = { ok -> openedFlag = ok },
+                    onData = { data, offset, length ->
+                        if (length <= 0) return@openMic
+                        packets++
+                        totalBytes += length
+                        val mono = WavEncoder.downmixToMonoPcm16(data, offset, length, provider.channelCount)
+                        if (WavEncoder.hasNonZeroSamples(mono)) {
+                            nonZeroPackets++
+                            val rms = WavEncoder.computeNormalizedLevel(mono)
+                            if (rms > peakRms) peakRms = rms
+                        }
+                    },
+                )
+                val deadline = SystemClock.elapsedRealtime() + 2_200L
+                while (!closed && SystemClock.elapsedRealtime() < deadline) {
+                    if (openedFlag == false) break
+                    Thread.sleep(50L)
+                }
+            } catch (e: Exception) {
+                AppLog.w("Car mic test failed: ${e.message}", e)
+            } finally {
+                runCatching { provider.closeMic() }
+                micTestRunning = false
+            }
+
+            val status = provider.lastResponseStatus
+            val summary: String
+            val healthy: Boolean
+            when {
+                openedFlag == false -> {
+                    summary = "Car mic refused by head unit (status=${status ?: "err"})"
+                    healthy = false
+                }
+                packets == 0 -> {
+                    summary = if (openedFlag == true) {
+                        "Car mic opened (status=${status ?: 0}) but sent 0 audio packets"
+                    } else {
+                        "No MICROPHONE_RESPONSE or audio packets from head unit"
+                    }
+                    healthy = false
+                }
+                nonZeroPackets == 0 -> {
+                    summary = "Car mic sent digital silence ($packets pkts, ${totalBytes / 1024} KB, all zeros)"
+                    healthy = false
+                }
+                else -> {
+                    val peakPct = (peakRms * 100f).roundToInt().coerceIn(1, 100)
+                    summary = "Car mic OK: $packets pkts (${totalBytes / 1024} KB, peak $peakPct%)"
+                    healthy = true
+                }
+            }
+            AppLog.i("Car mic test result: $summary")
+            if (!closed) {
+                CarMicBridge.updateDiagnostics(summary, healthy = healthy, testing = false)
+            }
+        }, "carclock-mic-test").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     fun exitToCar() {
         val ch = video ?: return
         if (aap.state == AapSession.State.RUNNING && ch.opened) {
@@ -577,7 +674,13 @@ class CarClockSession(
                     val mic = MicrophoneChannel(service, micListener)
                     microphone = mic
                     channels += mic
-                    AppLog.i("Opening car microphone channel #${service.id}")
+                    val cfg = service.mediaSourceService.audioConfig
+                    val cfgDesc = if (cfg != null && cfg.samplingRate > 0) {
+                        " (${cfg.samplingRate} Hz, ${cfg.numberOfChannels}ch, ${cfg.numberOfBits}-bit)"
+                    } else {
+                        " (default 16 kHz mono)"
+                    }
+                    AppLog.i("Opening car microphone channel #${service.id}$cfgDesc")
                 }
 
                 service.hasMediaPlaybackService() && playbackChannel == null -> {
@@ -714,22 +817,46 @@ class CarClockSession(
         override fun onMicReady(config: AudioConfiguration?) {
             val channel = microphone ?: return
             val hz = config?.samplingRate?.takeIf { it > 0 } ?: WavEncoder.TARGET_SAMPLE_RATE
+            val ch = config?.numberOfChannels?.takeIf { it in 1..2 } ?: 1
+            val bits = config?.numberOfBits?.takeIf { it > 0 } ?: 16
             val bridge = object : CarMicBridge.CarMicProvider {
                 override val sampleRate: Int = hz
+                override val channelCount: Int = ch
+                override val bitsPerSample: Int = bits
+                override val lastResponseStatus: Int? get() = lastMicResponseStatus
                 override fun openMic(onOpened: (Boolean) -> Unit, onData: (ByteArray, Int, Int) -> Unit) {
+                    lastMicResponseStatus = null
                     micOpenedCb = onOpened
                     micDataCb = onData
+                    // Notify the head unit that a voice session is starting and request transient
+                    // AAP audio focus so OEM head units switch their cabin mic DSP into voice mode.
+                    if (!voiceSessionNotified) {
+                        voiceSessionNotified = true
+                        runCatching { aap.voiceSession(true) }
+                        audioFocus.requestVoiceSession(true)
+                    }
+                    AppLog.i("Opening car mic ($hz Hz, ${ch}ch, ${bits}-bit) + VOICE_SESSION_START")
                     channel.openMic()
                 }
                 override fun closeMic() {
                     micOpenedCb = null
                     micDataCb = null
                     runCatching { channel.closeMic() }
+                    if (voiceSessionNotified) {
+                        voiceSessionNotified = false
+                        runCatching { aap.voiceSession(false) }
+                        audioFocus.requestVoiceSession(false)
+                    }
                 }
             }
             micProvider = bridge
             CarMicBridge.attach(bridge)
-            AppLog.i("Car mic attached ($hz Hz)")
+            AppLog.i("Car mic attached ($hz Hz, ${ch}ch, ${bits}-bit)")
+        }
+
+        override fun onMicResponse(status: Int, sessionId: Int) {
+            lastMicResponseStatus = status
+            AppLog.i("Car mic response: status=$status, sessionId=$sessionId")
         }
 
         override fun onMicOpened(ok: Boolean) {
@@ -967,6 +1094,7 @@ class CarClockSession(
                             isCarProjection = true,
                             onExitToCar = ::exitToCar,
                             onTestCarAudio = ::playTestTone,
+                            onTestCarMic = ::testCarMic,
                             onRequestAudioCapture = { ProjectionService.requestAudioCapturePrompt(context) },
                         )
                     }
@@ -1112,6 +1240,9 @@ class CarClockSession(
         micProvider = null
         micOpenedCb = null
         micDataCb = null
+        lastMicResponseStatus = null
+        voiceSessionNotified = false
+        micTestRunning = false
         microphone = null
         playbackChannel = null
         bluetoothChannel = null

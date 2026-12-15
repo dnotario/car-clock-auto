@@ -767,6 +767,8 @@ class MicrophoneChannel(
     interface Listener {
         fun onMicReady(config: AudioConfiguration?) {}
         fun onMicOpened(ok: Boolean) {}
+        /** Called whenever a MICROPHONE_RESPONSE arrives with its raw protocol [status] and [sessionId]. */
+        fun onMicResponse(status: Int, sessionId: Int) {}
         /** PCM from the car (usually 16 kHz mono 16-bit). Called on the reader thread. */
         fun onMicData(data: ByteArray, offset: Int, length: Int, timestampUs: Long)
     }
@@ -776,48 +778,118 @@ class MicrophoneChannel(
         private set
     /** We asked for the mic and haven't closed it since: a late answer must not reopen it. */
     @Volatile private var requested = false
+    @Volatile private var openedNotified = false
+    @Volatile private var readyNotified = false
+    @Volatile private var loggedHeaderlessPcm = false
     private var sessionId = 0
 
     override fun onOpened() {
-        if (sendSetup) send(MediaMsg.SETUP, Setup.newBuilder().setType(MediaCodecType.MEDIA_CODEC_AUDIO_PCM).build())
+        if (sendSetup) {
+            send(MediaMsg.SETUP, Setup.newBuilder().setType(MediaCodecType.MEDIA_CODEC_AUDIO_PCM).build())
+            // Some head units advertise audioConfig in ServiceDiscoveryResponse and accept
+            // MICROPHONE_REQUEST directly without ever replying with MediaMsg.CONFIG on the mic channel.
+            session.schedule({
+                if (opened && !readyNotified) {
+                    readyNotified = true
+                    session.log.i("mic: no CONFIG received after open; marking ready from discovery config")
+                    listener.onMicReady(config)
+                }
+            }, MIC_CONFIG_FALLBACK_MS, TimeUnit.MILLISECONDS)
+        } else if (!readyNotified) {
+            readyNotified = true
+            listener.onMicReady(config)
+        }
     }
 
     fun openMic() {
         requested = true
+        open = false
+        openedNotified = false
+        loggedHeaderlessPcm = false
+        session.log.i("mic: requesting open (maxUnacked=2, anc=false, ec=false)")
         send(MediaMsg.MICROPHONE_REQUEST, MicrophoneRequest.newBuilder().setOpen(true)
             .setAncEnabled(false).setEcEnabled(false).setMaxUnacked(2).build())
     }
 
     fun closeMic() {
+        val wasActive = requested || open
         requested = false
         open = false
+        openedNotified = false
+        if (wasActive) {
+            session.log.i("mic: requesting close")
+        }
         send(MediaMsg.MICROPHONE_REQUEST, MicrophoneRequest.newBuilder().setOpen(false).build())
     }
 
     override fun onMessage(msg: AapMessage) {
         when (msg.id) {
-            MediaMsg.CONFIG -> listener.onMicReady(config)
+            MediaMsg.CONFIG -> {
+                if (!readyNotified) {
+                    readyNotified = true
+                    listener.onMicReady(config)
+                }
+            }
             MediaMsg.MICROPHONE_RESPONSE -> {
+                val r = MicrophoneResponse.parseFrom(msg.bodyBytes())
+                session.log.i("mic: response status=${r.status} session=${r.sessionId} (requested=$requested)")
+                listener.onMicResponse(r.status, r.sessionId)
                 // An answer to a request since closed (or to the close itself) changes nothing.
                 if (!requested) return
-                val r = MicrophoneResponse.parseFrom(msg.bodyBytes())
-                open = r.status == 0
+                val ok = r.status == 0
+                open = ok
                 sessionId = r.sessionId
-                listener.onMicOpened(open)
+                if (!openedNotified || !ok) {
+                    openedNotified = true
+                    listener.onMicOpened(ok)
+                }
             }
             MediaMsg.DATA -> {
                 if (msg.bodyLength < 8) return
                 var ts = 0L
                 for (i in 0 until 8) ts = (ts shl 8) or (msg.body[msg.bodyOffset + i].toLong() and 0xff)
                 session.send(id, MediaMsg.ACK, Ack.newBuilder().setSessionId(sessionId).setAck(1).build(), priority = Priority.AUDIO)
+                if (requested && !open) {
+                    // Some head units start streaming PCM before (or without) sending MICROPHONE_RESPONSE.
+                    open = true
+                    session.log.i("mic: received DATA before MICROPHONE_RESPONSE; treating mic as open")
+                    if (!openedNotified) {
+                        openedNotified = true
+                        listener.onMicOpened(true)
+                    }
+                }
                 if (open) listener.onMicData(msg.body, msg.bodyOffset + 8, msg.bodyLength - 8, ts)
             }
-            MediaMsg.CODEC_CONFIG -> Unit
+            MediaMsg.CODEC_CONFIG -> {
+                // Raw PCM has no codec config header; some head units send headerless PCM frames on 0x0001.
+                if (requested && msg.bodyLength >= HEADERLESS_PCM_MIN_BYTES && msg.bodyLength % 2 == 0) {
+                    session.send(id, MediaMsg.ACK, Ack.newBuilder().setSessionId(sessionId).setAck(1).build(), priority = Priority.AUDIO)
+                    if (!loggedHeaderlessPcm) {
+                        loggedHeaderlessPcm = true
+                        session.log.i("mic: received headerless PCM on 0x0001 (${msg.bodyLength} bytes)")
+                    }
+                    if (!open) {
+                        open = true
+                        if (!openedNotified) {
+                            openedNotified = true
+                            listener.onMicOpened(true)
+                        }
+                    }
+                    listener.onMicData(msg.body, msg.bodyOffset, msg.bodyLength, 0L)
+                }
+            }
         }
     }
 
     override fun onClosed() {
         open = false
         requested = false
+        openedNotified = false
+        readyNotified = false
+    }
+
+    companion object {
+        const val MIC_CONFIG_FALLBACK_MS = 1_500L
+        const val HEADERLESS_PCM_MIN_BYTES = 32
     }
 }

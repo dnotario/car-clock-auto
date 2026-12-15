@@ -125,6 +125,7 @@ internal fun CieloDashboardOverlay(
     onOpenWebApp: (WebApp) -> Unit,
     onExitToCar: (() -> Unit)?,
     onTestCarAudio: (() -> Unit)?,
+    onTestCarMic: (() -> Unit)? = null,
     onRequestAudioCapture: (() -> Unit)?,
     onTriggerNavVoice: () -> Unit,
     onFinishNavVoice: () -> Unit,
@@ -1035,6 +1036,7 @@ internal fun CieloDashboardOverlay(
                     onSelectTheme = onSelectTheme,
                     onExitToCar = onExitToCar,
                     onTestCarAudio = onTestCarAudio,
+                    onTestCarMic = onTestCarMic,
                     onRequestAudioCapture = onRequestAudioCapture,
                     onRecenterGps = {
                         CarNavHub.requestRecenterGps()

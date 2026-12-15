@@ -61,6 +61,7 @@ fun ClockCarScreen(
     isCarProjection: Boolean = false,
     onExitToCar: (() -> Unit)? = null,
     onTestCarAudio: (() -> Unit)? = null,
+    onTestCarMic: (() -> Unit)? = null,
     onRequestAudioCapture: (() -> Unit)? = null,
 ) {
     val baseConfig = LocalViewConfiguration.current
@@ -77,6 +78,7 @@ fun ClockCarScreen(
             isCarProjection = isCarProjection,
             onExitToCar = onExitToCar,
             onTestCarAudio = onTestCarAudio,
+            onTestCarMic = onTestCarMic,
             onRequestAudioCapture = onRequestAudioCapture,
         )
     }
@@ -89,6 +91,7 @@ private fun ClockCarScreenContent(
     isCarProjection: Boolean,
     onExitToCar: (() -> Unit)?,
     onTestCarAudio: (() -> Unit)?,
+    onTestCarMic: (() -> Unit)?,
     onRequestAudioCapture: (() -> Unit)?,
 ) {
     val density = LocalDensity.current
@@ -184,6 +187,7 @@ private fun ClockCarScreenContent(
                 onOpenWebApp = { WebAppStore.openOnCarScreen(it) },
                 onExitToCar = onExitToCar,
                 onTestCarAudio = onTestCarAudio,
+                onTestCarMic = onTestCarMic,
                 onRequestAudioCapture = onRequestAudioCapture,
                 onTriggerNavVoice = { navVoiceTriggerToken++ },
                 onFinishNavVoice = { GeminiNanoSpeechEngine.finishDictation() },

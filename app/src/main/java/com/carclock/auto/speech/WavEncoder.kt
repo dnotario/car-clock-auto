@@ -48,6 +48,47 @@ object WavEncoder {
         return out
     }
 
+    /**
+     * Converts interleaved 16-bit signed LE PCM with [channels] (>= 1) into mono 16-bit signed LE PCM.
+     * For mono input (`channels <= 1`), returns an exact slice copy.
+     */
+    fun downmixToMonoPcm16(pcm: ByteArray, offset: Int, length: Int, channels: Int): ByteArray {
+        val safeLen = length.coerceIn(0, (pcm.size - offset).coerceAtLeast(0))
+        if (channels <= 1) {
+            val aligned = safeLen - (safeLen % 2)
+            return if (aligned <= 0) ByteArray(0) else pcm.copyOfRange(offset, offset + aligned)
+        }
+        val frameBytes = channels * 2
+        val frames = safeLen / frameBytes
+        if (frames <= 0) return ByteArray(0)
+        val out = ByteArray(frames * 2)
+        var inPos = offset
+        var outPos = 0
+        for (f in 0 until frames) {
+            var sum = 0
+            for (c in 0 until channels) {
+                sum += readSampleLe(pcm, inPos)
+                inPos += 2
+            }
+            val avg = (sum / channels).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            out[outPos++] = (avg and 0xFF).toByte()
+            out[outPos++] = ((avg ushr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
+    /** Returns true if any 16-bit sample in the slice is non-zero (distinguishes real audio from digital zero-fill). */
+    fun hasNonZeroSamples(pcm: ByteArray, offset: Int = 0, length: Int = pcm.size): Boolean {
+        if (length < 2) return false
+        var i = offset
+        val end = (offset + length - 1).coerceAtMost(pcm.size - 1)
+        while (i < end) {
+            if (pcm[i].toInt() != 0 || pcm[i + 1].toInt() != 0) return true
+            i += 2
+        }
+        return false
+    }
+
     /** Linearly resamples mono 16-bit signed LE PCM from [fromRate] to [toRate]. */
     fun resampleMonoPcm16(pcm: ByteArray, fromRate: Int, toRate: Int): ByteArray {
         if (fromRate <= 0 || toRate <= 0 || fromRate == toRate || pcm.size < 4) return pcm

@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -56,6 +57,8 @@ import com.carclock.auto.car.CarUiState
 import com.carclock.auto.launcher.WebAppStore.WebApp
 import com.carclock.auto.nav.CarGpsFix
 import com.carclock.auto.service.ProjectionService
+import com.carclock.auto.speech.CarMicBridge
+import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import java.util.Locale
 
 /**
@@ -66,6 +69,7 @@ import java.util.Locale
  * - **Display Theme** (`Auto` / `Day` / `Night`)
  * - **Spotify & Media** (live Web API / App Remote status + 1-tap Library & Refresh)
  * - **Car Speakers & Audio** (`USB Audio` vs `Bluetooth` output, live status, test chime, mute/BT toggles)
+ * - **Voice & Microphone** (`Auto` / `Phone` / `Car` input selector + live car mic diagnostics & test)
  * - **Live GPS** (car head-unit vs phone GPS readout + 1-tap Recenter GPS)
  * - **Parked Web Apps / PWAs** quick launcher (when parked)
  */
@@ -92,6 +96,7 @@ internal fun CieloSettingsWindow(
     spotifyConnected: Boolean = false,
     onOpenMediaWindow: (() -> Unit)? = null,
     onRefreshMedia: (() -> Unit)? = null,
+    onTestCarMic: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -100,6 +105,11 @@ internal fun CieloSettingsWindow(
     var mutePhoneSpeaker by remember { mutableStateOf(PhoneAudioMuter.isMuteSpeakerEnabled(context)) }
     var stopCarBtMedia by remember { mutableStateOf(CarBluetoothMediaManager.isStopBtMediaEnabled(context)) }
     val btMediaStatus by CarBluetoothMediaManager.status.collectAsState()
+    val micSource by GeminiNanoSpeechEngine.micSource.collectAsState()
+    val carMicDiag by CarMicBridge.diagnostics.collectAsState()
+    LaunchedEffect(context) {
+        GeminiNanoSpeechEngine.getMicSource(context)
+    }
     var dismissDragPx by remember { mutableFloatStateOf(0f) }
     val animatedDrag by animateFloatAsState(
         targetValue = dismissDragPx,
@@ -626,6 +636,101 @@ internal fun CieloSettingsWindow(
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // 4b. Voice & Microphone Input Source (Auto / Phone / Car + live diagnostics)
+                    CieloSettingsSection(title = "Voice & Microphone", tokens = tokens) {
+                        val micStatusText = when (micSource) {
+                            GeminiNanoSpeechEngine.MicSourcePreference.PHONE_ONLY ->
+                                "Using Phone Microphone (bypasses car mic)"
+                            GeminiNanoSpeechEngine.MicSourcePreference.CAR_ONLY ->
+                                carMicDiag.lastSummary
+                            GeminiNanoSpeechEngine.MicSourcePreference.AUTO ->
+                                if (carMicDiag.attached) carMicDiag.lastSummary else "Using Phone Microphone (no car mic)"
+                        }
+                        val micHealthy = micSource == GeminiNanoSpeechEngine.MicSourcePreference.PHONE_ONLY ||
+                            (!carMicDiag.attached && micSource == GeminiNanoSpeechEngine.MicSourcePreference.AUTO) ||
+                            carMicDiag.lastHealthy
+                        Text(
+                            text = micStatusText,
+                            color = if (micHealthy) accessibleGreen else accessibleAmber,
+                            fontSize = CieloType.Label,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val slotTextBudget = ((maxWidth - CieloTouch.MinSpacing * 2) / 3f - 51.dp).coerceAtLeast(0.dp)
+                            val micLabelsFit = rememberCieloTextFits(
+                                text = "Phone",
+                                fontSize = CieloType.Action,
+                                availableWidthDp = slotTextBudget,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
+                            ) {
+                                for (option in GeminiNanoSpeechEngine.MicSourcePreference.entries) {
+                                    val selected = micSource == option
+                                    val icon = when (option) {
+                                        GeminiNanoSpeechEngine.MicSourcePreference.AUTO -> CarIcons.Mic
+                                        GeminiNanoSpeechEngine.MicSourcePreference.PHONE_ONLY -> CarIcons.PhoneAndroid
+                                        GeminiNanoSpeechEngine.MicSourcePreference.CAR_ONLY -> CarIcons.DirectionsCar
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .defaultMinSize(minHeight = CieloTouch.CompactTarget)
+                                            .clip(RoundedCornerShape(CieloShape.PillRadius))
+                                            .background(if (selected) tokens.primaryContainer else tokens.tonalContainer)
+                                            .border(
+                                                width = 1.25.dp,
+                                                color = if (selected) tokens.primary else tokens.outlineSubtle,
+                                                shape = RoundedCornerShape(CieloShape.PillRadius),
+                                            )
+                                            .semantics { contentDescription = option.label }
+                                            .cieloTactileClickable {
+                                                GeminiNanoSpeechEngine.setMicSource(context, option)
+                                            }
+                                            .padding(horizontal = if (micLabelsFit) 12.dp else 0.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = if (selected) tokens.onPrimaryContainer else tokens.textSecondary,
+                                            modifier = Modifier.size(if (micLabelsFit) 20.dp else 25.dp),
+                                        )
+                                        if (micLabelsFit) {
+                                            Text(
+                                                text = option.shortLabel,
+                                                color = if (selected) tokens.onPrimaryContainer else tokens.textPrimary,
+                                                fontSize = CieloType.Action,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (onTestCarMic != null) {
+                            CieloSettingsPillButton(
+                                icon = CarIcons.Mic,
+                                label = if (carMicDiag.testing) "Testing Car Mic…" else "Test Car Mic",
+                                shortLabel = if (carMicDiag.testing) "Testing…" else "Test Mic",
+                                highlighted = carMicDiag.attached && !carMicDiag.testing,
+                                tokens = tokens,
+                                onClick = {
+                                    if (!carMicDiag.testing) onTestCarMic()
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
 

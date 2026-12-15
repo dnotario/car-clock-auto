@@ -92,6 +92,7 @@ import com.carclock.auto.nav.CarLocationProvider
 import com.carclock.auto.nav.CarNavAssets
 import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
+import com.carclock.auto.speech.CarMicBridge
 import com.carclock.auto.speech.CarVoiceAssistant
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import com.carclock.auto.transport.HeadUnitServer
@@ -196,6 +197,8 @@ private fun CompanionScreen(
     val unreadThreads by CarMessageStore.conversations.collectAsState()
     val contactsSyncState by CarContactsStore.state.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
+    val micSource by GeminiNanoSpeechEngine.micSource.collectAsState()
+    val carMicDiag by CarMicBridge.diagnostics.collectAsState()
     val voiceConfig by CarVoiceAssistant.config.collectAsState()
     val assistantPhase by CarVoiceAssistant.phase.collectAsState()
     val webApps by WebAppStore.apps.collectAsState()
@@ -221,6 +224,7 @@ private fun CompanionScreen(
             WebAppStore.discoverInstalledPwas(context)
             SpotifyAppRemoteConfig.ensureLoaded(context)
             CarVoiceAssistant.ensureLoaded(context)
+            GeminiNanoSpeechEngine.getMicSource(context)
         }
         CarMediaHub.refresh(context)
         GeminiNanoSpeechEngine.prepareAsync(context)
@@ -1052,6 +1056,77 @@ private fun CompanionScreen(
                 }
             }
 
+            // Microphone Input Source (Auto Car->Phone / Phone Mic / Car Mic) + Diagnostics
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Microphone Input Source",
+                color = Color(0xFFF8FAFC),
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+            )
+            Text(
+                micSource.description,
+                color = Color(0xFF94A3B8),
+                fontSize = 11.sp,
+                modifier = Modifier.padding(bottom = 4.dp),
+            )
+            Text(
+                text = if (carMicDiag.attached) {
+                    "Car Mic: ${carMicDiag.lastSummary}"
+                } else {
+                    "Car Mic: Not connected (will use Phone Mic)"
+                },
+                color = when {
+                    !carMicDiag.attached -> Color(0xFF94A3B8)
+                    carMicDiag.lastHealthy -> Color(0xFF4ADE80)
+                    else -> Color(0xFFFBBF24)
+                },
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                for (sourceOption in GeminiNanoSpeechEngine.MicSourcePreference.entries) {
+                    val selected = micSource == sourceOption
+                    if (selected) {
+                        Button(
+                            onClick = { GeminiNanoSpeechEngine.setMicSource(context, sourceOption) },
+                        ) {
+                            Text(sourceOption.label, fontSize = 12.sp)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                GeminiNanoSpeechEngine.setMicSource(context, sourceOption)
+                                if (sourceOption != GeminiNanoSpeechEngine.MicSourcePreference.CAR_ONLY && !recordAudioGranted) {
+                                    audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                        ) {
+                            Text(sourceOption.label, fontSize = 12.sp)
+                        }
+                    }
+                }
+                if (serviceState.connected) {
+                    OutlinedButton(
+                        enabled = !carMicDiag.testing,
+                        onClick = { ProjectionService.testCarMic(context) },
+                    ) {
+                        Text(if (carMicDiag.testing) "Testing Car Mic…" else "Test Car Mic", fontSize = 12.sp)
+                    }
+                }
+                if (!recordAudioGranted && micSource != GeminiNanoSpeechEngine.MicSourcePreference.CAR_ONLY) {
+                    OutlinedButton(
+                        onClick = { audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO) },
+                    ) {
+                        Text("Grant Phone Mic", fontSize = 12.sp)
+                    }
+                }
+            }
+
             // LLM Backend Routing Mode
             Spacer(Modifier.height(10.dp))
             Text(
@@ -1306,7 +1381,9 @@ private fun CompanionScreen(
                         if (assistantListening) {
                             CarVoiceAssistant.finishListening()
                         } else {
-                            if (!recordAudioGranted) {
+                            if (!recordAudioGranted &&
+                                (micSource != GeminiNanoSpeechEngine.MicSourcePreference.CAR_ONLY || !carMicDiag.attached)
+                            ) {
                                 audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                 return@OutlinedButton
                             }
