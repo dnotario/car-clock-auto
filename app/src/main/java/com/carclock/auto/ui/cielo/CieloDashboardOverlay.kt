@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -60,7 +61,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -81,6 +84,7 @@ import com.carclock.auto.service.ProjectionService
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import kotlinx.coroutines.delay
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private const val HEADS_UP_AUTO_DISMISS_MS = 8_500L
@@ -338,19 +342,31 @@ internal fun CieloDashboardOverlay(
     }
     val voiceModeIsReply = railVoiceReplyTarget != null && railVoiceReplyTarget.canReply
 
+    val density = LocalDensity.current
+    var measuredPortraitDeckHeightDp by remember { mutableIntStateOf(0) }
+
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isWideLayout = maxWidth >= 600.dp && maxWidth > maxHeight
-        val compact = maxHeight < 460.dp || maxWidth < 860.dp
+        val maxWidthDp = maxWidth.value.roundToInt()
+        val maxHeightDp = maxHeight.value.roundToInt()
+        val isWideLayout = isCieloWideLayout(maxWidthDp, maxHeightDp)
+        val compact = maxHeight < 460.dp || maxWidth < 900.dp
         val railWidthDp = if (compact) 76 else 88
         val dockHeightDp = if (compact) 72 else 82
+        val maxRightPanelForCorridor = (maxWidthDp - railWidthDp - 36 - 320).coerceAtLeast(300)
         val deckWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.35f).toInt().coerceIn(340, 436)
+            (maxWidth.value * 0.35f).toInt().coerceIn(310, 436).coerceAtMost(maxRightPanelForCorridor)
         } else {
             (maxWidth.value - 24f).toInt().coerceAtLeast(248)
         }
-        val deckHeightDp = if (compact) 210 else 244
+        val deckHeightDp = if (measuredPortraitDeckHeightDp > 0) {
+            measuredPortraitDeckHeightDp
+        } else if (compact) {
+            240
+        } else {
+            270
+        }
         val windowWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.56f).toInt().coerceIn(430, 590)
+            (maxWidth.value * 0.50f).toInt().coerceIn(360, 590).coerceAtMost(maxRightPanelForCorridor)
         } else {
             (maxWidth.value - 24f).toInt().coerceAtLeast(280)
         }
@@ -367,6 +383,7 @@ internal fun CieloDashboardOverlay(
             windowWidthDp,
             headsUpThread != null,
             navVoiceActive,
+            maxHeightDp,
         ) {
             computeCieloMapInsets(
                 isWideLayout = isWideLayout,
@@ -379,6 +396,7 @@ internal fun CieloDashboardOverlay(
                 windowWidthDp = windowWidthDp,
                 headsUpVisible = headsUpThread != null,
                 voiceBarVisible = navVoiceActive,
+                viewportHeightDp = maxHeightDp,
             )
         }
         LaunchedEffect(computedInsets) {
@@ -595,6 +613,12 @@ internal fun CieloDashboardOverlay(
                         bottom = (dockHeightDp + 18).dp,
                     )
                     .fillMaxWidth()
+                    .onSizeChanged { size ->
+                        val hDp = with(density) { size.height.toDp().value.roundToInt() }
+                        if (hDp > 0 && hDp != measuredPortraitDeckHeightDp) {
+                            measuredPortraitDeckHeightDp = hDp
+                        }
+                    }
             },
         ) {
             if (isWideLayout) {
@@ -709,15 +733,18 @@ internal fun CieloDashboardOverlay(
                     .width(windowWidthDp.dp)
                     .fillMaxHeight()
             } else {
+                // On narrow portrait screens there isn't enough vertical space for both Drive3D's
+                // top+bottom nav cards and a messaging/media sheet, so the app window cleanly fills
+                // the viewport above the pinned bottom dock (1-tap Maps button returns to nav).
                 Modifier
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.TopCenter)
                     .padding(
                         start = 12.dp,
+                        top = 14.dp,
                         end = 12.dp,
                         bottom = (dockHeightDp + 18).dp,
                     )
-                    .fillMaxWidth()
-                    .fillMaxHeight(0.60f)
+                    .fillMaxSize()
             },
         ) {
             when (openWindow) {

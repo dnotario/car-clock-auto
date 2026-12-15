@@ -16,6 +16,7 @@ import com.carclock.auto.ui.computeCieloMapInsets
 import com.carclock.auto.ui.formatMediaDuration
 import com.carclock.auto.ui.formatRelativeTime
 import com.carclock.auto.ui.harmonizeSeedForMode
+import com.carclock.auto.ui.isCieloWideLayout
 import com.carclock.auto.ui.wcagContrastRatio
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -25,9 +26,9 @@ import org.junit.Test
 
 /**
  * Unit tests verifying Cielo UX, Typography, and Color rubric invariants:
- * - Spatial safe insets & optical framing math
+ * - Spatial safe insets & optical framing math across widescreen, square/foldable, and portrait
  * - WCAG AAA primary/secondary text, AA+ muted, and AA channel accents across Light & Dark modes
- * - Car-grade typography floor (>= 14sp) & touch targets (>= 52/56/62dp)
+ * - True Android Auto (32dp/24dp/76dp) & CarPlay (@2x) typography floor & touch targets
  * - Concentric corner geometry, duration & relative timestamp formatting, and session cycling
  */
 class CieloUiLogicTest {
@@ -43,6 +44,18 @@ class CieloUiLogicTest {
             "window.NavBridge&&window.NavBridge.setSafeInsets(0,0,0,0);",
             CarNavHub.MapSafeInsets.Zero.toBridgeScript(),
         )
+    }
+
+    @Test
+    fun selectsHorizontalSplitForLandscapeAndSquareFoldablesAndPortraitForNarrowPhones() {
+        assertTrue(isCieloWideLayout(widthDp = 1280, heightDp = 720))
+        assertTrue(isCieloWideLayout(widthDp = 800, heightDp = 480))
+        // Foldable inner display / square head unit (~987x1024 aspect ratio 0.964, even at larger display size) uses horizontal split
+        assertTrue(isCieloWideLayout(widthDp = 840, heightDp = 870))
+        assertTrue(isCieloWideLayout(widthDp = 680, heightDp = 710))
+        // Narrow portrait phone uses vertical bottom-dock mode
+        assertFalse(isCieloWideLayout(widthDp = 412, heightDp = 915))
+        assertFalse(isCieloWideLayout(widthDp = 580, heightDp = 800))
     }
 
     @Test
@@ -109,16 +122,32 @@ class CieloUiLogicTest {
             railWidthDp = 76,
             dockHeightDp = 72,
             deckVisible = true,
-            deckWidthDp = 340,
-            deckHeightDp = 210,
+            deckWidthDp = 388,
+            deckHeightDp = 248,
             openWindow = CieloOverlayWindow.NONE,
-            windowWidthDp = 340,
+            windowWidthDp = 388,
             headsUpVisible = false,
             voiceBarVisible = false,
+            viewportHeightDp = 915,
         )
         assertEquals(0, portraitDeck.leftDp)
         assertEquals(0, portraitDeck.rightDp)
-        assertEquals(72 + 18 + 210 + 10, portraitDeck.bottomDp)
+        assertEquals(72 + 18 + 248 + 14, portraitDeck.bottomDp)
+
+        val portraitMessagingModal = computeCieloMapInsets(
+            isWideLayout = false,
+            railWidthDp = 76,
+            dockHeightDp = 72,
+            deckVisible = true,
+            deckWidthDp = 388,
+            deckHeightDp = 248,
+            openWindow = CieloOverlayWindow.MESSAGING,
+            windowWidthDp = 388,
+            headsUpVisible = false,
+            voiceBarVisible = false,
+            viewportHeightDp = 915,
+        )
+        assertEquals(915, portraitMessagingModal.bottomDp)
     }
 
     @Test

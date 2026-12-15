@@ -181,8 +181,8 @@ class CieloScreenshotTest {
         Shadows.shadowOf(composeRule.activity.mainLooper).idle()
 
         val rootView = composeRule.activity.window.decorView.findViewById<android.view.View>(android.R.id.content)
-        val w = rootView.width.coerceAtLeast(1280)
-        val h = rootView.height.coerceAtLeast(720)
+        val w = if (rootView.width > 0) rootView.width else 1280
+        val h = if (rootView.height > 0) rootView.height else 720
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         rootView.draw(canvas)
@@ -546,6 +546,70 @@ class CieloScreenshotTest {
                         .align(Alignment.CenterEnd)
                         .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
                         .width(590.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "w987dp-h1024dp-mdpi")
+    fun renderCielo6SquareFoldableMessaging() {
+        val (sessions, threads, speech) = sampleData()
+        val tokens = cieloTokens(nightMode = true, artworkSeed = null)
+        val mapBg = loadMapBg("map_square_foldable_window.png")
+
+        captureScene("cielo_6_square_foldable_messaging.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.MESSAGING,
+                    deckVisible = true,
+                    isPlaying = sessions.first().isPlaying,
+                    unreadCount = threads.size,
+                    voiceListening = false,
+                    voiceModeIsReply = true,
+                    tokens = tokens,
+                    compact = true,
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(76.dp),
+                )
+
+                CieloMessagingWindow(
+                    threads = threads,
+                    channelFilter = null,
+                    openThread = null,
+                    speakingThreadKey = null,
+                    drivingRestricted = false,
+                    isWideLayout = true,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    voiceReplyPhase = CieloVoiceReplyPhase.Idle,
+                    micLevel = 0f,
+                    feedbackBanner = null,
+                    tokens = tokens,
+                    compact = true,
+                    onSelectFilter = {},
+                    onOpenThread = {},
+                    onBackToInbox = {},
+                    onToggleReadThread = {},
+                    onMarkRead = {},
+                    onStartVoiceReply = {},
+                    onFinishVoiceReply = {},
+                    onCancelVoiceReply = {},
+                    onSendReply = { _, _ -> },
+                    onCloseWindow = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(450.dp)
                         .fillMaxHeight(),
                 )
             }
