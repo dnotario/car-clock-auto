@@ -595,6 +595,8 @@ async function previewRouteTo(destLat, destLon, destLabel = 'Destination', subti
 
 function startActiveNavigation() {
   if (!nav.route) return;
+  btnTurnCard.classList.remove('imminent', 'arrived');
+  btnEndNav.classList.remove('arrived');
   nav.startNavigation();
   setUxState('navigating');
   showToast(`Navigating to ${nav.route.destLabel}`, 2000);
@@ -606,6 +608,8 @@ function cancelNavigation(silent = false) {
   activeStops = [];
   activeDest = null;
   routeOverviewActive = false;
+  btnTurnCard.classList.remove('imminent', 'arrived');
+  btnEndNav.classList.remove('arrived');
   setUxState('explore');
   if (!silent) showToast('Navigation ended', 1800);
 }
@@ -1931,7 +1935,7 @@ function syncCieloSafeViewport() {
   const cieloActive = hudInsets.top > 0 || hudInsets.right > 0 || hudInsets.bottom > 0 || hudInsets.left > 0;
   document.body.dataset.cieloMode = cieloActive ? 'true' : 'false';
   document.body.dataset.cieloCorridor = usableW < 470 ? 'narrow' : 'wide';
-  document.body.dataset.cieloPill = usableW >= 660 ? 'single' : 'stacked';
+  document.body.dataset.cieloPill = usableW >= 780 ? 'single' : 'stacked';
   // Center the top bar along the usable safe-inset corridor whenever no right-side cards/window are present
   document.body.dataset.cieloTopAlign = cieloActive && hudInsets.right < 220 ? 'center' : 'start';
   // Hide Drive3D HUD chrome whenever the unobstructed inset box has too little room to house
@@ -2111,9 +2115,12 @@ function animate(now) {
     maneuverRoad.textContent = shortRoad;
     maneuverSub.textContent = shortSub;
     maneuverIcon.innerHTML = maneuverSvg(hud.maneuverType, hud.maneuverModifier, 34);
+    const isImminentTurn = !hud.arrived && Number.isFinite(hud.distToTurn) && hud.distToTurn > 0 && hud.distToTurn <= 120;
+    btnTurnCard.classList.toggle('imminent', isImminentTurn);
+    btnTurnCard.classList.toggle('arrived', Boolean(hud.arrived));
 
     if (turnProgressFill) {
-      const pct = Math.round(Math.max(8, Math.min(100, (hud.stepProgress ?? 0.12) * 100)));
+      const pct = hud.arrived ? 100 : Math.round(Math.max(8, Math.min(100, (hud.stepProgress ?? 0.12) * 100)));
       turnProgressFill.style.width = `${pct}%`;
     }
 
@@ -2146,6 +2153,7 @@ function animate(now) {
     remDistValue.textContent = hud.arrived ? hud.destLabel : formatDistance(hud.remainingDist);
     arrivalClock.textContent = hud.arrived ? 'Done' : formatArrivalClock(hud.remainingSec);
     btnEndNav.textContent = hud.arrived ? 'Done' : 'End';
+    btnEndNav.classList.toggle('arrived', Boolean(hud.arrived));
   }
 
   const renderMs = performance.now() - frameStart;
