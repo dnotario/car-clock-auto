@@ -148,18 +148,21 @@ internal fun CieloMessageHeadsUpBanner(
                 borderWidth = 1.6.dp,
                 elevation = 20.dp,
             )
-            .pointerInput(thread.key) {
-                detectVerticalDragGestures(
-                    onDragEnd = {
-                        if (dragY < -48f) onDismiss()
-                        dragY = 0f
-                    },
-                    onDragCancel = { dragY = 0f },
-                    onVerticalDrag = { _, amt ->
-                        dragY = (dragY + amt).coerceIn(-140f, 16f)
-                    },
-                )
-            }
+            .cieloSwipeInterceptor(
+                key1 = thread.key,
+                allowHorizontal = false,
+                allowVertical = true,
+                verticalDirection = -1,
+                onDragStart = { dragY = 0f },
+                onVerticalDrag = { _, totalY ->
+                    dragY = totalY.coerceIn(-140f, 0f)
+                },
+                onVerticalDragEnd = { totalY ->
+                    if (totalY < -44f) onDismiss()
+                    dragY = 0f
+                },
+                onDragCancel = { dragY = 0f },
+            )
             .cieloTactileClickable(pressedScale = 0.985f, onClick = onOpenThread),
     ) {
         Row(
@@ -737,6 +740,7 @@ internal fun CieloMessagingWindow(
             .graphicsLayer {
                 if (isWideLayout) {
                     translationX = animatedDrag.coerceAtLeast(0f)
+                    alpha = (1f - (animatedDrag / 320f).coerceIn(0f, 0.50f))
                 } else {
                     translationY = animatedDrag.coerceAtLeast(0f)
                 }
@@ -749,29 +753,30 @@ internal fun CieloMessagingWindow(
                 glassId = "messages_window",
                 cornerRadiusDp = 28,
                 elevation = 24.dp,
+            )
+            .cieloSwipeInterceptor(
+                key1 = isWideLayout,
+                allowHorizontal = isWideLayout,
+                allowVertical = false,
+                horizontalDirection = +1,
+                onDragStart = { dismissDragPx = 0f },
+                onHorizontalDrag = { _, totalX ->
+                    dismissDragPx = totalX.coerceIn(0f, 320f)
+                },
+                onHorizontalDragEnd = { totalX ->
+                    if (totalX > 96f) onCloseWindow()
+                    dismissDragPx = 0f
+                },
+                onDragCancel = { dismissDragPx = 0f },
             ),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
-            // Left swipe-to-dismiss grab rail on wide screens
+            // Left grab-pill visual cue on wide screens (entire window surface is swipeable)
             if (isWideLayout) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(22.dp)
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    if (dismissDragPx > 110f) onCloseWindow()
-                                    dismissDragPx = 0f
-                                },
-                                onDragCancel = { dismissDragPx = 0f },
-                                onDrag = { _, dragAmount ->
-                                    if (abs(dragAmount.x) >= abs(dragAmount.y)) {
-                                        dismissDragPx = (dismissDragPx + dragAmount.x).coerceIn(0f, 320f)
-                                    }
-                                },
-                            )
-                        },
+                        .width(22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(

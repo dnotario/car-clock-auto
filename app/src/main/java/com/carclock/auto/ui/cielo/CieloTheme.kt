@@ -6,6 +6,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.DisposableEffect
@@ -13,6 +15,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
@@ -26,6 +29,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
@@ -34,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.nav.CarNavHub
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
@@ -186,6 +192,117 @@ internal fun Modifier.cieloTactileClickable(
             enabled = enabled,
             onClick = onClick,
         )
+}
+
+/**
+ * Full-surface directional swipe interceptor using [PointerEventPass.Initial] so swiping works
+ * smoothly starting from **anywhere** on a card or floating window — including directly on top of
+ * clickable buttons, album art, quick-reply chips, or scrollable lists:
+ * - Never consumes `DOWN`, so normal taps (< slop) pass straight through to child clickables.
+ * - Rejects gestures that move decisively along a disabled axis (e.g., vertical list scroll inside
+ *   a horizontally-dismissible window), preserving buttery scrolling.
+ * - Once movement crosses touch slop in an enabled direction, consumes subsequent move/up events on
+ *   the [PointerEventPass.Initial] pass, cancelling any child button press so no accidental click
+ *   fires on release while tracking 1:1 with the finger.
+ */
+internal fun Modifier.cieloSwipeInterceptor(
+    key1: Any? = Unit,
+    key2: Any? = Unit,
+    allowHorizontal: Boolean = true,
+    allowVertical: Boolean = false,
+    horizontalDirection: Int = 0,
+    verticalDirection: Int = 0,
+    onDragStart: () -> Unit = {},
+    onHorizontalDrag: (deltaX: Float, totalX: Float) -> Unit = { _, _ -> },
+    onVerticalDrag: (deltaY: Float, totalY: Float) -> Unit = { _, _ -> },
+    onHorizontalDragEnd: (totalX: Float) -> Unit = {},
+    onVerticalDragEnd: (totalY: Float) -> Unit = {},
+    onDragCancel: () -> Unit = {},
+): Modifier = composed {
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnHorizDrag by rememberUpdatedState(onHorizontalDrag)
+    val currentOnVertDrag by rememberUpdatedState(onVerticalDrag)
+    val currentOnHorizEnd by rememberUpdatedState(onHorizontalDragEnd)
+    val currentOnVertEnd by rememberUpdatedState(onVerticalDragEnd)
+    val currentOnCancel by rememberUpdatedState(onDragCancel)
+
+    this.pointerInput(key1, key2, allowHorizontal, allowVertical, horizontalDirection, verticalDirection) {
+        if (!allowHorizontal && !allowVertical) return@pointerInput
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            val pointerId = down.id
+            val startPos = down.position
+            var lastPos = startPos
+            val slop = minOf(viewConfiguration.touchSlop, 18.dp.toPx()).coerceAtLeast(8f)
+            // 0 = undecided, 1 = horizontal locked, 2 = vertical locked
+            var lockedAxis = 0
+            var rejected = false
+
+            try {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                    val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+                    val pos = change.position
+                    val dx = pos.x - lastPos.x
+                    val dy = pos.y - lastPos.y
+                    val totalX = pos.x - startPos.x
+                    val totalY = pos.y - startPos.y
+                    lastPos = pos
+
+                    if (!change.pressed) {
+                        when (lockedAxis) {
+                            1 -> {
+                                change.consume()
+                                lockedAxis = 0
+                                currentOnHorizEnd(totalX)
+                            }
+                            2 -> {
+                                change.consume()
+                                lockedAxis = 0
+                                currentOnVertEnd(totalY)
+                            }
+                        }
+                        break
+                    }
+
+                    if (lockedAxis == 0 && !rejected) {
+                        val absX = abs(totalX)
+                        val absY = abs(totalY)
+                        val horizDirOk = horizontalDirection == 0 ||
+                            (horizontalDirection > 0 && totalX > 0f) ||
+                            (horizontalDirection < 0 && totalX < 0f)
+                        val vertDirOk = verticalDirection == 0 ||
+                            (verticalDirection > 0 && totalY > 0f) ||
+                            (verticalDirection < 0 && totalY < 0f)
+
+                        if (allowHorizontal && horizDirOk && absX > slop && absX > absY * 1.1f) {
+                            lockedAxis = 1
+                            change.consume()
+                            currentOnDragStart()
+                            currentOnHorizDrag(totalX, totalX)
+                        } else if (allowVertical && vertDirOk && absY > slop && absY > absX * 1.1f) {
+                            lockedAxis = 2
+                            change.consume()
+                            currentOnDragStart()
+                            currentOnVertDrag(totalY, totalY)
+                        } else if (absX > slop * 1.35f || absY > slop * 1.35f) {
+                            rejected = true
+                        }
+                    } else if (lockedAxis == 1) {
+                        change.consume()
+                        currentOnHorizDrag(dx, totalX)
+                    } else if (lockedAxis == 2) {
+                        change.consume()
+                        currentOnVertDrag(dy, totalY)
+                    }
+                }
+            } finally {
+                if (lockedAxis != 0) {
+                    currentOnCancel()
+                }
+            }
+        }
+    }
 }
 
 /**

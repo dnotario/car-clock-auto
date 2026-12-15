@@ -167,23 +167,9 @@ internal fun CieloMediaCard(
             Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
         },
     ) {
-        // Header: source pill + live playing equalizer + car-safe library & optional collapse controls
+        // Header: source pill (tap to switch sessions) + live playing equalizer + library & collapse controls
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .pointerInput(activeSessions.size) {
-                    if (activeSessions.size > 1) {
-                        var dragAccum = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { dragAccum = 0f },
-                            onHorizontalDrag = { _, dragAmount -> dragAccum += dragAmount },
-                            onDragEnd = {
-                                if (dragAccum <= -44f) onCycleSession(+1)
-                                else if (dragAccum >= 44f) onCycleSession(-1)
-                            },
-                        )
-                    }
-                },
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -504,6 +490,7 @@ internal fun CieloMediaWindow(
             .graphicsLayer {
                 if (isWideLayout) {
                     translationX = animatedDrag.coerceAtLeast(0f)
+                    alpha = (1f - (animatedDrag / 320f).coerceIn(0f, 0.50f))
                 } else {
                     translationY = animatedDrag.coerceAtLeast(0f)
                 }
@@ -516,29 +503,30 @@ internal fun CieloMediaWindow(
                 glassId = "media_window",
                 cornerRadiusDp = 28,
                 elevation = 24.dp,
+            )
+            .cieloSwipeInterceptor(
+                key1 = isWideLayout,
+                allowHorizontal = isWideLayout,
+                allowVertical = false,
+                horizontalDirection = +1,
+                onDragStart = { dismissDragPx = 0f },
+                onHorizontalDrag = { _, totalX ->
+                    dismissDragPx = totalX.coerceIn(0f, 320f)
+                },
+                onHorizontalDragEnd = { totalX ->
+                    if (totalX > 96f) onCloseWindow()
+                    dismissDragPx = 0f
+                },
+                onDragCancel = { dismissDragPx = 0f },
             ),
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
-            // Left swipe-to-dismiss grab rail on landscape/wide layouts
+            // Left grab-pill visual cue on landscape/wide layouts (entire window surface is swipeable)
             if (isWideLayout) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .width(22.dp)
-                        .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    if (dismissDragPx > 110f) onCloseWindow()
-                                    dismissDragPx = 0f
-                                },
-                                onDragCancel = { dismissDragPx = 0f },
-                                onDrag = { _, dragAmount ->
-                                    if (abs(dragAmount.x) >= abs(dragAmount.y)) {
-                                        dismissDragPx = (dismissDragPx + dragAmount.x).coerceIn(0f, 320f)
-                                    }
-                                },
-                            )
-                        },
+                        .width(22.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
