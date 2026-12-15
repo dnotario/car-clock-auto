@@ -1,7 +1,6 @@
 package com.carclock.auto.ui
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,16 +9,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,56 +20,38 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.car.CarUiState
-import com.carclock.auto.launcher.WebAppStore
 import com.carclock.auto.launcher.WebAppStore.WebApp
 import com.carclock.auto.nav.CarGpsFix
-import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
-import kotlinx.coroutines.delay
-import java.time.Instant
-import java.time.ZoneId
-import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 /**
  * Overlapping Material 3 Expressive **Settings** app launched from Cielo's floating rail.
  *
  * Replaces the old top row and parked tabs by centralizing:
  * - **Exit to Car** (returns to native infotainment screen)
- * - **Park Mode** (opens full-screen Clock / Standby view & parked Web Apps)
  * - **Display Theme** (`Auto` / `Day` / `Night`)
  * - **Car Speakers & Audio** (live status, direct AAP test chime, Media Capture prompt, mute/BT toggles)
  * - **Live GPS** (car head-unit vs phone GPS readout + 1-tap Recenter GPS)
@@ -94,7 +69,6 @@ internal fun CieloSettingsWindow(
     tokens: CieloTokens,
     compact: Boolean,
     onSelectTheme: (CieloThemeOverride) -> Unit,
-    onEnterParkMode: () -> Unit,
     onExitToCar: (() -> Unit)?,
     onTestCarAudio: (() -> Unit)?,
     onRequestAudioCapture: (() -> Unit)?,
@@ -218,36 +192,18 @@ internal fun CieloSettingsWindow(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(if (compact) 10.dp else 12.dp),
         ) {
-            // 1. Primary Car Controls: Exit to Car + Park Mode
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
+            // 1. Primary Car Control: Exit to Car
+            if (onExitToCar != null) {
                 CieloSettingsActionTile(
-                    icon = CarIcons.LocalParking,
-                    title = "Park Mode",
-                    subtitle = if (carState.drivingRestricted) "Standby gate" else "Clock & standby",
-                    accent = tokens.primary,
+                    icon = CarIcons.ExitToApp,
+                    title = "Exit to Car",
+                    subtitle = "Return to native car screen",
+                    accent = Color(0xFFD97706),
                     tokens = tokens,
                     compact = compact,
-                    onClick = {
-                        onCloseWindow()
-                        onEnterParkMode()
-                    },
-                    modifier = Modifier.weight(1f),
+                    onClick = onExitToCar,
+                    modifier = Modifier.fillMaxWidth(),
                 )
-                if (onExitToCar != null) {
-                    CieloSettingsActionTile(
-                        icon = CarIcons.ExitToApp,
-                        title = "Exit to Car",
-                        subtitle = "Native screen",
-                        accent = Color(0xFFD97706),
-                        tokens = tokens,
-                        compact = compact,
-                        onClick = onExitToCar,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
             }
 
             // 2. Display Theme (Auto / Day / Night)
@@ -671,317 +627,3 @@ private fun CieloSettingsToggleChip(
     }
 }
 
-/**
- * Full-screen Material 3 Expressive **Park Mode** screen launched from Cielo Settings.
- * Displays a crisp automotive clock (Digital / Analog) with quick return to Cielo or Exit to Car.
- */
-@Composable
-internal fun CieloParkModeOverlay(
-    carState: CarUiState,
-    nightMode: Boolean,
-    compact: Boolean,
-    displaySafeInsets: com.carclock.auto.nav.CarNavHub.MapSafeInsets = com.carclock.auto.nav.CarNavHub.MapSafeInsets.Zero,
-    onReturnToCielo: () -> Unit,
-    onExitToCar: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    val tokens = remember(nightMode) { cieloTokens(nightMode = nightMode) }
-    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var use24Hour by remember { mutableStateOf(false) }
-    var showSeconds by remember { mutableStateOf(true) }
-    var analog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            nowMillis = System.currentTimeMillis()
-            val delayMs = (1000L - (nowMillis % 1000L)).coerceIn(50L, 1000L)
-            delay(delayMs)
-        }
-    }
-
-    val now = remember(nowMillis) {
-        Instant.ofEpochMilli(nowMillis).atZone(ZoneId.systemDefault())
-    }
-    val bgBrush = if (nightMode) {
-        Brush.verticalGradient(listOf(Color(0xFF0A101E), Color(0xFF05080F)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFFF1F5F9), Color(0xFFE2E8F0)))
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(bgBrush)
-            .padding(
-                androidx.compose.foundation.layout.PaddingValues.Absolute(
-                    left = displaySafeInsets.leftDp.dp,
-                    top = displaySafeInsets.topDp.dp,
-                    right = displaySafeInsets.rightDp.dp,
-                    bottom = displaySafeInsets.bottomDp.dp,
-                ),
-            )
-            .padding(if (compact) 16.dp else 28.dp),
-    ) {
-        // Top-left status badge
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .clip(CircleShape)
-                .background(tokens.railSurface)
-                .border(1.25.dp, tokens.outline, CircleShape)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Icon(
-                imageVector = if (carState.drivingRestricted) CarIcons.DirectionsCar else CarIcons.LocalParking,
-                contentDescription = null,
-                tint = if (carState.drivingRestricted) Color(0xFFD97706) else tokens.playingGreen,
-                modifier = Modifier.size(22.dp),
-            )
-            Text(
-                text = buildString {
-                    append(if (carState.drivingRestricted) "STANDBY" else "PARK MODE")
-                    val spd = carState.speedKmh
-                    if (spd != null && spd > 0) append("  •  $spd km/h")
-                },
-                color = tokens.textPrimary,
-                fontSize = CieloType.Action,
-                fontWeight = FontWeight.Bold,
-            )
-        }
-
-        // Top-right return / exit controls
-        Row(
-            modifier = Modifier.align(Alignment.TopEnd),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CieloSettingsPillButton(
-                icon = CarIcons.Dashboard,
-                label = "Back to Cielo",
-                highlighted = true,
-                tokens = tokens,
-                onClick = onReturnToCielo,
-            )
-            if (onExitToCar != null) {
-                CieloSettingsPillButton(
-                    icon = CarIcons.ExitToApp,
-                    label = "Exit to Car",
-                    highlighted = false,
-                    tokens = tokens,
-                    onClick = onExitToCar,
-                )
-            }
-        }
-
-        // Center clock display
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .fillMaxWidth()
-                .padding(vertical = 56.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (!analog) {
-                ParkDigitalClock(
-                    now = now,
-                    use24Hour = use24Hour,
-                    showSeconds = showSeconds,
-                    tokens = tokens,
-                    compact = compact,
-                )
-            } else {
-                ParkAnalogClock(
-                    now = now,
-                    showSeconds = showSeconds,
-                    tokens = tokens,
-                )
-            }
-        }
-
-        // Bottom clock controls
-        Row(
-            modifier = Modifier.align(Alignment.BottomCenter),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CieloSettingsPillButton(
-                icon = CarIcons.AccessTime,
-                label = if (analog) "Digital Face" else "Analog Face",
-                highlighted = false,
-                tokens = tokens,
-                onClick = { analog = !analog },
-            )
-            if (!analog) {
-                CieloSettingsPillButton(
-                    icon = CarIcons.AccessTime,
-                    label = if (use24Hour) "24-Hour" else "12-Hour",
-                    highlighted = use24Hour,
-                    tokens = tokens,
-                    onClick = { use24Hour = !use24Hour },
-                )
-            }
-            CieloSettingsPillButton(
-                icon = CarIcons.Check,
-                label = if (showSeconds) "Seconds: On" else "Seconds: Off",
-                highlighted = showSeconds,
-                tokens = tokens,
-                onClick = { showSeconds = !showSeconds },
-            )
-        }
-    }
-}
-
-@Composable
-private fun ParkDigitalClock(
-    now: ZonedDateTime,
-    use24Hour: Boolean,
-    showSeconds: Boolean,
-    tokens: CieloTokens,
-    compact: Boolean,
-) {
-    val timePattern = when {
-        use24Hour && showSeconds -> "HH:mm:ss"
-        use24Hour -> "HH:mm"
-        showSeconds -> "h:mm:ss"
-        else -> "h:mm"
-    }
-    val timeText = remember(now.second, now.minute, now.hour, timePattern) {
-        now.format(DateTimeFormatter.ofPattern(timePattern, Locale.US))
-    }
-    val amPm = remember(now.hour, use24Hour) {
-        if (use24Hour) "" else now.format(DateTimeFormatter.ofPattern("a", Locale.US))
-    }
-    val dateText = remember(now.dayOfYear, now.year) {
-        now.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy", Locale.US))
-    }
-    val digitSize = when {
-        compact && showSeconds -> 60.sp
-        compact -> 72.sp
-        showSeconds -> 108.sp
-        else -> 128.sp
-    }
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Row(
-            verticalAlignment = Alignment.Bottom,
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            Text(
-                text = timeText,
-                color = tokens.textPrimary,
-                fontSize = digitSize,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-                letterSpacing = (-2).sp,
-                maxLines = 1,
-            )
-            if (amPm.isNotEmpty()) {
-                Spacer(Modifier.width(if (compact) 8.dp else 12.dp))
-                Text(
-                    text = amPm,
-                    color = tokens.primary,
-                    fontSize = if (compact) 22.sp else 34.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(bottom = if (compact) 10.dp else 18.dp),
-                )
-            }
-        }
-        Spacer(Modifier.height(if (compact) 6.dp else 12.dp))
-        Text(
-            text = dateText,
-            color = tokens.textSecondary,
-            fontSize = if (compact) 16.sp else 24.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun ParkAnalogClock(
-    now: ZonedDateTime,
-    showSeconds: Boolean,
-    tokens: CieloTokens,
-) {
-    val dateText = remember(now.dayOfYear, now.year) {
-        now.format(DateTimeFormatter.ofPattern("EEE, MMM d", Locale.US))
-    }
-    Row(
-        modifier = Modifier.fillMaxHeight(0.86f),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(36.dp),
-    ) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxHeight()
-                .aspectRatio(1f),
-        ) {
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val radius = size.minDimension / 2f * 0.92f
-            drawCircle(color = tokens.cardSurfaceElevated, radius = radius, center = center)
-            drawCircle(
-                color = tokens.outline,
-                radius = radius,
-                center = center,
-                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4f),
-            )
-            for (i in 0 until 60) {
-                val angle = (i * 6.0 - 90.0) * PI / 180.0
-                val major = i % 5 == 0
-                val inner = radius * if (major) 0.80f else 0.88f
-                val outer = radius * 0.93f
-                drawLine(
-                    color = if (major) tokens.textPrimary else tokens.textSecondary.copy(alpha = 0.55f),
-                    start = Offset(
-                        center.x + (inner * cos(angle)).toFloat(),
-                        center.y + (inner * sin(angle)).toFloat(),
-                    ),
-                    end = Offset(
-                        center.x + (outer * cos(angle)).toFloat(),
-                        center.y + (outer * sin(angle)).toFloat(),
-                    ),
-                    strokeWidth = if (major) 5f else 2f,
-                    cap = StrokeCap.Round,
-                )
-            }
-            val sec = now.second.toFloat()
-            val min = now.minute + sec / 60f
-            val hour = (now.hour % 12) + min / 60f
-            fun hand(degreesFrom12: Float, lengthFraction: Float, color: Color, strokeWidth: Float) {
-                val rad = (degreesFrom12 - 90f) * PI / 180.0
-                val end = Offset(
-                    center.x + (radius * lengthFraction * cos(rad)).toFloat(),
-                    center.y + (radius * lengthFraction * sin(rad)).toFloat(),
-                )
-                drawLine(color = color, start = center, end = end, strokeWidth = strokeWidth, cap = StrokeCap.Round)
-            }
-            hand(hour * 30f, 0.50f, tokens.textPrimary, 11f)
-            hand(min * 6f, 0.72f, tokens.textPrimary, 7f)
-            if (showSeconds) {
-                hand(sec * 6f, 0.80f, tokens.primary, 3.5f)
-            }
-            drawCircle(color = tokens.primary, radius = 8f, center = center)
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = now.format(DateTimeFormatter.ofPattern("HH:mm", Locale.US)),
-                color = tokens.textPrimary,
-                fontSize = 44.sp,
-                fontWeight = FontWeight.Bold,
-                fontFamily = FontFamily.Monospace,
-            )
-            Text(
-                text = dateText,
-                color = tokens.textSecondary,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Medium,
-            )
-        }
-    }
-}
