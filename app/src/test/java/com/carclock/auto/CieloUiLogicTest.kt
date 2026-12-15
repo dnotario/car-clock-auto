@@ -49,76 +49,76 @@ class CieloUiLogicTest {
     fun computesWideAndPortraitMapInsetsForCollapsedExpandedAndWindowStates() {
         val wideDeckVisible = computeCieloMapInsets(
             isWideLayout = true,
-            railWidthDp = 78,
-            dockHeightDp = 74,
+            railWidthDp = 88,
+            dockHeightDp = 82,
             deckVisible = true,
-            deckWidthDp = 388,
-            deckHeightDp = 224,
+            deckWidthDp = 436,
+            deckHeightDp = 244,
             openWindow = CieloOverlayWindow.NONE,
-            windowWidthDp = 560,
+            windowWidthDp = 590,
             headsUpVisible = false,
             voiceBarVisible = false,
         )
-        assertEquals(CarNavHub.MapSafeInsets(topDp = 0, rightDp = 406, bottomDp = 0, leftDp = 96), wideDeckVisible)
+        assertEquals(CarNavHub.MapSafeInsets(topDp = 0, rightDp = 454, bottomDp = 0, leftDp = 106), wideDeckVisible)
 
         val wideDeckCollapsed = computeCieloMapInsets(
             isWideLayout = true,
-            railWidthDp = 78,
-            dockHeightDp = 74,
+            railWidthDp = 88,
+            dockHeightDp = 82,
             deckVisible = false,
-            deckWidthDp = 388,
-            deckHeightDp = 224,
+            deckWidthDp = 436,
+            deckHeightDp = 244,
             openWindow = CieloOverlayWindow.NONE,
-            windowWidthDp = 560,
+            windowWidthDp = 590,
             headsUpVisible = true,
             voiceBarVisible = true,
         )
-        assertEquals(CarNavHub.MapSafeInsets(topDp = 94, rightDp = 56, bottomDp = 88, leftDp = 96), wideDeckCollapsed)
+        assertEquals(CarNavHub.MapSafeInsets(topDp = 108, rightDp = 64, bottomDp = 104, leftDp = 106), wideDeckCollapsed)
 
         val wideMediaWindow = computeCieloMapInsets(
             isWideLayout = true,
-            railWidthDp = 78,
-            dockHeightDp = 74,
+            railWidthDp = 88,
+            dockHeightDp = 82,
             deckVisible = false,
-            deckWidthDp = 388,
-            deckHeightDp = 224,
+            deckWidthDp = 436,
+            deckHeightDp = 244,
             openWindow = CieloOverlayWindow.MEDIA,
-            windowWidthDp = 560,
+            windowWidthDp = 590,
             headsUpVisible = false,
             voiceBarVisible = false,
         )
-        assertEquals(578, wideMediaWindow.rightDp)
+        assertEquals(608, wideMediaWindow.rightDp)
 
         val wideSettingsWindow = computeCieloMapInsets(
             isWideLayout = true,
-            railWidthDp = 70,
-            dockHeightDp = 68,
+            railWidthDp = 88,
+            dockHeightDp = 82,
             deckVisible = false,
-            deckWidthDp = 300,
-            deckHeightDp = 204,
+            deckWidthDp = 436,
+            deckHeightDp = 244,
             openWindow = CieloOverlayWindow.SETTINGS,
-            windowWidthDp = 460,
+            windowWidthDp = 590,
             headsUpVisible = false,
             voiceBarVisible = false,
         )
-        assertEquals(478, wideSettingsWindow.rightDp)
-        assertEquals(88, wideSettingsWindow.leftDp)
+        assertEquals(608, wideSettingsWindow.rightDp)
+        assertEquals(106, wideSettingsWindow.leftDp)
 
         val portraitDeck = computeCieloMapInsets(
             isWideLayout = false,
-            railWidthDp = 68,
-            dockHeightDp = 66,
+            railWidthDp = 76,
+            dockHeightDp = 72,
             deckVisible = true,
-            deckWidthDp = 320,
-            deckHeightDp = 196,
+            deckWidthDp = 340,
+            deckHeightDp = 210,
             openWindow = CieloOverlayWindow.NONE,
-            windowWidthDp = 320,
+            windowWidthDp = 340,
             headsUpVisible = false,
             voiceBarVisible = false,
         )
         assertEquals(0, portraitDeck.leftDp)
         assertEquals(0, portraitDeck.rightDp)
-        assertEquals(66 + 18 + 196 + 10, portraitDeck.bottomDp)
+        assertEquals(72 + 18 + 210 + 10, portraitDeck.bottomDp)
     }
 
     @Test
@@ -180,21 +180,22 @@ class CieloUiLogicTest {
 
     @Test
     fun enforcesCarGradeTypographyFloorTouchTargetsAndConcentricCorners() {
-        // Font Rubrics (F1-F3)
-        assertTrue(CieloType.Meta >= 14.sp)
-        assertTrue(CieloType.Label >= 15.sp)
-        assertTrue(CieloType.Action >= 16.sp)
-        assertTrue(CieloType.Body >= 17.sp)
-        assertTrue(CieloType.Title >= 20.sp)
-        assertTrue(CieloType.Hero >= 23.sp)
-        assertTrue(CieloType.Hero.value / CieloType.Body.value >= 1.3f)
-        assertTrue(CieloType.RailBadge >= 12.sp)
+        // True Android Auto (Google Design for Driving 32dp primary / 24dp secondary) & CarPlay (@2x) scale
+        assertTrue(CieloType.Meta >= 17.sp)
+        assertTrue(CieloType.Label >= 19.sp)
+        assertTrue(CieloType.Action >= 21.sp)
+        assertTrue(CieloType.Body >= 22.sp)
+        assertTrue(CieloType.BodyLarge >= 24.sp)
+        assertTrue(CieloType.Title >= 27.sp)
+        assertTrue(CieloType.Hero >= 32.sp)
+        assertTrue(CieloType.Hero.value / CieloType.Body.value >= 1.35f)
+        assertTrue(CieloType.RailBadge >= 14.sp)
 
-        // Car-grade touch target guardrails
-        assertTrue(CieloTouch.CompactTarget >= 52.dp)
-        assertTrue(CieloTouch.StandardTarget >= 56.dp)
-        assertTrue(CieloTouch.PrimaryTarget >= 62.dp)
-        assertTrue(CieloTouch.MinSpacing >= 10.dp)
+        // Automotive touch target guardrails (Google Design for Driving 76dp primary / 64dp standard)
+        assertTrue(CieloTouch.CompactTarget >= 56.dp)
+        assertTrue(CieloTouch.StandardTarget >= 64.dp)
+        assertTrue(CieloTouch.PrimaryTarget >= 74.dp)
+        assertTrue(CieloTouch.MinSpacing >= 12.dp)
 
         // Concentric corner hierarchy
         assertTrue(CieloShape.RailRadius >= CieloShape.CardRadius)

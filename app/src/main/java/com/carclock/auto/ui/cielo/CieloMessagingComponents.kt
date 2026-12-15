@@ -133,7 +133,7 @@ internal fun CieloMessageHeadsUpBanner(
 
     Column(
         modifier = modifier
-            .widthIn(max = 640.dp)
+            .widthIn(max = 700.dp)
             .graphicsLayer {
                 translationY = animatedDragY.coerceAtMost(14f)
                 alpha = (1f - (-animatedDragY / 130f).coerceIn(0f, 0.7f))
@@ -171,13 +171,13 @@ internal fun CieloMessageHeadsUpBanner(
             CieloContactAvatar(
                 title = thread.title,
                 channelAccent = channelAccent,
-                sizeDp = if (compact) 44 else 50,
+                sizeDp = if (compact) 48 else 56,
             )
 
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = thread.title,
@@ -219,23 +219,23 @@ internal fun CieloMessageHeadsUpBanner(
                 }
             }
 
-            // Car-safe >= 52dp Listen / Stop toggle
+            // Car-safe >= 56dp Listen / Stop toggle
             Row(
                 modifier = Modifier
                     .defaultMinSize(minWidth = CieloTouch.CompactTarget, minHeight = CieloTouch.CompactTarget)
                     .clip(CircleShape)
                     .background(if (isSpeakingThisThread) tokens.primaryContainer else tokens.tonalContainer)
                     .cieloTactileClickable(onClick = onToggleListen)
-                    .padding(horizontal = if (isSpeakingThisThread) 14.dp else 12.dp),
+                    .padding(horizontal = if (isSpeakingThisThread) 16.dp else 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             ) {
                 if (isSpeakingThisThread) {
                     CieloPlayingEqualizer(color = tokens.onPrimaryContainer)
                     Text(
                         text = "Stop",
                         color = tokens.onPrimaryContainer,
-                        fontSize = CieloType.Label,
+                        fontSize = CieloType.Action,
                         fontWeight = FontWeight.Bold,
                     )
                 } else {
@@ -243,7 +243,7 @@ internal fun CieloMessageHeadsUpBanner(
                         imageVector = CarIcons.VolumeUp,
                         contentDescription = "Read aloud",
                         tint = tokens.primary,
-                        modifier = Modifier.size(23.dp),
+                        modifier = Modifier.size(26.dp),
                     )
                 }
             }
@@ -255,20 +255,20 @@ internal fun CieloMessageHeadsUpBanner(
                         .clip(CircleShape)
                         .background(tokens.primary)
                         .cieloTactileClickable(onClick = onVoiceReply)
-                        .padding(horizontal = if (compact) 14.dp else 16.dp, vertical = 10.dp),
+                        .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
                     Icon(
                         imageVector = CarIcons.Mic,
                         contentDescription = "Voice reply",
                         tint = tokens.onPrimary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(23.dp),
                     )
                     Text(
                         text = "Reply",
                         color = tokens.onPrimary,
-                        fontSize = CieloType.Label,
+                        fontSize = CieloType.Action,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
@@ -287,7 +287,7 @@ internal fun CieloMessageHeadsUpBanner(
                     imageVector = CarIcons.Close,
                     contentDescription = "Dismiss",
                     tint = tokens.textPrimary,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(25.dp),
                 )
             }
         }
@@ -422,11 +422,11 @@ internal fun CieloMessagesCard(
                 CieloContactAvatar(
                     title = latestThread.title,
                     channelAccent = accent,
-                    sizeDp = if (compact) 48 else 56,
+                    sizeDp = if (compact) 50 else 58,
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -464,7 +464,7 @@ internal fun CieloMessagesCard(
                             text = "$prefix${latestMsg.text}",
                             color = tokens.textSecondary,
                             fontSize = if (compact) CieloType.BodyCompact else CieloType.Action,
-                            lineHeight = 21.sp,
+                            lineHeight = if (compact) 23.sp else 26.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -941,19 +941,19 @@ internal fun CieloMessagingWindow(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .defaultMinSize(minHeight = if (compact) 66.dp else 76.dp)
+                                            .defaultMinSize(minHeight = if (compact) 72.dp else 88.dp)
                                             .clip(RoundedCornerShape(CieloShape.TileRadius))
                                             .background(tokens.tonalContainer.copy(alpha = 0.74f))
                                             .border(1.dp, tokens.outlineSubtle, RoundedCornerShape(CieloShape.TileRadius))
                                             .cieloTactileClickable(pressedScale = 0.985f) { onOpenThread(thread) }
-                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                                     ) {
                                         CieloContactAvatar(
                                             title = thread.title,
                                             channelAccent = accent,
-                                            sizeDp = if (compact) 46 else 52,
+                                            sizeDp = if (compact) 50 else 58,
                                         )
                                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                             Row(
@@ -974,7 +974,7 @@ internal fun CieloMessagingWindow(
                                                         modifier = Modifier
                                                             .clip(CircleShape)
                                                             .background(accent.copy(alpha = 0.22f))
-                                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                                            .padding(horizontal = 9.dp, vertical = 2.dp),
                                                     ) {
                                                         Text(
                                                             text = "${thread.messages.size}",
@@ -1031,7 +1031,7 @@ internal fun CieloMessagingWindow(
                                                     imageVector = CarIcons.VolumeUp,
                                                     contentDescription = "Read aloud",
                                                     tint = tokens.onPrimaryContainer,
-                                                    modifier = Modifier.size(24.dp),
+                                                    modifier = Modifier.size(26.dp),
                                                 )
                                             }
                                         }
@@ -1067,7 +1067,7 @@ internal fun CieloMessagingWindow(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(vertical = 4.dp),
                     ) {
                         if (drivingRestricted && openThread.messages.size > 2) {
@@ -1081,7 +1081,7 @@ internal fun CieloMessagingWindow(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "Latest 2 messages shown while driving • Music pauses for Read Aloud",
+                                        text = "Latest 2 shown while driving • Music pauses to read",
                                         color = tokens.textSecondary,
                                         fontSize = CieloType.Meta,
                                         fontWeight = FontWeight.SemiBold,
@@ -1096,10 +1096,10 @@ internal fun CieloMessagingWindow(
                                 horizontalArrangement = if (msg.fromUser) Arrangement.End else Arrangement.Start,
                             ) {
                                 val bubbleShape = RoundedCornerShape(
-                                    topStart = 20.dp,
-                                    topEnd = 20.dp,
-                                    bottomStart = if (msg.fromUser) 20.dp else 6.dp,
-                                    bottomEnd = if (msg.fromUser) 6.dp else 20.dp,
+                                    topStart = 22.dp,
+                                    topEnd = 22.dp,
+                                    bottomStart = if (msg.fromUser) 22.dp else 6.dp,
+                                    bottomEnd = if (msg.fromUser) 6.dp else 22.dp,
                                 )
                                 Column(
                                     modifier = Modifier
@@ -1107,8 +1107,8 @@ internal fun CieloMessagingWindow(
                                         .background(
                                             if (msg.fromUser) tokens.primaryContainer else tokens.tonalContainer,
                                         )
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     if (!msg.fromUser && openThread.isGroup && msg.sender.isNotBlank()) {
                                         Text(
@@ -1122,7 +1122,7 @@ internal fun CieloMessagingWindow(
                                         text = msg.text,
                                         color = if (msg.fromUser) tokens.onPrimaryContainer else tokens.textPrimary,
                                         fontSize = if (compact) CieloType.BodyCompact else CieloType.BodyLarge,
-                                        lineHeight = if (compact) 21.sp else 25.sp,
+                                        lineHeight = if (compact) 24.sp else 30.sp,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = if (drivingRestricted) 3 else Int.MAX_VALUE,
                                         overflow = TextOverflow.Ellipsis,
@@ -1187,7 +1187,7 @@ private fun CieloThreadReplyFooter(
                                 .background(tokens.tonalContainer)
                                 .border(1.dp, tokens.outlineSubtle, CircleShape)
                                 .cieloTactileClickable { onSendReply(reply) }
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
@@ -1216,6 +1216,7 @@ private fun CieloThreadReplyFooter(
                     text = if (voiceReplyPhase.liveText.isNotBlank()) "“${voiceReplyPhase.liveText}”" else "Listening…",
                     color = tokens.textPrimary,
                     fontSize = CieloType.BodyLarge,
+                    lineHeight = 30.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
@@ -1267,6 +1268,7 @@ private fun CieloThreadReplyFooter(
                     text = "Polishing “${voiceReplyPhase.rawText}”…",
                     color = tokens.textPrimary,
                     fontSize = CieloType.Body,
+                    lineHeight = 28.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 2,
                 )
@@ -1288,14 +1290,14 @@ private fun CieloThreadReplyFooter(
                     .clip(RoundedCornerShape(CieloShape.TileRadius))
                     .background(tokens.primaryContainer.copy(alpha = 0.78f))
                     .border(1.25.dp, tokens.primary.copy(alpha = 0.55f), RoundedCornerShape(CieloShape.TileRadius))
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 Text(
                     text = "“${voiceReplyPhase.text}”",
                     color = tokens.onPrimaryContainer,
                     fontSize = CieloType.BodyLarge,
-                    lineHeight = 24.sp,
+                    lineHeight = 30.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 3,
                     overflow = TextOverflow.Ellipsis,
@@ -1309,7 +1311,7 @@ private fun CieloThreadReplyFooter(
                         tokens = tokens,
                         compact = false,
                         onClick = { onSendReply(voiceReplyPhase.text) },
-                        modifier = Modifier.weight(1.45f),
+                        modifier = Modifier.weight(1.6f),
                     )
                     CieloActionPill(
                         label = "Redo",
@@ -1319,7 +1321,7 @@ private fun CieloThreadReplyFooter(
                         tokens = tokens,
                         compact = true,
                         onClick = onStartVoice,
-                        modifier = Modifier.weight(0.78f),
+                        modifier = Modifier.weight(0.75f),
                     )
                     CieloActionPill(
                         label = "Cancel",
@@ -1329,7 +1331,7 @@ private fun CieloThreadReplyFooter(
                         tokens = tokens,
                         compact = true,
                         onClick = onCancelVoice,
-                        modifier = Modifier.weight(0.82f),
+                        modifier = Modifier.weight(0.88f),
                     )
                 }
             }

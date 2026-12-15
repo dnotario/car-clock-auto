@@ -98,37 +98,39 @@ internal object CieloShape {
 }
 
 /**
- * Automotive touch-target guardrails aligned with Android Auto (`56dp` standard / `62dp+` hero)
- * and Apple CarPlay (`44pt+` at automotive viewing scale) for reliable no-look tapping on bumpy roads.
+ * Automotive touch-target guardrails benchmarked to Google Design for Driving
+ * (`76×76dp` primary / `64dp` standard) and Apple CarPlay (`44pt @2x = 88px`, `36pt @2x = 72px`)
+ * for effortless no-look tapping on bumpy roads.
  */
 internal object CieloTouch {
-    val CompactTarget = 52.dp
-    val StandardTarget = 56.dp
-    val PrimaryTarget = 62.dp
-    val MinSpacing = 10.dp
+    val CompactTarget = 56.dp
+    val StandardTarget = 64.dp
+    val PrimaryTarget = 74.dp
+    val MinSpacing = 12.dp
 }
 
 /**
- * Automotive typography scale benchmarked to Android Auto Car App Library & Apple CarPlay HIG
- * at arm's-length viewing distance (60–80cm):
- * - Zero sub-14sp readable prose or metadata anywhere in Cielo
- * - Crisp 3-tier hierarchy (Hero / Title / Body) plus car-legible Action, Label, and Meta tokens
+ * True automotive typography scale benchmarked directly to:
+ * - **Google Design for Driving (Android Auto / AAOS, 160dpi baseline where 1dp = 1px):**
+ *   `32sp` primary text (decision-making titles/headers), `24sp` secondary text, `18sp` floor.
+ * - **Apple CarPlay (`1280×720 @2x` = `640×360pt` logical canvas):**
+ *   `17pt @2x = 34px` titles/body, `15pt @2x = 30px` subheadline/CTA, `12pt @2x = 24px` captions.
  */
 internal object CieloType {
-    val Hero = 23.sp
-    val HeroCompact = 18.sp
-    val Title = 20.sp
-    val BannerTitle = 19.sp
-    val TitleCompact = 17.sp
-    val BodyLarge = 18.sp
-    val Body = 17.sp
-    val BodyCompact = 15.sp
-    val Action = 16.sp
-    val ActionCompact = 14.sp
-    val Label = 15.sp
-    val LabelCompact = 14.sp
-    val Meta = 14.sp
-    val RailBadge = 12.sp
+    val Hero = 32.sp
+    val HeroCompact = 24.sp
+    val Title = 27.sp
+    val BannerTitle = 25.sp
+    val TitleCompact = 21.sp
+    val BodyLarge = 24.sp
+    val Body = 22.sp
+    val BodyCompact = 19.sp
+    val Action = 21.sp
+    val ActionCompact = 18.sp
+    val Label = 19.sp
+    val LabelCompact = 17.sp
+    val Meta = 17.sp
+    val RailBadge = 14.sp
 }
 
 internal object CieloMotion {
@@ -448,15 +450,15 @@ internal fun computeCieloMapInsets(
     headsUpVisible: Boolean,
     voiceBarVisible: Boolean,
 ): CarNavHub.MapSafeInsets {
-    val top = if (headsUpVisible) 94 else 0
+    val top = if (headsUpVisible) 108 else 0
     return if (isWideLayout) {
         val left = railWidthDp + 18
         val right = when {
             openWindow != CieloOverlayWindow.NONE -> windowWidthDp + 18
             deckVisible -> deckWidthDp + 18
-            else -> 56 // Space for the collapsed edge peek pill
+            else -> 64 // Space for the collapsed edge peek pill
         }
-        val bottom = if (voiceBarVisible) 88 else 0
+        val bottom = if (voiceBarVisible) 104 else 0
         CarNavHub.MapSafeInsets(topDp = top, rightDp = right, bottomDp = bottom, leftDp = left)
     } else {
         val baseBottom = dockHeightDp + 18
