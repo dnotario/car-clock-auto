@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
@@ -88,6 +89,15 @@
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:theme="@style/Theme.CarClockAuto" />
 
+        <!-- Lightweight translucent prompt to authorize MediaProjection car speaker audio capture in 1 tap. -->
+        <activity
+            android:name=".audio.AudioCapturePromptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <!-- Receives USB_ACCESSORY_ATTACHED when a car head unit switches the phone to AOA mode. -->
         <activity
             android:name=".transport.UsbAccessoryActivity"
@@ -107,7 +117,7 @@
         <service
             android:name=".service.ProjectionService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|mediaProjection" />
+            android:foregroundServiceType="connectedDevice|mediaProjection|location" />
 
         <!-- Optional notification listener enabling MediaSessionManager active-session controls on the car screen. -->
         <service

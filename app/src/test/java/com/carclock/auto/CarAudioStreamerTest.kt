@@ -732,6 +732,82 @@ class CarAudioStreamerTest {
         )
     }
 
+    @Test
+    fun playbackCaptureUsagesStrictlyMatchAndroidPolicy() {
+        val usages = com.carclock.auto.audio.PlaybackCapturePcmSource.ALLOWED_CAPTURE_USAGES.toSet()
+        assertEquals(
+            setOf(
+                android.media.AudioAttributes.USAGE_MEDIA,
+                android.media.AudioAttributes.USAGE_GAME,
+                android.media.AudioAttributes.USAGE_UNKNOWN,
+            ),
+            usages,
+        )
+    }
+
+    @Test
+    fun streamerDoesNotReportAudibleBeforeCarFocusIsGranted() {
+        val chunkSize = CarAudioStreamer.chunkBytes(48_000, 2)
+        val queue = LinkedBlockingQueue<ByteArray>()
+        val audibleEvents = CopyOnWriteArrayList<Boolean>()
+        val focus = CarAudioFocus(
+            sendRequest = { _, _ -> /* Never grant focus */ },
+            scheduler = object : CarAudioFocus.Scheduler {
+                override fun postDelayed(delayMs: Long, task: Runnable) {}
+                override fun cancel(task: Runnable) {}
+            },
+            clockMs = System::currentTimeMillis,
+        )
+        val sink = object : CarAudioSink {
+            override val sampleRate = 48_000
+            override val channelCount = 2
+            @Volatile override var started = false
+            override val hasRoom = true
+            override fun startPlayback() {
+                started = true
+            }
+
+            override fun stopPlayback() {
+                started = false
+            }
+
+            override fun sendPcm(buf: ByteArray, offset: Int, length: Int, timestampUs: Long) = true
+        }
+        val source = object : PcmSource {
+            override fun start() = true
+            override fun read(buf: ByteArray, offset: Int, length: Int): Int {
+                val next = queue.poll(15, TimeUnit.MILLISECONDS) ?: return 0
+                val n = minOf(length, next.size)
+                System.arraycopy(next, 0, buf, offset, n)
+                return n
+            }
+
+            override fun release() {}
+        }
+
+        val streamer = CarAudioStreamer(
+            source = source,
+            sink = sink,
+            focus = focus,
+            silenceMs = 2_000L,
+            onAudibleChanged = { audibleEvents += it },
+            clockMs = System::currentTimeMillis,
+            clockNanos = System::nanoTime,
+            setThreadPriority = {},
+        )
+        try {
+            streamer.start()
+            val tone = generateToneChunk(48_000, 2, chunkSize)
+            repeat(8) { queue.add(tone) }
+            Thread.sleep(100)
+            assertFalse("Phone speaker must NOT be muted before car grants audio focus", audibleEvents.contains(true))
+            assertFalse("Sink must NOT start without car audio focus", sink.started)
+        } finally {
+            streamer.stop()
+            focus.close()
+        }
+    }
+
     private fun generateToneChunk(rate: Int, channels: Int, bytes: Int): ByteArray {
         val out = ByteArray(bytes)
         val frames = bytes / (2 * channels)

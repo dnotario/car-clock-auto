@@ -71,6 +71,10 @@ object CarNavHub {
     private val _navReloadToken = MutableStateFlow(0L)
     val navReloadToken: StateFlow<Long> = _navReloadToken.asStateFlow()
 
+    /** Incremented when the user taps Recenter GPS in Cielo Settings. */
+    private val _recenterGpsToken = MutableStateFlow(0L)
+    val recenterGpsToken: StateFlow<Long> = _recenterGpsToken.asStateFlow()
+
     fun initPrefs(context: Context) {
         if (!prefsLoaded.compareAndSet(false, true)) return
         val saved = context.applicationContext
@@ -110,11 +114,18 @@ object CarNavHub {
         _navReloadToken.value = seq.getAndIncrement()
     }
 
-    fun updateGpsFix(fix: CarGpsFix) {
-        _gpsFix.value = fix
+    fun requestRecenterGps() {
+        _recenterGpsToken.value = seq.getAndIncrement()
     }
 
-    /** Queues a free-text destination search from the phone keyboard and focuses the car Nav tab. */
+    fun updateGpsFix(fix: CarGpsFix) {
+        val current = _gpsFix.value
+        if (CarLocationProvider.shouldAcceptFix(current, fix)) {
+            _gpsFix.value = fix
+        }
+    }
+
+    /** Queues a free-text destination search from the phone keyboard and focuses the car Nav view. */
     fun sendSearchDestination(query: String, autoPreview: Boolean = true): Boolean {
         val cleaned = query.trim()
         if (cleaned.isEmpty()) return false
@@ -128,7 +139,7 @@ object CarNavHub {
         return true
     }
 
-    /** Queues explicit WGS84 coordinates and focuses the car Nav tab. */
+    /** Queues explicit WGS84 coordinates and focuses the car Nav view. */
     fun sendCoordinates(lat: Double, lon: Double, label: String = "Destination"): Boolean {
         if (!lat.isFinite() || !lon.isFinite()) return false
         val id = seq.getAndIncrement()
@@ -160,6 +171,7 @@ object CarNavHub {
         _openNavTabToken.value = 0L
         _navSourceUrl.value = null
         _navReloadToken.value = 0L
+        _recenterGpsToken.value = 0L
     }
 
     /** Formats a safe JavaScript snippet invoking `window.NavBridge.search` or `setDestination`. */
