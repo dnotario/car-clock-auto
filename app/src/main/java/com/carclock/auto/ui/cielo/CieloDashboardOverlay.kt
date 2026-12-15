@@ -1332,12 +1332,20 @@ private fun CieloRailClockCluster(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val baseClockSize = if (compact) 18.sp else 21.sp
+        val clockBudget = if (compact) 64.dp else 72.dp
+        val clockFontSize = when {
+            rememberCieloTextFits(timeText, baseClockSize, FontWeight.ExtraBold, availableWidthDp = clockBudget) -> baseClockSize
+            rememberCieloTextFits(timeText, 16.sp, FontWeight.ExtraBold, availableWidthDp = clockBudget) -> 16.sp
+            else -> 13.5.sp
+        }
         Text(
             text = timeText,
             color = tokens.textPrimary,
             maxLines = 1,
+            softWrap = false,
             style = TextStyle(
-                fontSize = if (compact) 18.sp else 21.sp,
+                fontSize = clockFontSize,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.4).sp,
                 fontFeatureSettings = "tnum",
@@ -1356,6 +1364,8 @@ private fun CieloRailClockCluster(
             Text(
                 text = if (gpsLocked) "GPS" else "SIM",
                 color = tokens.textMuted,
+                maxLines = 1,
+                softWrap = false,
                 style = TextStyle(
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -1449,7 +1459,15 @@ private fun CieloRailButton(
             )
         }
 
-        if (isVoiceAction && !selected) {
+        val voiceBadgeSize = if (compact) 11.5.sp else CieloType.RailBadge
+        val showVoiceBadgeText = isVoiceAction && !selected && rememberCieloTextFits(
+            text = voiceBadgeLabel,
+            fontSize = voiceBadgeSize,
+            fontWeight = FontWeight.ExtraBold,
+            availableWidthDp = (btnSize - 12.dp).coerceAtLeast(0.dp),
+        )
+
+        if (showVoiceBadgeText) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -1458,14 +1476,16 @@ private fun CieloRailButton(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = iconTint,
-                    modifier = Modifier.size(if (compact) 22.dp else 28.dp),
+                    modifier = Modifier.size(if (compact) 21.dp else 26.dp),
                 )
                 Text(
                     text = voiceBadgeLabel,
                     color = tokens.primary,
-                    fontSize = if (compact) 12.sp else CieloType.RailBadge,
+                    fontSize = voiceBadgeSize,
                     fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 14.sp,
+                    lineHeight = if (compact) 12.sp else 14.sp,
+                    maxLines = 1,
+                    softWrap = false,
                 )
             }
         } else {

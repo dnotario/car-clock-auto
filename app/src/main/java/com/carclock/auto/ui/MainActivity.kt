@@ -775,9 +775,10 @@ private fun CompanionScreen(
                             CarNavHub.setNavSourceUrl(context, null)
                             navStatusMessage = "Using bundled APK Drive3D assets"
                         },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Bundled", fontSize = 12.sp)
+                        Text("Bundled", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     OutlinedButton(
@@ -785,9 +786,10 @@ private fun CompanionScreen(
                             CarNavHub.setNavSourceUrl(context, null)
                             navStatusMessage = "Switched to bundled APK Drive3D assets"
                         },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Bundled", fontSize = 12.sp)
+                        Text("Bundled", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (isPages) {
@@ -796,9 +798,10 @@ private fun CompanionScreen(
                             CarNavHub.setNavSourceUrl(context, CarNavAssets.LIVE_PAGES_URL)
                             navStatusMessage = "Reloading GitHub Pages Drive3D"
                         },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("GH Pages", fontSize = 12.sp)
+                        Text("GH Pages", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     OutlinedButton(
@@ -806,9 +809,10 @@ private fun CompanionScreen(
                             CarNavHub.setNavSourceUrl(context, CarNavAssets.LIVE_PAGES_URL)
                             navStatusMessage = "Switched to live GitHub Pages Drive3D"
                         },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("GH Pages", fontSize = 12.sp)
+                        Text("GH Pages", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 if (isLocal) {
@@ -817,9 +821,10 @@ private fun CompanionScreen(
                             CarNavHub.setNavSourceUrl(context, CarNavAssets.LOCAL_DEV_URL)
                             navStatusMessage = "Reloading local Vite dev server"
                         },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Vite Dev", fontSize = 12.sp)
+                        Text("Vite Dev", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     OutlinedButton(
@@ -827,9 +832,10 @@ private fun CompanionScreen(
                             CarNavHub.setNavSourceUrl(context, CarNavAssets.LOCAL_DEV_URL)
                             navStatusMessage = "Switched to local Vite (run: adb reverse tcp:5173 tcp:5173)"
                         },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Vite Dev", fontSize = 12.sp)
+                        Text("Vite Dev", fontSize = 12.sp, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

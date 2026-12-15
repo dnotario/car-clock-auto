@@ -491,4 +491,56 @@ class CieloSwipeGestureTest {
         assertEquals("Play/Pause must NOT shift vertically at 1.3x font scale", initialPauseTop.value, updatedPauseTop.value, 0.5f)
         assertEquals("Scrubber must NOT shift vertically at 1.3x font scale", initialScrubberTop.value, updatedScrubberTop.value, 0.5f)
     }
+
+    @Test
+    fun changingMessagePreviewLengthCausesZeroVerticalShiftOnMessagesCard() {
+        val tokens = cieloTokens(nightMode = true)
+        val shortThread = sampleThread().copy(
+            messages = listOf(MessageLine("Maya Lin", "Ok", System.currentTimeMillis(), false)),
+        )
+        val longThread = sampleThread().copy(
+            messages = listOf(
+                MessageLine(
+                    "Maya Lin",
+                    "Hey! Just pulled into the parking structure on Kearny St — level 2 near the elevator is wide open, take your time!",
+                    System.currentTimeMillis(),
+                    false,
+                ),
+            ),
+        )
+        val activeThread = mutableStateOf(shortThread)
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    com.carclock.auto.ui.CieloMessagesCard(
+                        threads = listOf(activeThread.value),
+                        speakingThreadKey = null,
+                        listenerEnabled = true,
+                        speechStatus = GeminiNanoSpeechEngine.EngineStatus(),
+                        tokens = tokens,
+                        compact = false,
+                        fillHeight = false,
+                        onToggleReadThread = {},
+                        onVoiceReplyThread = {},
+                        onQuickReply = { _, _ -> },
+                        onMarkRead = {},
+                        onOpenMessagingWindow = {},
+                        modifier = Modifier.width(420.dp),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        val initialListenTop = composeRule.onNodeWithContentDescription("Listen").getUnclippedBoundsInRoot().top
+        val initialReplyTop = composeRule.onNodeWithContentDescription("Reply").getUnclippedBoundsInRoot().top
+
+        activeThread.value = longThread
+        composeRule.waitForIdle()
+        val updatedListenTop = composeRule.onNodeWithContentDescription("Listen").getUnclippedBoundsInRoot().top
+        val updatedReplyTop = composeRule.onNodeWithContentDescription("Reply").getUnclippedBoundsInRoot().top
+
+        assertEquals("Listen button must NOT shift vertically on message preview change", initialListenTop.value, updatedListenTop.value, 0.5f)
+        assertEquals("Reply button must NOT shift vertically on message preview change", initialReplyTop.value, updatedReplyTop.value, 0.5f)
+    }
 }

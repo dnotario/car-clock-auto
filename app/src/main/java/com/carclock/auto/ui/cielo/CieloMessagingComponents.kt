@@ -553,10 +553,11 @@ internal fun CieloMessagesCard(
             if (latestThread.canReply) {
                 BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                     val chipTextBudget = ((maxWidth - 56.dp - 16.dp) / 2f - 20.dp).coerceAtLeast(0.dp)
-                    val omwNormalFits = rememberCieloTextFits("On my way", 15.5.sp, availableWidthDp = chipTextBudget)
-                    val omwSmallFits = !omwNormalFits && rememberCieloTextFits("On my way", 13.5.sp, availableWidthDp = chipTextBudget)
-                    val chipFontSize = if (omwNormalFits) 15.5.sp else 13.5.sp
-                    val omwLabel = if (omwNormalFits || omwSmallFits) "On my way" else "OMW"
+                    val bothNormalFit = rememberCieloTextFits("On my way", 15.5.sp, availableWidthDp = chipTextBudget) &&
+                        rememberCieloTextFits("5 min", 15.5.sp, availableWidthDp = chipTextBudget)
+                    val omwSmallFits = !bothNormalFit && rememberCieloTextFits("On my way", 13.5.sp, availableWidthDp = chipTextBudget)
+                    val chipFontSize = if (bothNormalFit) 15.5.sp else 13.5.sp
+                    val omwLabel = if (bothNormalFit || omwSmallFits) "On my way" else "OMW"
                     val quickChips = listOf(
                         "👍" to "👍",
                         omwLabel to "On my way!",
@@ -571,7 +572,7 @@ internal fun CieloMessagesCard(
                             Box(
                                 modifier = Modifier
                                     .then(if (idx == 0) Modifier.width(56.dp) else Modifier.weight(1f))
-                                    .defaultMinSize(minHeight = 44.dp)
+                                    .defaultMinSize(minHeight = if (compact) 46.dp else 48.dp)
                                     .clip(CircleShape)
                                     .background(tokens.tonalContainer.copy(alpha = if (tokens.isDark) 0.92f else 0.96f))
                                     .border(
