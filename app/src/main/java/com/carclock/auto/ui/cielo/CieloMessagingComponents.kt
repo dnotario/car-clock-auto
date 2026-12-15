@@ -326,6 +326,7 @@ internal fun CieloMessagesCard(
     fillHeight: Boolean = false,
     onToggleReadThread: (ConversationThread) -> Unit,
     onVoiceReplyThread: (ConversationThread) -> Unit,
+    onQuickReply: (ConversationThread, String) -> Unit = { _, _ -> },
     onMarkRead: (ConversationThread) -> Unit,
     onOpenMessagingWindow: (ConversationThread?) -> Unit,
     modifier: Modifier = Modifier,
@@ -350,52 +351,90 @@ internal fun CieloMessagesCard(
                 cornerRadiusDp = 26,
                 elevation = 18.dp,
             )
-            .padding(if (compact) 12.dp else 16.dp),
+            .padding(if (compact) 12.dp else 14.dp),
         verticalArrangement = if (fillHeight) {
             Arrangement.SpaceBetween
         } else {
-            Arrangement.spacedBy(if (compact) 10.dp else 12.dp)
+            Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
         },
     ) {
-        // Header row: Messages badge + car-safe expand inbox trigger
+        // Header row: Messages count pill + vivid WhatsApp/SMS channel badge + expand inbox button
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Row(
-                modifier = Modifier
-                    .defaultMinSize(minHeight = CieloTouch.CompactTarget)
-                    .clip(CircleShape)
-                    .background(tokens.tonalContainer)
-                    .cieloTactileClickable { onOpenMessagingWindow(null) }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f, fill = false),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(
-                    imageVector = CarIcons.Chat,
-                    contentDescription = null,
-                    tint = tokens.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = if (threads.isEmpty()) "Messages" else "Messages • ${threads.size}",
-                    color = tokens.textPrimary,
-                    style = TextStyle(
-                        fontSize = if (compact) CieloType.LabelCompact else CieloType.Action,
-                        fontWeight = FontWeight.Bold,
-                        fontFeatureSettings = "tnum",
-                    ),
-                    maxLines = 1,
-                )
+                Row(
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = if (compact) 46.dp else 50.dp)
+                        .clip(CircleShape)
+                        .background(tokens.tonalContainer)
+                        .cieloTactileClickable { onOpenMessagingWindow(null) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Icon(
+                        imageVector = CarIcons.Chat,
+                        contentDescription = null,
+                        tint = tokens.primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Text(
+                        text = if (threads.isEmpty()) "Messages" else "Messages • ${threads.size}",
+                        color = tokens.textPrimary,
+                        style = TextStyle(
+                            fontSize = if (compact) CieloType.LabelCompact else CieloType.ActionCompact,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        maxLines = 1,
+                    )
+                }
+
+                if (latestThread != null) {
+                    val channelAccent = channelAccentForMode(latestThread.channel, tokens)
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(channelAccent.copy(alpha = if (tokens.isDark) 0.22f else 0.14f))
+                            .border(
+                                1.dp,
+                                channelAccent.copy(alpha = if (tokens.isDark) 0.45f else 0.36f),
+                                CircleShape,
+                            )
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(channelAccent),
+                        )
+                        Text(
+                            text = latestThread.channel.label,
+                            color = channelAccent,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
 
             Box(
                 modifier = Modifier
-                    .size(CieloTouch.CompactTarget)
+                    .size(if (compact) 46.dp else 50.dp)
                     .clip(CircleShape)
                     .background(tokens.tonalContainer)
+                    .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
                     .cieloTactileClickable { onOpenMessagingWindow(latestThread) },
                 contentAlignment = Alignment.Center,
             ) {
@@ -424,7 +463,7 @@ internal fun CieloMessagesCard(
                 CieloContactAvatar(
                     title = latestThread.title,
                     channelAccent = accent,
-                    sizeDp = if (compact) 50 else 58,
+                    sizeDp = if (compact) 48 else 56,
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -466,7 +505,7 @@ internal fun CieloMessagesCard(
                             text = "$prefix${latestMsg.text}",
                             color = tokens.textSecondary,
                             fontSize = if (compact) CieloType.BodyCompact else CieloType.Action,
-                            lineHeight = if (compact) 23.sp else 26.sp,
+                            lineHeight = if (compact) 22.sp else 25.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -475,26 +514,96 @@ internal fun CieloMessagesCard(
                 }
             }
 
-            // Hands-free car-safe action row: 56dp Listen/Stop + Voice Reply
+            // 1-Tap CarPlay Tapback + Android Auto Smart Quick Reply Strip (zero typing!)
+            if (latestThread.canReply) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val quickChips = listOf(
+                        "👍" to "👍",
+                        "On my way" to "On my way!",
+                        "5 min" to "Be there in 5 min",
+                    )
+                    quickChips.forEachIndexed { idx, (label, payload) ->
+                        Box(
+                            modifier = Modifier
+                                .then(if (idx == 0) Modifier.width(56.dp) else Modifier.weight(1f))
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(CircleShape)
+                                .background(tokens.tonalContainer.copy(alpha = if (tokens.isDark) 0.92f else 0.96f))
+                                .border(
+                                    1.dp,
+                                    tokens.glassRim.copy(alpha = if (tokens.isDark) 0.22f else 0.65f),
+                                    CircleShape,
+                                )
+                                .cieloTactileClickable { onQuickReply(latestThread, payload) }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = label,
+                                color = tokens.textPrimary,
+                                fontSize = if (idx == 0) 19.sp else 15.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Hands-free car-safe action row: 56dp Listen/Stop (with live TTS waveform) + Voice Reply
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                CieloActionPill(
-                    label = if (isSpeakingThis) "Stop" else "Listen",
-                    icon = if (isSpeakingThis) CarIcons.Close else CarIcons.VolumeUp,
-                    filled = isSpeakingThis,
-                    accentColor = if (isSpeakingThis) tokens.primaryContainer else tokens.primary,
-                    tokens = if (isSpeakingThis) {
-                        tokens.copy(onPrimary = tokens.onPrimaryContainer)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(
+                            minHeight = if (compact) CieloTouch.CompactTarget else CieloTouch.StandardTarget,
+                        )
+                        .clip(CircleShape)
+                        .background(if (isSpeakingThis) tokens.primaryContainer else tokens.tonalContainer)
+                        .border(
+                            1.dp,
+                            if (isSpeakingThis) {
+                                tokens.primary.copy(alpha = 0.45f)
+                            } else {
+                                tokens.glassRim.copy(alpha = if (tokens.isDark) 0.20f else 0.58f)
+                            },
+                            CircleShape,
+                        )
+                        .cieloTactileClickable { onToggleReadThread(latestThread) }
+                        .padding(horizontal = if (compact) 14.dp else 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                ) {
+                    if (isSpeakingThis) {
+                        CieloPlayingEqualizer(color = tokens.onPrimaryContainer)
                     } else {
-                        tokens
-                    },
-                    compact = compact,
-                    onClick = { onToggleReadThread(latestThread) },
-                    modifier = Modifier.weight(1f),
-                )
+                        Icon(
+                            imageVector = CarIcons.VolumeUp,
+                            contentDescription = null,
+                            tint = tokens.textPrimary,
+                            modifier = Modifier.size(if (compact) 22.dp else 25.dp),
+                        )
+                    }
+                    Text(
+                        text = if (isSpeakingThis) "Stop" else "Listen",
+                        color = if (isSpeakingThis) tokens.onPrimaryContainer else tokens.textPrimary,
+                        fontSize = if (compact) CieloType.ActionCompact else CieloType.Action,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+
                 if (latestThread.canReply) {
                     CieloActionPill(
                         label = "Reply",
@@ -518,21 +627,6 @@ internal fun CieloMessagesCard(
                         modifier = Modifier.weight(1f),
                     )
                 }
-            }
-
-            if (threads.size > 1) {
-                Text(
-                    text = "+${threads.size - 1} more unread • Open inbox",
-                    color = tokens.primary,
-                    fontSize = CieloType.Label,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .cieloTactileClickable { onOpenMessagingWindow(null) }
-                        .padding(vertical = 3.dp),
-                )
             }
         } else {
             // Expressive empty state

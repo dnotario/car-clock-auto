@@ -15,6 +15,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -60,6 +61,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -120,7 +125,8 @@ internal fun CieloMediaCard(
     )
 
     val cardShape = RoundedCornerShape(CieloShape.CardRadius)
-    val glowAlpha = if (tokens.isDark) 0.24f else 0.13f
+    val glowAlpha = if (tokens.isDark) 0.34f else 0.18f
+    val secondaryGlowAlpha = if (tokens.isDark) 0.16f else 0.09f
 
     Column(
         modifier = modifier
@@ -134,18 +140,27 @@ internal fun CieloMediaCard(
                 elevation = 18.dp,
             )
             .drawBehind {
-                // Expressive radial artwork glow refracting behind the album art
+                // Dual-lobe expressive ambient artwork refraction across the frosted glass
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(primaryColor.copy(alpha = glowAlpha), Color.Transparent),
                         center = Offset(size.width * 0.22f, size.height * 0.42f),
-                        radius = size.maxDimension * 0.72f,
+                        radius = size.maxDimension * 0.78f,
                     ),
-                    radius = size.maxDimension * 0.72f,
+                    radius = size.maxDimension * 0.78f,
                     center = Offset(size.width * 0.22f, size.height * 0.42f),
                 )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(tokens.primaryContainer.copy(alpha = secondaryGlowAlpha), Color.Transparent),
+                        center = Offset(size.width * 0.86f, size.height * 0.24f),
+                        radius = size.maxDimension * 0.56f,
+                    ),
+                    radius = size.maxDimension * 0.56f,
+                    center = Offset(size.width * 0.86f, size.height * 0.24f),
+                )
             }
-            .padding(if (compact) 12.dp else 16.dp),
+            .padding(if (compact) 12.dp else 14.dp),
         verticalArrangement = if (fillHeight) {
             Arrangement.SpaceBetween
         } else {
@@ -175,13 +190,14 @@ internal fun CieloMediaCard(
             Row(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .defaultMinSize(minHeight = CieloTouch.CompactTarget)
+                    .defaultMinSize(minHeight = if (compact) 46.dp else 50.dp)
                     .clip(CircleShape)
                     .background(tokens.tonalContainer)
+                    .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
                     .cieloTactileClickable {
                         if (activeSessions.size > 1) onCycleSession(+1) else onOpenMediaWindow()
                     }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 15.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -198,7 +214,7 @@ internal fun CieloMediaCard(
                 Text(
                     text = nowPlaying?.appLabel ?: "Media",
                     color = tokens.textPrimary,
-                    fontSize = if (compact) CieloType.LabelCompact else CieloType.Action,
+                    fontSize = if (compact) CieloType.LabelCompact else CieloType.ActionCompact,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -222,9 +238,10 @@ internal fun CieloMediaCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(CieloTouch.CompactTarget)
+                        .size(if (compact) 46.dp else 50.dp)
                         .clip(CircleShape)
                         .background(tokens.tonalContainer)
+                        .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
                         .cieloTactileClickable(onClick = onOpenMediaWindow),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -238,9 +255,10 @@ internal fun CieloMediaCard(
                 if (onCollapseColumn != null) {
                     Box(
                         modifier = Modifier
-                            .size(CieloTouch.CompactTarget)
+                            .size(if (compact) 46.dp else 50.dp)
                             .clip(CircleShape)
                             .background(tokens.tonalContainer)
+                            .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
                             .cieloTactileClickable(onClick = onCollapseColumn),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -256,7 +274,7 @@ internal fun CieloMediaCard(
         }
 
         if (nowPlaying != null) {
-            // Animated Track Hero (generous 80dp artwork in full-height column mode)
+            // Animated Track Hero (vivid 96dp framed album art in full-height column mode)
             AnimatedContent(
                 targetState = "${nowPlaying.packageName}:${nowPlaying.title}:${nowPlaying.artist}",
                 transitionSpec = {
@@ -282,9 +300,9 @@ internal fun CieloMediaCard(
                     CieloArtworkThumb(
                         snapshot = nowPlaying,
                         sizeDp = when {
-                            compact -> 60
-                            fillHeight -> 88
-                            else -> 72
+                            compact -> 64
+                            fillHeight -> 96
+                            else -> 76
                         },
                         tokens = tokens,
                         primaryColor = primaryColor,
@@ -1070,6 +1088,7 @@ private fun CieloArtworkThumb(
 ) {
     val art = snapshot.artwork
     val shape = RoundedCornerShape(CieloShape.ArtRadius)
+    val rimColor = Color.White.copy(alpha = if (tokens.isDark) 0.30f else 0.78f)
     if (art != null) {
         Image(
             bitmap = art,
@@ -1077,17 +1096,23 @@ private fun CieloArtworkThumb(
             contentScale = ContentScale.Crop,
             modifier = Modifier
                 .size(sizeDp.dp)
-                .shadow(6.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
+                .shadow(
+                    elevation = 10.dp,
+                    shape = shape,
+                    ambientColor = primaryColor.copy(alpha = 0.45f),
+                    spotColor = tokens.shadowAmbient,
+                )
                 .clip(shape)
-                .border(1.dp, tokens.glassRim.copy(alpha = 0.45f), shape),
+                .border(1.5.dp, rimColor, shape),
         )
     } else {
         Box(
             modifier = Modifier
                 .size(sizeDp.dp)
+                .shadow(8.dp, shape, ambientColor = primaryColor.copy(alpha = 0.35f), spotColor = tokens.shadowAmbient)
                 .clip(shape)
                 .background(tokens.primaryContainer)
-                .border(1.dp, primaryColor.copy(alpha = 0.35f), shape),
+                .border(1.5.dp, primaryColor.copy(alpha = 0.42f), shape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
@@ -1100,6 +1125,12 @@ private fun CieloArtworkThumb(
     }
 }
 
+/**
+ * Signature Material 3 Expressive animated wavy playback scrubber:
+ * - Organic undulating sine wave along the elapsed segment when playing
+ * - Smoothly flattens to a crisp rounded line when paused
+ * - Glowing playhead thumb with specular rim for instant arm's-length glanceability
+ */
 @Composable
 private fun CieloPlaybackProgressBar(
     positionMs: Long,
@@ -1126,21 +1157,95 @@ private fun CieloPlaybackProgressBar(
         animationSpec = CieloMotion.snappySpring(),
         label = "cieloProgressFraction",
     )
+    val waveAmplitude by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = CieloMotion.snappySpring(),
+        label = "cieloWaveAmp",
+    )
+    val infinite = rememberInfiniteTransition(label = "cieloWavePhase")
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "cieloWavePhaseAnim",
+    )
 
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Box(
+    val inactiveColor = tokens.tonalContainer.copy(alpha = if (tokens.isDark) 0.92f else 0.95f)
+    val thumbRim = if (tokens.isDark) Color.White.copy(alpha = 0.90f) else Color.White
+
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(8.dp)
-                .clip(CircleShape)
-                .background(tokens.tonalContainer),
+                .height(22.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .fillMaxWidth(animatedFraction.coerceAtLeast(0.02f))
-                    .clip(CircleShape)
-                    .background(accentColor),
+            val midY = size.height / 2f
+            val strokePx = 4.5.dp.toPx()
+            val thumbRadius = 6.5.dp.toPx()
+            val padX = thumbRadius + 1.dp.toPx()
+            val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
+            val progressX = padX + usableW * animatedFraction.coerceIn(0.02f, 1f)
+
+            // Remaining inactive track
+            drawLine(
+                color = inactiveColor,
+                start = Offset(progressX, midY),
+                end = Offset(size.width - padX, midY),
+                strokeWidth = strokePx,
+                cap = StrokeCap.Round,
+            )
+
+            // Active elapsed segment: animated M3E sine wave when playing, clean line when paused
+            val ampPx = 3.6.dp.toPx() * waveAmplitude
+            val waveLenPx = 22.dp.toPx()
+            val activeLen = (progressX - padX).coerceAtLeast(1f)
+            val path = Path()
+            val stepPx = 3f
+            var dx = 0f
+            var first = true
+            while (dx <= activeLen) {
+                val x = padX + dx
+                // Taper wave softly near the thumb so it meets the playhead cleanly
+                val edgeTaper = ((activeLen - dx) / 14.dp.toPx()).coerceIn(0f, 1f)
+                val y = midY + sin((dx / waveLenPx) * 6.2831855f - wavePhase) * ampPx * edgeTaper
+                if (first) {
+                    path.moveTo(x, y)
+                    first = false
+                } else {
+                    path.lineTo(x, y)
+                }
+                dx += stepPx
+            }
+            path.lineTo(progressX, midY)
+
+            drawPath(
+                path = path,
+                color = accentColor,
+                style = Stroke(
+                    width = strokePx,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+
+            // Glowing playhead thumb
+            drawCircle(
+                color = accentColor.copy(alpha = 0.28f),
+                radius = thumbRadius * 1.55f,
+                center = Offset(progressX, midY),
+            )
+            drawCircle(
+                color = accentColor,
+                radius = thumbRadius,
+                center = Offset(progressX, midY),
+            )
+            drawCircle(
+                color = thumbRim,
+                radius = thumbRadius * 0.46f,
+                center = Offset(progressX, midY),
             )
         }
         Row(
@@ -1202,8 +1307,15 @@ internal fun CieloMorphingPlayPauseButton(
     Box(
         modifier = Modifier
             .size(width = width, height = height)
+            .shadow(
+                elevation = if (isPlaying) 12.dp else 8.dp,
+                shape = shape,
+                ambientColor = accentColor.copy(alpha = 0.55f),
+                spotColor = accentColor.copy(alpha = 0.55f),
+            )
             .clip(shape)
             .background(accentColor)
+            .border(1.2.dp, Color.White.copy(alpha = 0.30f), shape)
             .cieloTactileClickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -1229,7 +1341,12 @@ private fun CieloTransportIconButton(
         modifier = Modifier
             .size(if (compact) CieloTouch.CompactTarget else CieloTouch.StandardTarget)
             .clip(CircleShape)
-            .background(tokens.tonalContainer.copy(alpha = if (enabled) 0.94f else 0.44f))
+            .background(tokens.tonalContainer.copy(alpha = if (enabled) 0.96f else 0.44f))
+            .border(
+                1.2.dp,
+                tokens.glassRim.copy(alpha = if (enabled) (if (tokens.isDark) 0.24f else 0.72f) else 0.12f),
+                CircleShape,
+            )
             .cieloTactileClickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
