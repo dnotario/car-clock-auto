@@ -1027,6 +1027,10 @@ btnOverview.addEventListener('click', toggleOverview);
 
 btnVoice.addEventListener('click', () => {
   nav.voiceEnabled = !nav.voiceEnabled;
+  if (!nav.voiceEnabled) {
+    try { window.AndroidNavSpeech?.stop?.(); } catch {}
+    try { window.speechSynthesis?.cancel?.(); } catch {}
+  }
   voiceIconOff.classList.toggle('hidden', nav.voiceEnabled);
   voiceIconOn.classList.toggle('hidden', !nav.voiceEnabled);
   btnVoice.classList.toggle('active', nav.voiceEnabled);

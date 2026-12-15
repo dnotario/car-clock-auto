@@ -777,28 +777,28 @@ private fun CarPageTab(
 ) {
     Row(
         modifier = Modifier
-            .defaultMinSize(minHeight = if (compact) 36.dp else 42.dp)
+            .defaultMinSize(minHeight = if (compact) 42.dp else 48.dp)
             .clip(CircleShape)
             .background(if (selected) palette.accent.copy(alpha = 0.24f) else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(
-                horizontal = if (compact) 8.dp else 14.dp,
-                vertical = if (compact) 5.dp else 8.dp,
+                horizontal = if (compact) 10.dp else 16.dp,
+                vertical = if (compact) 6.dp else 10.dp,
             ),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(if (compact) 3.dp else 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 7.dp),
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = if (selected) palette.accent else palette.secondaryText,
-            modifier = Modifier.size(if (compact) 14.dp else 17.dp),
+            modifier = Modifier.size(if (compact) 17.dp else 20.dp),
         )
         Text(
             text = label,
             color = if (selected) palette.primaryText else palette.secondaryText,
-            fontSize = if (compact) 12.sp else 14.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = if (compact) 14.sp else 16.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
             maxLines = 1,
             softWrap = false,
         )
@@ -1076,12 +1076,12 @@ private fun StatusBadge(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(if (compact) 16.dp else 18.dp))
+        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(if (compact) 17.dp else 20.dp))
         Text(
             text = label,
             color = textColor,
-            fontSize = if (compact) 12.sp else 14.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontSize = if (compact) 13.sp else 15.sp,
+            fontWeight = FontWeight.Bold,
             maxLines = 1,
             softWrap = false,
         )

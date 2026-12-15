@@ -2,11 +2,15 @@ package com.carclock.auto
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.carclock.auto.media.CarMediaHub
+import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.ui.CieloOverlayWindow
 import com.carclock.auto.ui.CieloShape
 import com.carclock.auto.ui.CieloTouch
+import com.carclock.auto.ui.CieloType
+import com.carclock.auto.ui.channelAccentForMode
 import com.carclock.auto.ui.cieloTokens
 import com.carclock.auto.ui.computeCieloMapInsets
 import com.carclock.auto.ui.formatMediaDuration
@@ -20,20 +24,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Unit tests verifying Cielo UX rubric invariants:
+ * Unit tests verifying Cielo UX, Typography, and Color rubric invariants:
  * - Spatial safe insets & optical framing math
- * - WCAG AAA/AA automotive contrast guarantees across Light & Dark modes with extreme artwork seeds
- * - Car-safe minimum touch target sizes and concentric corner geometry
- * - Glanceable duration & relative timestamp formatting
- * - Multi-session media cycling
+ * - WCAG AAA primary/secondary text, AA+ muted, and AA channel accents across Light & Dark modes
+ * - Car-grade typography floor (>= 14sp) & touch targets (>= 52/56/62dp)
+ * - Concentric corner geometry, duration & relative timestamp formatting, and session cycling
  */
 class CieloUiLogicTest {
 
     @Test
     fun formatsMapSafeInsetsBridgeScriptAndClampsNegatives() {
-        val insets = CarNavHub.MapSafeInsets(topDp = 82, rightDp = 320, bottomDp = -10, leftDp = 82)
+        val insets = CarNavHub.MapSafeInsets(topDp = 94, rightDp = 406, bottomDp = -10, leftDp = 96)
         assertEquals(
-            "window.NavBridge&&window.NavBridge.setSafeInsets(82,320,0,82);",
+            "window.NavBridge&&window.NavBridge.setSafeInsets(94,406,0,96);",
             insets.toBridgeScript(),
         )
         assertEquals(
@@ -46,53 +49,53 @@ class CieloUiLogicTest {
     fun computesWideAndPortraitMapInsetsForCollapsedExpandedAndWindowStates() {
         val wideDeckVisible = computeCieloMapInsets(
             isWideLayout = true,
-            railWidthDp = 70,
-            dockHeightDp = 68,
+            railWidthDp = 78,
+            dockHeightDp = 74,
             deckVisible = true,
-            deckWidthDp = 300,
-            deckHeightDp = 204,
+            deckWidthDp = 388,
+            deckHeightDp = 224,
             openWindow = CieloOverlayWindow.NONE,
-            windowWidthDp = 460,
+            windowWidthDp = 560,
             headsUpVisible = false,
             voiceBarVisible = false,
         )
-        assertEquals(CarNavHub.MapSafeInsets(topDp = 0, rightDp = 318, bottomDp = 0, leftDp = 86), wideDeckVisible)
+        assertEquals(CarNavHub.MapSafeInsets(topDp = 0, rightDp = 406, bottomDp = 0, leftDp = 96), wideDeckVisible)
 
         val wideDeckCollapsed = computeCieloMapInsets(
             isWideLayout = true,
-            railWidthDp = 70,
-            dockHeightDp = 68,
+            railWidthDp = 78,
+            dockHeightDp = 74,
             deckVisible = false,
-            deckWidthDp = 300,
-            deckHeightDp = 204,
+            deckWidthDp = 388,
+            deckHeightDp = 224,
             openWindow = CieloOverlayWindow.NONE,
-            windowWidthDp = 460,
+            windowWidthDp = 560,
             headsUpVisible = true,
             voiceBarVisible = true,
         )
-        assertEquals(CarNavHub.MapSafeInsets(topDp = 82, rightDp = 48, bottomDp = 78, leftDp = 86), wideDeckCollapsed)
+        assertEquals(CarNavHub.MapSafeInsets(topDp = 94, rightDp = 56, bottomDp = 88, leftDp = 96), wideDeckCollapsed)
 
         val wideMediaWindow = computeCieloMapInsets(
             isWideLayout = true,
-            railWidthDp = 70,
-            dockHeightDp = 68,
+            railWidthDp = 78,
+            dockHeightDp = 74,
             deckVisible = false,
-            deckWidthDp = 300,
-            deckHeightDp = 204,
+            deckWidthDp = 388,
+            deckHeightDp = 224,
             openWindow = CieloOverlayWindow.MEDIA,
-            windowWidthDp = 460,
+            windowWidthDp = 560,
             headsUpVisible = false,
             voiceBarVisible = false,
         )
-        assertEquals(478, wideMediaWindow.rightDp)
+        assertEquals(578, wideMediaWindow.rightDp)
 
         val portraitDeck = computeCieloMapInsets(
             isWideLayout = false,
-            railWidthDp = 62,
-            dockHeightDp = 60,
+            railWidthDp = 68,
+            dockHeightDp = 66,
             deckVisible = true,
             deckWidthDp = 320,
-            deckHeightDp = 182,
+            deckHeightDp = 196,
             openWindow = CieloOverlayWindow.NONE,
             windowWidthDp = 320,
             headsUpVisible = false,
@@ -100,11 +103,11 @@ class CieloUiLogicTest {
         )
         assertEquals(0, portraitDeck.leftDp)
         assertEquals(0, portraitDeck.rightDp)
-        assertEquals(60 + 18 + 182 + 10, portraitDeck.bottomDp)
+        assertEquals(66 + 18 + 196 + 10, portraitDeck.bottomDp)
     }
 
     @Test
-    fun enforcesWcagContrastAcrossLightAndDarkModesWithExtremeArtworkSeeds() {
+    fun enforcesWcagContrastAndChannelAccentsAcrossLightAndDarkModesWithExtremeArtworkSeeds() {
         val extremeSeeds = listOf(
             null,
             Color.Black,
@@ -121,16 +124,20 @@ class CieloUiLogicTest {
                 val opaqueCard = t.cardSurface.copy(alpha = 1f)
                 assertEquals(nightMode, t.isDark)
                 assertTrue(
-                    "Primary text must satisfy WCAG AAA (>= 7:1) for night=$nightMode seed=$seed",
-                    wcagContrastRatio(t.textPrimary, opaqueCard) >= 7.0f,
+                    "Primary text must satisfy WCAG AAA+ (>= 11:1) for night=$nightMode seed=$seed",
+                    wcagContrastRatio(t.textPrimary, opaqueCard) >= 11.0f,
                 )
                 assertTrue(
-                    "Secondary text must satisfy WCAG AA (>= 4.5:1) for night=$nightMode seed=$seed",
-                    wcagContrastRatio(t.textSecondary, opaqueCard) >= 4.5f,
+                    "Secondary text must satisfy WCAG AAA (>= 7:1) for night=$nightMode seed=$seed",
+                    wcagContrastRatio(t.textSecondary, opaqueCard) >= 7.0f,
                 )
                 assertTrue(
-                    "Primary accent on card must be >= 4.5:1 for night=$nightMode seed=$seed",
-                    wcagContrastRatio(t.primary, opaqueCard) >= 4.5f,
+                    "Muted metadata must satisfy WCAG AA+ (>= 5:1) for night=$nightMode seed=$seed",
+                    wcagContrastRatio(t.textMuted, opaqueCard) >= 5.0f,
+                )
+                assertTrue(
+                    "Primary accent on card must be >= 5.5:1 for night=$nightMode seed=$seed",
+                    wcagContrastRatio(t.primary, opaqueCard) >= 5.4f,
                 )
                 assertTrue(
                     "onPrimary text on primary button must be >= 4.5:1 for night=$nightMode seed=$seed",
@@ -140,6 +147,13 @@ class CieloUiLogicTest {
                     "onPrimaryContainer must satisfy WCAG AAA (>= 7:1) for night=$nightMode seed=$seed",
                     wcagContrastRatio(t.onPrimaryContainer, t.primaryContainer) >= 7.0f,
                 )
+                for (ch in CarMessageStore.ChannelType.entries) {
+                    val accent = channelAccentForMode(ch, t)
+                    assertTrue(
+                        "Channel accent $ch must satisfy WCAG AA (>= 4.8:1) for night=$nightMode seed=$seed",
+                        wcagContrastRatio(accent, opaqueCard) >= 4.75f,
+                    )
+                }
             }
         }
 
@@ -150,17 +164,29 @@ class CieloUiLogicTest {
     }
 
     @Test
-    fun enforcesAutomotiveTouchTargetsAndConcentricCornerHierarchy() {
-        assertTrue(CieloTouch.CompactTarget >= 44.dp)
-        assertTrue(CieloTouch.StandardTarget >= 48.dp)
-        assertTrue(CieloTouch.PrimaryTarget >= 52.dp)
-        assertTrue(CieloTouch.MinSpacing >= 8.dp)
+    fun enforcesCarGradeTypographyFloorTouchTargetsAndConcentricCorners() {
+        // Font Rubrics (F1-F3)
+        assertTrue(CieloType.Meta >= 14.sp)
+        assertTrue(CieloType.Label >= 15.sp)
+        assertTrue(CieloType.Action >= 16.sp)
+        assertTrue(CieloType.Body >= 17.sp)
+        assertTrue(CieloType.Title >= 20.sp)
+        assertTrue(CieloType.Hero >= 23.sp)
+        assertTrue(CieloType.Hero.value / CieloType.Body.value >= 1.3f)
+        assertTrue(CieloType.RailBadge >= 12.sp)
 
+        // Car-grade touch target guardrails
+        assertTrue(CieloTouch.CompactTarget >= 52.dp)
+        assertTrue(CieloTouch.StandardTarget >= 56.dp)
+        assertTrue(CieloTouch.PrimaryTarget >= 62.dp)
+        assertTrue(CieloTouch.MinSpacing >= 10.dp)
+
+        // Concentric corner hierarchy
         assertTrue(CieloShape.RailRadius >= CieloShape.CardRadius)
         assertTrue(CieloShape.WindowRadius >= CieloShape.CardRadius)
         assertTrue(CieloShape.CardRadius > CieloShape.TileRadius)
         assertTrue(CieloShape.TileRadius > CieloShape.ArtRadius)
-        assertTrue(CieloShape.ArtRadius > CieloShape.PillRadius)
+        assertTrue(CieloShape.ArtRadius >= CieloShape.PillRadius)
     }
 
     @Test

@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -57,6 +58,7 @@ import com.carclock.auto.BuildConfig
 import com.carclock.auto.nav.CarLocationProvider
 import com.carclock.auto.nav.CarNavAssets
 import com.carclock.auto.nav.CarNavHub
+import com.carclock.auto.nav.CarNavPromptSpeaker
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import kotlinx.coroutines.delay
 
@@ -231,6 +233,7 @@ internal fun NavigationPage(
         provider.start()
         onDispose {
             GeminiNanoSpeechEngine.cancelDictation()
+            CarNavPromptSpeaker.stop()
             provider.stop()
             webViewRef?.let { wv ->
                 runCatching {
@@ -389,6 +392,24 @@ internal fun NavigationPage(
                         setSupportMultipleWindows(false)
                         mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
                     }
+
+                    // Expose native Android TTS with AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK for turn-by-turn prompts
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun speak(text: String?) {
+                                if (!text.isNullOrBlank()) {
+                                    CarNavPromptSpeaker.speak(ctx, text)
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun stop() {
+                                CarNavPromptSpeaker.stop()
+                            }
+                        },
+                        "AndroidNavSpeech",
+                    )
 
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(

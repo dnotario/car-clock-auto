@@ -717,7 +717,18 @@ export class NavEngine {
   }
 
   _speak(text) {
-    if (!this.voiceEnabled || !('speechSynthesis' in window)) return;
+    if (!this.voiceEnabled || !text) return;
+    // When running inside CarClock Auto Android WebView, route turn-by-turn prompts through
+    // native Android TTS with AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK so music ducks cleanly without pausing.
+    if (window.AndroidNavSpeech && typeof window.AndroidNavSpeech.speak === 'function') {
+      try {
+        window.AndroidNavSpeech.speak(String(text));
+        return;
+      } catch {
+        // Fall back to browser speechSynthesis
+      }
+    }
+    if (!('speechSynthesis' in window)) return;
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
