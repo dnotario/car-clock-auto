@@ -1874,6 +1874,8 @@ function syncCieloSafeViewport() {
   document.body.dataset.cieloMode = cieloActive ? 'true' : 'false';
   document.body.dataset.cieloCorridor = usableW < 470 ? 'narrow' : 'wide';
   document.body.dataset.cieloPill = usableW >= 660 ? 'single' : 'stacked';
+  // Center the top bar along the usable safe-inset corridor whenever no right-side cards/window are present
+  document.body.dataset.cieloTopAlign = cieloActive && hudInsets.right < 220 ? 'center' : 'start';
   // Hide Drive3D HUD chrome whenever the unobstructed inset box has too little room to house
   // top + bottom navigation controls cleanly (e.g., full-height portrait app overlay).
   document.body.dataset.cieloHudHidden = cieloActive && (usableW < 220 || usableH < 260) ? 'true' : 'false';
