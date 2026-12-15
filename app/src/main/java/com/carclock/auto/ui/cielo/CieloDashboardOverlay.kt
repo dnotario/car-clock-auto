@@ -85,6 +85,9 @@ import com.carclock.auto.messaging.CarMessageStore.ChannelType
 import com.carclock.auto.messaging.CarMessageStore.ConversationThread
 import com.carclock.auto.nav.CarNavHub
 import com.carclock.auto.service.ProjectionService
+import com.carclock.auto.speech.CarVoiceAssistant
+import com.carclock.auto.speech.CarVoiceAssistant.AssistantPhase
+import com.carclock.auto.speech.CarVoiceAssistant.ResultCategory
 import com.carclock.auto.speech.GeminiNanoSpeechEngine
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -143,6 +146,9 @@ internal fun CieloDashboardOverlay(
     val threads by CarMessageStore.conversations.collectAsState()
     val speakingThreadKey by CarMessageSpeaker.speakingThreadKey.collectAsState()
     val speechStatus by GeminiNanoSpeechEngine.status.collectAsState()
+    val assistantPhase by CarVoiceAssistant.phase.collectAsState()
+    val assistantMicLevel by CarVoiceAssistant.micLevel.collectAsState()
+    val externalVoiceToken by CarVoiceAssistant.externalTriggerToken.collectAsState()
     val listenerConnected by CarMediaNotificationListener.connected.collectAsState()
     val serviceState by ProjectionService.state.collectAsState()
     val gpsFix by CarNavHub.gpsFix.collectAsState()
@@ -161,6 +167,7 @@ internal fun CieloDashboardOverlay(
     var spotifyVoicePhase by remember { mutableStateOf<CieloSpotifyVoicePhase>(CieloSpotifyVoicePhase.Idle) }
     var spotifyVoiceMicLevel by remember { mutableFloatStateOf(0f) }
     var msgFeedback by remember { mutableStateOf<Pair<String, Color>?>(null) }
+    var lastHandledExternalVoiceToken by remember { mutableStateOf(externalVoiceToken) }
 
     // Incoming heads-up banner state (fires when a new or updated message arrives)
     var lastSeenMessageSig by remember {
@@ -179,7 +186,20 @@ internal fun CieloDashboardOverlay(
     LaunchedEffect(Unit) {
         CarMediaHub.refresh(context)
         WebAppStore.ensureLoaded(context)
+        CarVoiceAssistant.ensureLoaded(context)
         GeminiNanoSpeechEngine.prepareAsync(context)
+    }
+
+    LaunchedEffect(externalVoiceToken) {
+        if (externalVoiceToken > lastHandledExternalVoiceToken) {
+            lastHandledExternalVoiceToken = externalVoiceToken
+            val focused = if (openWindow == CieloOverlayWindow.MESSAGING) {
+                threads.firstOrNull { it.key == openThreadKey }
+            } else {
+                null
+            }
+            CarVoiceAssistant.toggleListening(context, focusedThread = focused)
+        }
     }
 
     LaunchedEffect(threads) {
@@ -225,6 +245,9 @@ internal fun CieloDashboardOverlay(
                 spotifyVoicePhase is CieloSpotifyVoicePhase.Listening
             ) {
                 GeminiNanoSpeechEngine.cancelDictation()
+            }
+            if (CarVoiceAssistant.phase.value is AssistantPhase.Listening) {
+                CarVoiceAssistant.cancel()
             }
             CarMessageSpeaker.stop()
             onSafeInsetsChanged(CarNavHub.MapSafeInsets.Zero)
@@ -403,13 +426,22 @@ internal fun CieloDashboardOverlay(
         spotifyVoicePhase = CieloSpotifyVoicePhase.Idle
     }
 
+    val assistantActive = assistantPhase !is AssistantPhase.Idle
+    val navVoiceActive = navVoicePhase !is NavVoicePhase.Idle
+    val anyVoiceBarActive = assistantActive || navVoiceActive
+    val replyVoiceActive = voiceReplyPhase is CieloVoiceReplyPhase.Streaming ||
+        voiceReplyPhase is CieloVoiceReplyPhase.Polishing ||
+        spotifyVoicePhase is CieloSpotifyVoicePhase.Listening
+
     // Hardware Back button hierarchy: active voice -> inner folder/thread -> floating window
     BackHandler(
         enabled = openWindow != CieloOverlayWindow.NONE ||
             voiceReplyPhase !is CieloVoiceReplyPhase.Idle ||
-            spotifyVoicePhase !is CieloSpotifyVoicePhase.Idle,
+            spotifyVoicePhase !is CieloSpotifyVoicePhase.Idle ||
+            assistantActive,
     ) {
         when {
+            assistantActive -> CarVoiceAssistant.cancel()
             spotifyVoicePhase !is CieloSpotifyVoicePhase.Idle -> cancelSpotifyVoiceSearch()
             voiceReplyPhase !is CieloVoiceReplyPhase.Idle -> cancelVoiceReply()
             openWindow == CieloOverlayWindow.MEDIA && browserState.app != null -> CarMediaHub.navigateUp()
@@ -417,12 +449,6 @@ internal fun CieloDashboardOverlay(
             else -> openWindow = CieloOverlayWindow.NONE
         }
     }
-
-    val navVoiceActive = navVoicePhase !is NavVoicePhase.Idle
-    val replyVoiceActive = voiceReplyPhase is CieloVoiceReplyPhase.Streaming ||
-        voiceReplyPhase is CieloVoiceReplyPhase.Polishing ||
-        spotifyVoicePhase is CieloSpotifyVoicePhase.Listening
-
     // Determine clear contextual target for the floating rail's Voice action
     val railVoiceReplyTarget = openThread ?: threads.firstOrNull().takeIf {
         it != null && it.canReply && (
@@ -503,7 +529,7 @@ internal fun CieloDashboardOverlay(
             openWindow,
             windowWidthDp,
             headsUpThread != null,
-            navVoiceActive,
+            anyVoiceBarActive,
             maxHeightDp,
         ) {
             displaySafeInsets + computeCieloMapInsets(
@@ -516,7 +542,7 @@ internal fun CieloDashboardOverlay(
                 openWindow = openWindow,
                 windowWidthDp = windowWidthDp,
                 headsUpVisible = headsUpThread != null,
-                voiceBarVisible = navVoiceActive,
+                voiceBarVisible = anyVoiceBarActive,
                 viewportHeightDp = maxHeightDp,
             )
         }
@@ -572,7 +598,7 @@ internal fun CieloDashboardOverlay(
         }
 
         // 2. FLOATING TASKBAR RAIL (Left vertical capsule on wide car displays, bottom dock on portrait)
-        val railVoiceListening = navVoiceActive || replyVoiceActive
+        val railVoiceListening = assistantActive || navVoiceActive || replyVoiceActive
         if (isWideLayout) {
             CieloFloatingRail(
                 vertical = true,
@@ -613,12 +639,8 @@ internal fun CieloDashboardOverlay(
                     }
                 },
                 onVoiceClick = {
-                    val target = railVoiceReplyTarget
-                    if (target != null && target.canReply) {
-                        startVoiceReplyFor(target)
-                    } else {
-                        onTriggerNavVoice()
-                    }
+                    val focused = if (openWindow == CieloOverlayWindow.MESSAGING) openThread else null
+                    CarVoiceAssistant.toggleListening(context, focusedThread = focused)
                 },
                 onSettingsClick = {
                     openWindow = if (openWindow == CieloOverlayWindow.SETTINGS) {
@@ -672,12 +694,8 @@ internal fun CieloDashboardOverlay(
                     }
                 },
                 onVoiceClick = {
-                    val target = railVoiceReplyTarget
-                    if (target != null && target.canReply) {
-                        startVoiceReplyFor(target)
-                    } else {
-                        onTriggerNavVoice()
-                    }
+                    val focused = if (openWindow == CieloOverlayWindow.MESSAGING) openThread else null
+                    CarVoiceAssistant.toggleListening(context, focusedThread = focused)
                 },
                 onSettingsClick = {
                     openWindow = if (openWindow == CieloOverlayWindow.SETTINGS) {
@@ -1009,9 +1027,9 @@ internal fun CieloDashboardOverlay(
             }
         }
 
-        // 5. EDGE-PINNED GEMINI-STYLE VOICE WAVEFORM BAR (for hands-free map voice destination search)
+        // 5. EDGE-PINNED GEMINI-STYLE VOICE ASSISTANT BAR (Navigate, Messages & Music)
         AnimatedVisibility(
-            visible = navVoiceActive,
+            visible = anyVoiceBarActive,
             enter = slideInVertically(
                 initialOffsetY = { it + 24 },
                 animationSpec = CieloMotion.expressiveSpring(),
@@ -1034,14 +1052,26 @@ internal fun CieloDashboardOverlay(
                     )
             },
         ) {
-            CieloEdgeVoiceBar(
-                phase = navVoicePhase,
-                micLevel = navVoiceMicLevel,
-                tokens = tokens,
-                compact = compact,
-                onFinishEarly = onFinishNavVoice,
-                onCancel = onCancelNavVoice,
-            )
+            if (assistantActive) {
+                CieloAssistantVoiceBar(
+                    phase = assistantPhase,
+                    micLevel = assistantMicLevel,
+                    tokens = tokens,
+                    compact = compact,
+                    onFinishEarly = { CarVoiceAssistant.finishListening() },
+                    onConfirmSend = { CarVoiceAssistant.confirmPendingMessage(context) },
+                    onCancel = { CarVoiceAssistant.cancel() },
+                )
+            } else {
+                CieloEdgeVoiceBar(
+                    phase = navVoicePhase,
+                    micLevel = navVoiceMicLevel,
+                    tokens = tokens,
+                    compact = compact,
+                    onFinishEarly = onFinishNavVoice,
+                    onCancel = onCancelNavVoice,
+                )
+            }
         }
     }
     }
@@ -2053,3 +2083,255 @@ internal fun CieloEdgeVoiceBar(
         }
     }
 }
+
+/**
+ * Unified LLM Voice Assistant pill anchored along the Cielo rail edge.
+ * Supports listening waveform, LLM classification status, interactive Send/Cancel confirmation
+ * for voice-composed WhatsApp/SMS messages, and category-styled Navigate / Music / Messaging feedback.
+ */
+@Composable
+internal fun CieloAssistantVoiceBar(
+    phase: AssistantPhase,
+    micLevel: Float,
+    tokens: CieloTokens,
+    compact: Boolean,
+    onFinishEarly: () -> Unit,
+    onConfirmSend: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    val infinite = rememberInfiniteTransition(label = "cieloAssistantWave")
+    val wavePhase by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 6.2831855f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "assistantWavePhase",
+    )
+
+    val accentColor = when (phase) {
+        is AssistantPhase.ConfirmMessage -> if (phase.isWhatsApp) Color(0xFF22C55E) else tokens.primary
+        is AssistantPhase.Completed -> when (phase.category) {
+            ResultCategory.NAVIGATION -> tokens.primary
+            ResultCategory.MUSIC -> tokens.playingGreen
+            ResultCategory.MESSAGING -> Color(0xFF22C55E)
+        }
+        is AssistantPhase.Error -> Color(0xFFF59E0B)
+        else -> Color(0xFF9B72CB)
+    }
+
+    val glowBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFF4285F4),
+            accentColor,
+            Color(0xFF9B72CB),
+            tokens.primary,
+        ),
+    )
+    val shape = RoundedCornerShape(28.dp)
+
+    Row(
+        modifier = Modifier
+            .widthIn(max = 640.dp)
+            .cieloStainedGlass(
+                shape = shape,
+                baseColor = tokens.cardSurfaceElevated,
+                accentColor = accentColor,
+                tokens = tokens,
+                glassId = "voice",
+                cornerRadiusDp = 28,
+                borderWidth = 0.dp,
+                elevation = 18.dp,
+            )
+            .border(1.75.dp, glowBrush, shape)
+            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = if (compact) 8.dp else 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        when (phase) {
+            is AssistantPhase.Listening, is AssistantPhase.Thinking -> {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val baseLevel = if (phase is AssistantPhase.Listening) micLevel.coerceIn(0.2f, 1f) else 0.6f
+                    repeat(4) { i ->
+                        val wave = ((sin(wavePhase + i * 1.1f) + 1f) * 0.5f)
+                        val barHeight = (10f + (24f * baseLevel * (0.45f + 0.55f * wave))).dp
+                        Box(
+                            modifier = Modifier
+                                .width(4.5.dp)
+                                .height(barHeight)
+                                .clip(CircleShape)
+                                .background(if (i % 2 == 0) tokens.primary else Color(0xFF9B72CB)),
+                        )
+                    }
+                }
+            }
+
+            is AssistantPhase.ConfirmMessage -> {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CarIcons.Chat,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            is AssistantPhase.Completed -> {
+                val icon = when (phase.category) {
+                    ResultCategory.NAVIGATION -> CarIcons.Navigation
+                    ResultCategory.MUSIC -> CarIcons.MusicNote
+                    ResultCategory.MESSAGING -> CarIcons.Check
+                }
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            is AssistantPhase.Error -> {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(accentColor.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = CarIcons.Mic,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+
+            AssistantPhase.Idle -> Unit
+        }
+
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val primaryText = when (phase) {
+                is AssistantPhase.Listening -> if (phase.liveText.isNotBlank()) "“${phase.liveText}”" else "Navigate, message, or play music…"
+                is AssistantPhase.Thinking -> "Understanding “${phase.transcript}”…"
+                is AssistantPhase.ConfirmMessage -> "“${phase.messageBody}”"
+                is AssistantPhase.Completed -> phase.title
+                is AssistantPhase.Error -> phase.message
+                AssistantPhase.Idle -> ""
+            }
+            val secondaryText = when (phase) {
+                is AssistantPhase.Listening -> "Voice Assistant • ${phase.sourceLabel} • ${phase.modeLabel}"
+                is AssistantPhase.Thinking -> phase.backendLabel
+                is AssistantPhase.ConfirmMessage -> "Send ${phase.channelLabel} to ${phase.recipientName} • ${phase.recipientDetail}"
+                is AssistantPhase.Completed -> phase.subtitle
+                is AssistantPhase.Error -> phase.detail
+                AssistantPhase.Idle -> ""
+            }
+            Text(
+                text = primaryText,
+                color = tokens.textPrimary,
+                fontSize = if (compact) CieloType.BodyCompact else CieloType.Body,
+                fontWeight = FontWeight.Bold,
+                maxLines = if (phase is AssistantPhase.ConfirmMessage) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (secondaryText.isNotEmpty()) {
+                Text(
+                    text = secondaryText,
+                    color = tokens.textSecondary,
+                    fontSize = CieloType.Meta,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (phase is AssistantPhase.Listening) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 72.dp, minHeight = CieloTouch.CompactTarget)
+                    .clip(CircleShape)
+                    .background(tokens.primary)
+                    .cieloTactileClickable(onClick = onFinishEarly)
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Go",
+                    color = tokens.onPrimary,
+                    fontSize = CieloType.Action,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        if (phase is AssistantPhase.ConfirmMessage) {
+            Row(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 92.dp, minHeight = CieloTouch.CompactTarget)
+                    .clip(CircleShape)
+                    .background(accentColor)
+                    .cieloTactileClickable(onClick = onConfirmSend)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = CarIcons.Send,
+                    contentDescription = "Send message",
+                    tint = Color.White,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = "Send",
+                    color = Color.White,
+                    fontSize = CieloType.Action,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+
+        if (phase is AssistantPhase.Listening ||
+            phase is AssistantPhase.Thinking ||
+            phase is AssistantPhase.ConfirmMessage ||
+            phase is AssistantPhase.Error
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(CieloTouch.CompactTarget)
+                    .clip(CircleShape)
+                    .background(tokens.tonalContainer)
+                    .cieloTactileClickable(onClick = onCancel),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = CarIcons.Close,
+                    contentDescription = "Cancel voice assistant",
+                    tint = tokens.textPrimary,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+        }
+    }
+}
+

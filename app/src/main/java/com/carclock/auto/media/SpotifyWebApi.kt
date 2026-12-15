@@ -1006,6 +1006,198 @@ object SpotifyWebApi {
         }
     }
 
+    /**
+     * Builds the Spotify Web API `/search` path for voice music playback.
+     * Supports optional [mediaType] hints (`"track"`, `"artist"`, `"album"`, `"playlist"`, `"podcast"`).
+     */
+    fun buildSearchQueryPath(query: String, mediaType: String? = null): String {
+        val normalizedType = mediaType?.trim()?.lowercase().orEmpty()
+        val types = when (normalizedType) {
+            "playlist" -> "playlist,track"
+            "album" -> "album,track"
+            "artist" -> "artist,track"
+            "podcast", "show", "episode" -> "show,episode"
+            "track", "song" -> "track,artist"
+            else -> "track,artist,playlist,album"
+        }
+        return "/search?q=${urlEncode(query.trim())}&type=$types&limit=5"
+    }
+
+    /**
+     * Parses a Spotify Web API `/v1/search` JSON response and picks the top playable item
+     * matching [preferredType] (falling back to tracks → artists → playlists → albums → shows/episodes).
+     */
+    fun parseSearchResultsJson(rawJson: String, preferredType: String? = null): WebBrowseItem? {
+        val root = runCatching { JsonParser.parseString(rawJson).asJsonObject }.getOrNull() ?: return null
+
+        fun firstTrack(): WebBrowseItem? {
+            val items = root.obj("tracks")?.arr("items") ?: return null
+            for ((idx, el) in items.withIndex()) {
+                val obj = el.asObj() ?: continue
+                val mapped = parseTrackOrEpisode(obj, contextUri = null, fallbackId = "search-trk-$idx")
+                if (mapped != null) return mapped
+            }
+            return null
+        }
+
+        fun firstArtist(): WebBrowseItem? {
+            val items = root.obj("artists")?.arr("items") ?: return null
+            for (el in items) {
+                val obj = el.asObj() ?: continue
+                val name = obj.str("name").ifBlank { continue }
+                val id = obj.str("id")
+                val uri = obj.str("uri").ifBlank { if (id.isNotEmpty()) "spotify:artist:$id" else "" }
+                if (uri.isEmpty()) continue
+                return WebBrowseItem(
+                    id = id.ifBlank { uri },
+                    title = name,
+                    subtitle = "Artist on Spotify",
+                    isBrowsable = false,
+                    isPlayable = true,
+                    spotifyUri = uri,
+                    contextUri = uri,
+                    imageUrl = pickBestImageUrl(obj.arr("images")),
+                )
+            }
+            return null
+        }
+
+        fun firstPlaylist(): WebBrowseItem? {
+            val items = root.obj("playlists")?.arr("items") ?: return null
+            for (el in items) {
+                val obj = el.asObj() ?: continue
+                val name = obj.str("name").ifBlank { continue }
+                val id = obj.str("id")
+                val uri = obj.str("uri").ifBlank { if (id.isNotEmpty()) "spotify:playlist:$id" else "" }
+                if (uri.isEmpty()) continue
+                val owner = obj.obj("owner")?.str("display_name").orEmpty()
+                return WebBrowseItem(
+                    id = id.ifBlank { uri },
+                    title = name,
+                    subtitle = if (owner.isNotBlank()) "Playlist • $owner" else "Spotify Playlist",
+                    isBrowsable = false,
+                    isPlayable = true,
+                    spotifyUri = uri,
+                    contextUri = uri,
+                    imageUrl = pickBestImageUrl(obj.arr("images")),
+                )
+            }
+            return null
+        }
+
+        fun firstAlbum(): WebBrowseItem? {
+            val items = root.obj("albums")?.arr("items") ?: return null
+            for (el in items) {
+                val obj = el.asObj() ?: continue
+                val name = obj.str("name").ifBlank { continue }
+                val id = obj.str("id")
+                val uri = obj.str("uri").ifBlank { if (id.isNotEmpty()) "spotify:album:$id" else "" }
+                if (uri.isEmpty()) continue
+                val artists = joinArtists(obj.arr("artists"))
+                return WebBrowseItem(
+                    id = id.ifBlank { uri },
+                    title = name,
+                    subtitle = artists.ifBlank { "Spotify Album" },
+                    isBrowsable = false,
+                    isPlayable = true,
+                    spotifyUri = uri,
+                    contextUri = uri,
+                    imageUrl = pickBestImageUrl(obj.arr("images")),
+                )
+            }
+            return null
+        }
+
+        fun firstShowOrEpisode(): WebBrowseItem? {
+            val shows = root.obj("shows")?.arr("items")
+            if (shows != null) {
+                for (el in shows) {
+                    val obj = el.asObj() ?: continue
+                    val name = obj.str("name").ifBlank { continue }
+                    val id = obj.str("id")
+                    val uri = obj.str("uri").ifBlank { if (id.isNotEmpty()) "spotify:show:$id" else "" }
+                    if (uri.isEmpty()) continue
+                    val publisher = obj.str("publisher")
+                    return WebBrowseItem(
+                        id = id.ifBlank { uri },
+                        title = name,
+                        subtitle = publisher.ifBlank { "Spotify Podcast" },
+                        isBrowsable = false,
+                        isPlayable = true,
+                        spotifyUri = uri,
+                        contextUri = uri,
+                        imageUrl = pickBestImageUrl(obj.arr("images")),
+                    )
+                }
+            }
+            val episodes = root.obj("episodes")?.arr("items") ?: return null
+            for ((idx, el) in episodes.withIndex()) {
+                val obj = el.asObj() ?: continue
+                val mapped = parseTrackOrEpisode(obj, contextUri = null, fallbackId = "search-ep-$idx")
+                if (mapped != null) return mapped
+            }
+            return null
+        }
+
+        val order: List<() -> WebBrowseItem?> = when (preferredType?.trim()?.lowercase().orEmpty()) {
+            "playlist" -> listOf(::firstPlaylist, ::firstTrack, ::firstArtist, ::firstAlbum, ::firstShowOrEpisode)
+            "artist" -> listOf(::firstArtist, ::firstTrack, ::firstAlbum, ::firstPlaylist, ::firstShowOrEpisode)
+            "album" -> listOf(::firstAlbum, ::firstTrack, ::firstArtist, ::firstPlaylist, ::firstShowOrEpisode)
+            "podcast", "show", "episode" -> listOf(::firstShowOrEpisode, ::firstTrack, ::firstPlaylist)
+            else -> listOf(::firstTrack, ::firstArtist, ::firstPlaylist, ::firstAlbum, ::firstShowOrEpisode)
+        }
+        for (picker in order) {
+            picker()?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Searches Spotify for [query] (optionally hinting [mediaType]) and immediately starts playback
+     * via App Remote / Spotify Web API Connect / URI wake fallback.
+     */
+    fun searchAndPlay(
+        context: Context,
+        query: String,
+        mediaType: String? = null,
+        onResult: (success: Boolean, statusMessage: String) -> Unit,
+    ) {
+        val cleanQuery = query.trim()
+        if (cleanQuery.isEmpty()) {
+            main.post { onResult(false, "Say a song, artist, or playlist to play") }
+            return
+        }
+        val appCtx = context.applicationContext
+        SpotifyAppRemoteConfig.ensureLoaded(appCtx)
+        if (!SpotifyAppRemoteConfig.config.value.hasWebSession) {
+            main.post { onResult(false, "Connect Spotify in the phone app to search Spotify by voice") }
+            return
+        }
+        ioExecutor.execute {
+            try {
+                val path = buildSearchQueryPath(cleanQuery, mediaType)
+                val resp = apiGet(appCtx, path)
+                val best = parseSearchResultsJson(resp.body, mediaType)
+                if (best == null) {
+                    main.post { onResult(false, "No Spotify match found for \"$cleanQuery\"") }
+                    return@execute
+                }
+                val label = if (best.subtitle.isNotBlank()) "${best.title} — ${best.subtitle}" else best.title
+                playItem(appCtx, best) { ok, msg ->
+                    if (ok) {
+                        onResult(true, msg ?: "Playing $label")
+                    } else {
+                        onResult(false, msg ?: "Could not play $label on Spotify")
+                    }
+                }
+            } catch (e: Exception) {
+                val msg = e.message ?: "Spotify search failed"
+                AppLog.w("Spotify searchAndPlay(\"$cleanQuery\") failed: $msg")
+                main.post { onResult(false, msg) }
+            }
+        }
+    }
+
     private fun launchSpotifyUriFallback(context: Context, spotifyUri: String): Boolean = runCatching {
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(spotifyUri)).apply {
             setPackage(SpotifyAppRemoteConfig.SPOTIFY_PACKAGE)

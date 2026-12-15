@@ -171,9 +171,13 @@ object GeminiNanoSpeechEngine {
     /**
      * Starts a streaming dictation session using the car's AAP microphone when connected, or
      * the phone's built-in microphone.
+     *
+     * Pass [skipCleanup] = `true` when the caller runs its own Gemini Nano / LLM intent router
+     * directly on the transcript (avoiding a redundant message-cleanup prompt round-trip).
      */
     fun startDictation(
         context: Context,
+        skipCleanup: Boolean = false,
         onStarted: (sourceLabel: String, modeLabel: String) -> Unit,
         onLevel: (Float) -> Unit,
         onPartial: (String) -> Unit,
@@ -250,7 +254,7 @@ object GeminiNanoSpeechEngine {
             // Step 2 (Rambler-style pipeline): polish transcript locally with Gemini Nano Prompt API
             var finalText = rawTranscript
             var cleanedByNano = false
-            val shouldCleanup = isCleanupEnabled(appCtx) && promptReady && promptClient != null
+            val shouldCleanup = !skipCleanup && isCleanupEnabled(appCtx) && promptReady && promptClient != null
             if (shouldCleanup) {
                 main.post { onCleaningUp(rawTranscript) }
                 val polished = runGeminiNanoCleanup(rawTranscript)
@@ -903,6 +907,39 @@ object GeminiNanoSpeechEngine {
                 featureStatusName(st)
             }
         }
+    }
+
+    /** Whether the on-device ML Kit GenAI Prompt API (Gemini Nano on AICore) is currently ready. */
+    val isPromptReady: Boolean get() = promptReady && promptClient != null
+
+    /**
+     * Runs an arbitrary prompt locally on Gemini Nano (via ML Kit GenAI Prompt API / AICore).
+     * Returns `null` if AICore / Gemini Nano Prompt is unavailable or fails.
+     */
+    suspend fun generatePromptResponse(
+        context: Context,
+        prompt: String,
+        maxOutputTokens: Int = 220,
+    ): String? {
+        if (!promptReady || promptClient == null) {
+            initMutex.withLock {
+                if (!promptReady || promptClient == null) {
+                    ensurePromptReady(allowDownload = false)
+                }
+            }
+        }
+        val model = promptClient ?: return null
+        if (!promptReady) return null
+        return runCatching {
+            val req = generateContentRequest(TextPart(prompt)) {
+                temperature = 0.05f
+                this.maxOutputTokens = maxOutputTokens
+                enableThinking = false
+            }
+            model.generateContent(req).candidates.firstOrNull()?.text?.trim()?.takeIf { it.isNotEmpty() }
+        }.onFailure { e ->
+            AppLog.w("Gemini Nano prompt execution failed (${e.message})")
+        }.getOrNull()
     }
 
     private suspend fun runGeminiNanoCleanup(rawTranscript: String): String? {
