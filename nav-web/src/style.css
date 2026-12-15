@@ -1709,7 +1709,7 @@ html[data-theme='night'] body[data-cielo-mode='true'] {
 body[data-cielo-mode='true'] .hud-top-left {
   top: calc(14px + var(--hud-inset-top));
   left: calc(14px + var(--hud-inset-left));
-  width: min(440px, calc(100vw - 92px - var(--hud-inset-left) - var(--hud-inset-right)));
+  width: min(464px, calc(100vw - 98px - var(--hud-inset-left) - var(--hud-inset-right)));
 }
 
 body[data-cielo-mode='true'] .hud-top-right {
@@ -1722,55 +1722,73 @@ body[data-cielo-mode='true'] .hud-bottom-left {
   left: calc(14px + var(--hud-inset-left));
 }
 
+/* Shift bottom arrival bar cleanly right of the 82px speedometer so it never collides even with an open 590px window */
 body[data-cielo-mode='true'] .hud-bottom-bar {
   bottom: calc(14px + var(--hud-inset-bottom));
-  width: min(460px, calc(100vw - 32px - var(--hud-inset-left) - var(--hud-inset-right)));
+  left: calc(50% + (var(--hud-inset-left) + 96px - var(--hud-inset-right)) / 2);
+  width: min(440px, calc(100vw - 124px - var(--hud-inset-left) - var(--hud-inset-right)));
 }
 
-/* Car-scale Turn Card typography (Android Auto / CarPlay legibility) */
+/* True Android Auto / CarPlay Turn Card typography (42px distance, 28px street, 21px maneuver) */
 body[data-cielo-mode='true'] .gmaps-turn-card {
-  border-radius: 24px;
-  padding: 15px 19px;
-  gap: 14px;
+  border-radius: 26px;
+  padding: 16px 20px;
+  gap: 16px;
+}
+
+body[data-cielo-mode='true'] .gmaps-turn-icon {
+  width: 50px;
+  height: 50px;
+}
+
+body[data-cielo-mode='true'] .gmaps-turn-icon svg {
+  width: 44px;
+  height: 44px;
 }
 
 body[data-cielo-mode='true'] .gmaps-turn-dist {
-  font-size: 30px;
-  line-height: 1.04;
+  font-size: 42px;
+  font-weight: 800;
+  line-height: 1.02;
 }
 
 body[data-cielo-mode='true'] .gmaps-turn-road {
-  font-size: 20px;
-  line-height: 1.15;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.12;
+  margin-top: 3px;
 }
 
 body[data-cielo-mode='true'] .gmaps-turn-sub {
-  font-size: 15px;
-  opacity: 0.94;
+  font-size: 20px;
+  font-weight: 600;
+  opacity: 0.95;
+  margin-top: 2px;
 }
 
 body[data-cielo-mode='true'] .gmaps-then-pill {
-  padding: 6px 14px;
-  font-size: 14px;
-  font-weight: 700;
+  padding: 7px 16px;
+  font-size: 18px;
+  font-weight: 750;
+  gap: 8px;
 }
 
-/* Consolidate map controls into one car-tapable 48px-target frosted vertical capsule */
+/* Car-tapable 54px-target frosted vertical map controls capsule */
 body[data-cielo-mode='true'] .fab-stack {
   background: var(--surface);
   backdrop-filter: blur(22px) saturate(180%);
   -webkit-backdrop-filter: blur(22px) saturate(180%);
   border: 1.25px solid var(--border);
   box-shadow: var(--shadow-md), var(--glass-rim);
-  border-radius: 28px;
+  border-radius: 30px;
   padding: 5px;
-  gap: 2px;
+  gap: 3px;
   align-items: center;
 }
 
 body[data-cielo-mode='true'] .fab-btn {
-  width: 48px;
-  height: 48px;
+  width: 54px;
+  height: 54px;
   border: none;
   background: transparent;
   backdrop-filter: none;
@@ -1779,8 +1797,8 @@ body[data-cielo-mode='true'] .fab-btn {
 }
 
 body[data-cielo-mode='true'] .fab-btn svg {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
 }
 
 body[data-cielo-mode='true'] .fab-btn:hover {
@@ -1788,7 +1806,7 @@ body[data-cielo-mode='true'] .fab-btn:hover {
 }
 
 body[data-cielo-mode='true'] .zoom-pill {
-  width: 48px;
+  width: 54px;
   background: transparent;
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
@@ -1801,53 +1819,60 @@ body[data-cielo-mode='true'] .zoom-pill {
 }
 
 body[data-cielo-mode='true'] .zoom-btn {
-  width: 48px;
-  height: 42px;
+  width: 54px;
+  height: 46px;
 }
 
 body[data-cielo-mode='true'] .zoom-btn svg {
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
 }
 
-/* Car-scale Speedometer & Arrival ETA Bar */
+/* True Android Auto / CarPlay Speedometer (36px speed) & Arrival ETA Bar (34px ETA / 20px sub) */
 body[data-cielo-mode='true'] .speed-circle {
-  width: 68px;
-  height: 68px;
-  border-width: 1.25px;
+  width: 82px;
+  height: 82px;
+  border-width: 1.5px;
 }
 
 body[data-cielo-mode='true'] .speed-num {
-  font-size: 25px;
+  font-size: 36px;
+  font-weight: 800;
 }
 
 body[data-cielo-mode='true'] .speed-unit {
-  font-size: 12px;
-  font-weight: 700;
+  font-size: 14px;
+  font-weight: 750;
+  margin-top: 2px;
 }
 
 body[data-cielo-mode='true'] .nav-trip-wrap {
-  width: min(390px, 100%);
+  width: min(440px, 100%);
 }
 
 body[data-cielo-mode='true'] .trip-sheet {
-  padding: 10px 12px 10px 22px;
-  border-width: 1.25px;
+  padding: 11px 12px 11px 22px;
+  border-width: 1.5px;
 }
 
 body[data-cielo-mode='true'] .trip-eta-main {
-  font-size: 24px;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1.04;
 }
 
 body[data-cielo-mode='true'] .trip-eta-sub {
-  font-size: 15px;
-  font-weight: 600;
+  font-size: 19px;
+  font-weight: 650;
+  margin-top: 2px;
 }
 
 body[data-cielo-mode='true'] .end-pill-btn {
-  height: 48px;
-  padding: 0 22px;
-  font-size: 16px;
+  height: 56px;
+  padding: 0 24px;
+  font-size: 20px;
+  font-weight: 800;
 }
+
 
 

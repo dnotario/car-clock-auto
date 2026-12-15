@@ -282,9 +282,9 @@ internal fun CieloMediaCard(
                     CieloArtworkThumb(
                         snapshot = nowPlaying,
                         sizeDp = when {
-                            compact -> 58
-                            fillHeight -> 82
-                            else -> 68
+                            compact -> 60
+                            fillHeight -> 88
+                            else -> 72
                         },
                         tokens = tokens,
                         primaryColor = primaryColor,
@@ -292,12 +292,13 @@ internal fun CieloMediaCard(
 
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = nowPlaying.title,
                             color = tokens.textPrimary,
-                            fontSize = if (compact) CieloType.HeroCompact else if (fillHeight) CieloType.Hero else CieloType.Title,
+                            fontSize = if (compact) CieloType.TitleCompact else CieloType.Title,
+                            lineHeight = if (compact) 25.sp else 31.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.4).sp,
                             maxLines = if (fillHeight) 2 else 1,
@@ -945,7 +946,7 @@ internal fun CieloMediaWindow(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .defaultMinSize(minHeight = if (compact) 62.dp else 70.dp)
+                                        .defaultMinSize(minHeight = if (compact) 68.dp else 84.dp)
                                         .clip(RoundedCornerShape(CieloShape.TileRadius))
                                         .background(tokens.tonalContainer.copy(alpha = 0.72f))
                                         .cieloTactileClickable(pressedScale = 0.98f) {
@@ -953,9 +954,9 @@ internal fun CieloMediaWindow(
                                             else if (item.isPlayable) onPlayItem(item)
                                             else if (item.isBrowsable) onOpenFolder(item)
                                         }
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                                 ) {
                                     val bmp = item.icon
                                     if (bmp != null) {
@@ -964,14 +965,14 @@ internal fun CieloMediaWindow(
                                             contentDescription = item.title,
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(RoundedCornerShape(12.dp)),
+                                                .size(58.dp)
+                                                .clip(RoundedCornerShape(14.dp)),
                                         )
                                     } else {
                                         Box(
                                             modifier = Modifier
-                                                .size(48.dp)
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .size(58.dp)
+                                                .clip(RoundedCornerShape(14.dp))
                                                 .background(tokens.primaryContainer.copy(alpha = 0.80f)),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -979,12 +980,12 @@ internal fun CieloMediaWindow(
                                                 imageVector = if (item.isBrowsable && !item.isPlayable) CarIcons.Folder else CarIcons.MusicNote,
                                                 contentDescription = null,
                                                 tint = tokens.onPrimaryContainer,
-                                                modifier = Modifier.size(24.dp),
+                                                modifier = Modifier.size(28.dp),
                                             )
                                         }
                                     }
 
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(
                                             text = item.title,
                                             color = tokens.textPrimary,
@@ -1013,7 +1014,7 @@ internal fun CieloMediaWindow(
                                         },
                                         contentDescription = null,
                                         tint = if (item.isPlayable) primaryColor else tokens.textSecondary,
-                                        modifier = Modifier.size(26.dp),
+                                        modifier = Modifier.size(30.dp),
                                     )
                                 }
                             }
@@ -1042,16 +1043,16 @@ internal fun CieloPlayingEqualizer(
         label = "cieloEqPhase",
     )
     Row(
-        modifier = modifier.height(16.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+        modifier = modifier.height(18.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.Bottom,
     ) {
         repeat(3) { idx ->
             val wave = ((sin(phase + idx * 1.45f) + 1f) * 0.5f)
-            val barH = (5f + 10f * wave).dp
+            val barH = (6f + 12f * wave).dp
             Box(
                 modifier = Modifier
-                    .width(3.dp)
+                    .width(3.5.dp)
                     .height(barH)
                     .clip(CircleShape)
                     .background(color),
@@ -1181,16 +1182,16 @@ internal fun CieloMorphingPlayPauseButton(
     onClick: () -> Unit,
 ) {
     val cornerRadius by animateDpAsState(
-        targetValue = if (isPlaying) 18.dp else 31.dp,
+        targetValue = if (isPlaying) 22.dp else 37.dp,
         animationSpec = CieloMotion.expressiveSpring(),
         label = "playPauseCornerMorph",
     )
     val width by animateDpAsState(
         targetValue = when {
-            compact && isPlaying -> 66.dp
-            compact -> 56.dp
-            isPlaying -> 88.dp
-            else -> 68.dp
+            compact && isPlaying -> 72.dp
+            compact -> 60.dp
+            isPlaying -> 104.dp
+            else -> 76.dp
         },
         animationSpec = CieloMotion.expressiveSpring(),
         label = "playPauseWidthMorph",
@@ -1210,7 +1211,7 @@ internal fun CieloMorphingPlayPauseButton(
             imageVector = if (isPlaying) CarIcons.Pause else CarIcons.PlayArrow,
             contentDescription = if (isPlaying) "Pause" else "Play",
             tint = onAccentColor,
-            modifier = Modifier.size(if (compact) 26.dp else 32.dp),
+            modifier = Modifier.size(if (compact) 28.dp else 38.dp),
         )
     }
 }
@@ -1236,7 +1237,7 @@ private fun CieloTransportIconButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (enabled) tokens.textPrimary else tokens.textMuted.copy(alpha = 0.45f),
-            modifier = Modifier.size(if (compact) 24.dp else 28.dp),
+            modifier = Modifier.size(if (compact) 26.dp else 32.dp),
         )
     }
 }
@@ -1260,7 +1261,7 @@ internal fun CieloActionPill(
             .clip(CircleShape)
             .background(bg)
             .cieloTactileClickable(onClick = onClick)
-            .padding(horizontal = if (compact) 14.dp else 18.dp, vertical = 12.dp),
+            .padding(horizontal = if (compact) 14.dp else 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     ) {
@@ -1268,7 +1269,7 @@ internal fun CieloActionPill(
             imageVector = icon,
             contentDescription = null,
             tint = fg,
-            modifier = Modifier.size(if (compact) 20.dp else 22.dp),
+            modifier = Modifier.size(if (compact) 22.dp else 25.dp),
         )
         Text(
             text = label,

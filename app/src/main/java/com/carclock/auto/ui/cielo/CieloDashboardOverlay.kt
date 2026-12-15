@@ -341,16 +341,16 @@ internal fun CieloDashboardOverlay(
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val isWideLayout = maxWidth >= 600.dp && maxWidth > maxHeight
         val compact = maxHeight < 460.dp || maxWidth < 860.dp
-        val railWidthDp = if (compact) 68 else 78
-        val dockHeightDp = if (compact) 66 else 74
+        val railWidthDp = if (compact) 76 else 88
+        val dockHeightDp = if (compact) 72 else 82
         val deckWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.34f).toInt().coerceIn(308, 388)
+            (maxWidth.value * 0.35f).toInt().coerceIn(340, 436)
         } else {
             (maxWidth.value - 24f).toInt().coerceAtLeast(248)
         }
-        val deckHeightDp = if (compact) 196 else 224
+        val deckHeightDp = if (compact) 210 else 244
         val windowWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.56f).toInt().coerceIn(400, 560)
+            (maxWidth.value * 0.56f).toInt().coerceIn(430, 590)
         } else {
             (maxWidth.value - 24f).toInt().coerceAtLeast(280)
         }
@@ -831,7 +831,7 @@ internal fun CieloDashboardOverlay(
             modifier = if (isWideLayout) {
                 Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = (railWidthDp + 32).dp, bottom = 14.dp, end = 16.dp)
+                    .padding(start = (railWidthDp + 32).dp, bottom = 14.dp, end = corridorRightPad.dp)
             } else {
                 Modifier
                     .align(Alignment.BottomCenter)
@@ -1068,14 +1068,14 @@ private fun CieloRailButton(
                     imageVector = icon,
                     contentDescription = contentDescription,
                     tint = iconTint,
-                    modifier = Modifier.size(if (compact) 21.dp else 24.dp),
+                    modifier = Modifier.size(if (compact) 24.dp else 28.dp),
                 )
                 Text(
                     text = if (voiceReplyHint) "MSG" else "NAV",
                     color = tokens.primary,
                     fontSize = CieloType.RailBadge,
                     fontWeight = FontWeight.ExtraBold,
-                    lineHeight = 13.sp,
+                    lineHeight = 16.sp,
                 )
             }
         } else {
@@ -1083,7 +1083,7 @@ private fun CieloRailButton(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = iconTint,
-                modifier = Modifier.size(if (compact) 25.dp else 28.dp),
+                modifier = Modifier.size(if (compact) 28.dp else 34.dp),
             )
         }
 
@@ -1092,10 +1092,10 @@ private fun CieloRailButton(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .padding(7.dp)
-                    .size(10.dp)
+                    .size(12.dp)
                     .clip(CircleShape)
                     .background(tokens.playingGreen)
-                    .border(1.5.dp, tokens.railSurface, CircleShape),
+                    .border(1.75.dp, tokens.railSurface, CircleShape),
             )
         }
 
@@ -1106,7 +1106,7 @@ private fun CieloRailButton(
                     .padding(3.dp)
                     .clip(CircleShape)
                     .background(tokens.messageBadgeBg)
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1558,7 +1558,7 @@ internal fun CieloEdgeVoiceBar(
 
     Row(
         modifier = Modifier
-            .widthIn(max = 540.dp)
+            .widthIn(max = 580.dp)
             .shadow(18.dp, shape, ambientColor = tokens.shadowAmbient, spotColor = tokens.shadowAmbient)
             .clip(shape)
             .background(tokens.cardSurfaceElevated)
@@ -1575,10 +1575,10 @@ internal fun CieloEdgeVoiceBar(
             val baseLevel = if (phase is NavVoicePhase.Streaming) micLevel.coerceIn(0.2f, 1f) else 0.55f
             repeat(4) { i ->
                 val wave = ((sin(wavePhase + i * 1.1f) + 1f) * 0.5f)
-                val barHeight = (8f + (20f * baseLevel * (0.45f + 0.55f * wave))).dp
+                val barHeight = (10f + (24f * baseLevel * (0.45f + 0.55f * wave))).dp
                 Box(
                     modifier = Modifier
-                        .width(4.dp)
+                        .width(4.5.dp)
                         .height(barHeight)
                         .clip(CircleShape)
                         .background(if (i % 2 == 0) tokens.primary else Color(0xFF9B72CB)),
@@ -1586,7 +1586,7 @@ internal fun CieloEdgeVoiceBar(
             }
         }
 
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = when (phase) {
                     is NavVoicePhase.Streaming -> if (phase.liveText.isNotBlank()) "“${phase.liveText}”" else "Speak destination…"
@@ -1623,11 +1623,11 @@ internal fun CieloEdgeVoiceBar(
         if (phase is NavVoicePhase.Streaming) {
             Box(
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 60.dp, minHeight = CieloTouch.CompactTarget)
+                    .defaultMinSize(minWidth = 72.dp, minHeight = CieloTouch.CompactTarget)
                     .clip(CircleShape)
                     .background(tokens.primary)
                     .cieloTactileClickable(onClick = onFinishEarly)
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
@@ -1652,7 +1652,7 @@ internal fun CieloEdgeVoiceBar(
                     imageVector = CarIcons.Close,
                     contentDescription = "Cancel voice",
                     tint = tokens.textPrimary,
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(26.dp),
                 )
             }
         }
