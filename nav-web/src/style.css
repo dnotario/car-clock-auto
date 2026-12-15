@@ -12,6 +12,8 @@ html[data-theme='day'] {
   --gmaps-green-dark: #0a603c;
   --gmaps-blue: #1a73e8;
   --gmaps-blue-tint: rgba(26, 115, 232, 0.12);
+  --accent: #1d4ed8;
+  --accent-soft: rgba(29, 78, 216, 0.14);
   --gmaps-red: #dc2626;
   --gmaps-red-solid: #dc2626;
   --gmaps-red-tint: rgba(220, 38, 38, 0.11);
@@ -39,6 +41,8 @@ html[data-theme='night'] {
   --gmaps-green-dark: #095536;
   --gmaps-blue: #60a5fa;
   --gmaps-blue-tint: rgba(96, 165, 250, 0.16);
+  --accent: #8fb5ff;
+  --accent-soft: rgba(143, 181, 255, 0.18);
   --gmaps-red: #f87171;
   --gmaps-red-solid: #ef4444;
   --gmaps-red-tint: rgba(239, 68, 68, 0.18);
@@ -2217,9 +2221,481 @@ body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-start-cta {
   color: #ffffff;
 }
 
+html[data-theme='night'] .car-kbd-btn.primary {
+  color: #071326;
+}
+
 .car-voice-btn {
   color: var(--accent);
 }
+
+/* =====================================================================
+   CIELO TYPOGRAPHY & TOUCH-TARGET HARMONIZATION (1:1 WITH CieloType)
+   Matches CieloTheme.kt: Hero 32 / Title 27 / TitleCompact 21 / Body 22 /
+   BodyCompact 19 / Action 21 / ActionCompact 18 / Label 19 / Meta 17
+   ===================================================================== */
+body[data-cielo-mode='true'] {
+  --cielo-hero: 32px;
+  --cielo-title: 27px;
+  --cielo-title-compact: 21px;
+  --cielo-body-lg: 24px;
+  --cielo-body: 22px;
+  --cielo-body-compact: 19px;
+  --cielo-action: 21px;
+  --cielo-action-compact: 18px;
+  --cielo-label: 19px;
+  --cielo-label-compact: 17px;
+  --cielo-meta: 17px;
+  --cielo-radius-sheet: 26px;
+  --cielo-radius-tile: 18px;
+}
+
+/* Shared icon button scale inside Cielo Maps sheets */
+body[data-cielo-mode='true'] .icon-btn {
+  width: 48px;
+  height: 48px;
+}
+
+body[data-cielo-mode='true'] .icon-btn.small {
+  width: 44px;
+  height: 44px;
+}
+
+body[data-cielo-mode='true'] .icon-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+body[data-cielo-mode='true'] .link-btn {
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+  padding: 6px 10px;
+}
+
+/* 1. Explore Search Pill & Category Chips */
+body[data-cielo-mode='true'] .search-pill {
+  min-height: 60px;
+  padding: 8px 10px 8px 20px;
+  gap: 12px;
+  border-width: 1.5px;
+}
+
+body[data-cielo-mode='true'] .search-pill .search-icon {
+  width: 22px;
+  height: 22px;
+}
+
+body[data-cielo-mode='true'] .search-placeholder {
+  font-size: var(--cielo-body);
+  font-weight: 600;
+}
+
+body[data-cielo-mode='true'] .search-locate-btn {
+  width: 46px;
+  height: 46px;
+}
+
+body[data-cielo-mode='true'] .search-locate-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+body[data-cielo-mode='true'] .category-strip {
+  gap: 8px;
+}
+
+body[data-cielo-mode='true'] .cat-chip {
+  min-height: 48px;
+  padding: 0 18px;
+  gap: 8px;
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+  border-width: 1.25px;
+}
+
+body[data-cielo-mode='true'] .cat-chip svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* 2. Destination Search Sheet & Car Keyboard Callout */
+body[data-cielo-mode='true'] .search-sheet {
+  border-radius: var(--cielo-radius-sheet);
+  max-height: calc(100vh - 28px - var(--hud-inset-top) - var(--hud-inset-bottom));
+}
+
+body[data-cielo-mode='true'] .search-sheet-head {
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+body[data-cielo-mode='true'] #search-input {
+  font-size: var(--cielo-body);
+  font-weight: 600;
+}
+
+body[data-cielo-mode='true'] .search-sheet-body {
+  padding: 14px 16px 16px;
+  gap: 14px;
+}
+
+body[data-cielo-mode='true'] .sheet-section-label,
+body[data-cielo-mode='true'] .drawer-label,
+body[data-cielo-mode='true'] .pop-label {
+  font-size: 15.5px;
+  font-weight: 750;
+  letter-spacing: 0.05em;
+}
+
+body[data-cielo-mode='true'] .search-cat-grid {
+  gap: 10px;
+}
+
+body[data-cielo-mode='true'] .search-cat-tile {
+  min-height: 82px;
+  padding: 12px 8px;
+  gap: 8px;
+  border-radius: var(--cielo-radius-tile);
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .cat-dot {
+  width: 38px;
+  height: 38px;
+  font-size: 18px;
+}
+
+body[data-cielo-mode='true'] .cat-dot svg {
+  width: 20px;
+  height: 20px;
+}
+
+body[data-cielo-mode='true'] .place-row {
+  min-height: 66px;
+  padding: 11px 14px;
+  gap: 14px;
+  border-radius: 16px;
+}
+
+body[data-cielo-mode='true'] .place-badge {
+  width: 44px;
+  height: 44px;
+  font-size: 18px;
+}
+
+body[data-cielo-mode='true'] .place-name {
+  font-size: var(--cielo-title-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .place-sub,
+body[data-cielo-mode='true'] .place-dist,
+body[data-cielo-mode='true'] .search-status {
+  font-size: var(--cielo-meta);
+}
+
+body[data-cielo-mode='true'] .car-kbd-callout {
+  margin: 10px 14px 4px;
+  padding: 14px 16px;
+  border-radius: var(--cielo-radius-tile);
+  gap: 12px;
+}
+
+body[data-cielo-mode='true'] .car-kbd-callout.compact {
+  margin: 8px 0 2px;
+  padding: 12px 14px;
+}
+
+body[data-cielo-mode='true'] .car-kbd-title {
+  font-size: var(--cielo-title-compact);
+  font-weight: 750;
+}
+
+body[data-cielo-mode='true'] .car-kbd-sub {
+  font-size: var(--cielo-meta);
+  font-weight: 550;
+}
+
+body[data-cielo-mode='true'] .car-kbd-btn {
+  height: 52px;
+  padding: 0 20px;
+  font-size: var(--cielo-action-compact);
+  font-weight: 750;
+}
+
+/* 3. Turn-by-Turn Expandable Directions Sheet */
+body[data-cielo-mode='true'] .steps-sheet {
+  border-radius: var(--cielo-radius-sheet);
+  max-height: 360px;
+}
+
+body[data-cielo-mode='true'] .steps-sheet-head {
+  padding: 12px 16px;
+  font-size: var(--cielo-title-compact);
+  font-weight: 800;
+}
+
+body[data-cielo-mode='true'] .step-row {
+  min-height: 58px;
+  padding: 10px 12px;
+  gap: 14px;
+}
+
+body[data-cielo-mode='true'] .step-icon {
+  width: 38px;
+  height: 38px;
+}
+
+body[data-cielo-mode='true'] .step-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+body[data-cielo-mode='true'] .step-text {
+  font-size: var(--cielo-body-compact);
+  font-weight: 600;
+}
+
+body[data-cielo-mode='true'] .step-dist {
+  font-size: var(--cielo-meta);
+  font-weight: 700;
+}
+
+/* 4. Search Along Route Sheet */
+body[data-cielo-mode='true'] .along-sheet {
+  border-radius: var(--cielo-radius-sheet);
+  max-height: min(64vh, 480px);
+}
+
+body[data-cielo-mode='true'] .along-head {
+  padding: 14px 16px 12px;
+  gap: 12px;
+}
+
+body[data-cielo-mode='true'] .along-title {
+  font-size: var(--cielo-title-compact);
+  font-weight: 800;
+}
+
+body[data-cielo-mode='true'] .along-input-wrap {
+  min-height: 52px;
+  padding: 6px 12px 6px 16px;
+}
+
+body[data-cielo-mode='true'] #along-input {
+  font-size: var(--cielo-body-compact);
+  font-weight: 600;
+}
+
+body[data-cielo-mode='true'] .along-cat-pill {
+  min-height: 44px;
+  padding: 0 15px;
+  gap: 7px;
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .along-cat-pill svg {
+  width: 17px;
+  height: 17px;
+}
+
+body[data-cielo-mode='true'] .along-card {
+  padding: 12px 14px;
+  border-radius: var(--cielo-radius-tile);
+  gap: 12px;
+}
+
+body[data-cielo-mode='true'] .along-card-name {
+  font-size: var(--cielo-title-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .along-card-meta,
+body[data-cielo-mode='true'] .detour-pill {
+  font-size: 16px;
+}
+
+body[data-cielo-mode='true'] .btn-add-stop {
+  min-height: 48px;
+  padding: 0 18px;
+  font-size: var(--cielo-action-compact);
+  font-weight: 750;
+}
+
+/* 5. Route Preview Controls & Stop Chips */
+body[data-cielo-mode='true'] .track-text {
+  font-size: var(--cielo-body-compact);
+}
+
+body[data-cielo-mode='true'] .track-text.muted {
+  font-size: var(--cielo-meta);
+}
+
+body[data-cielo-mode='true'] .preview-dest-title {
+  font-size: var(--cielo-body-lg);
+}
+
+body[data-cielo-mode='true'] .preview-dest-sub,
+body[data-cielo-mode='true'] .preview-eta-sub {
+  font-size: var(--cielo-meta);
+}
+
+body[data-cielo-mode='true'] .preview-eta-main {
+  font-size: var(--cielo-title);
+}
+
+body[data-cielo-mode='true'] .btn-start-cta {
+  height: 56px;
+  font-size: var(--cielo-action);
+}
+
+body[data-cielo-mode='true'] .btn-secondary-pill {
+  height: 56px;
+  padding: 0 20px;
+  font-size: var(--cielo-action-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .btn-ghost-icon {
+  width: 56px;
+  height: 56px;
+}
+
+body[data-cielo-mode='true'] .stop-chip {
+  font-size: 16px;
+  padding: 7px 12px;
+}
+
+/* 6. In-Nav Drawer & Bottom Nav Dock Typography Alignment */
+body[data-cielo-mode='true'] .nav-drawer {
+  border-radius: var(--cielo-radius-sheet);
+  padding: 16px;
+  gap: 14px;
+}
+
+body[data-cielo-mode='true'] .drawer-stop-btn {
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .drawer-stop-btn svg {
+  width: 17px;
+  height: 17px;
+}
+
+body[data-cielo-mode='true'] .drawer-util-btn,
+body[data-cielo-mode='true'] .drawer-end-btn {
+  height: 52px;
+  border-radius: 16px;
+  font-size: var(--cielo-action-compact);
+  font-weight: 750;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='single'] .trip-eta-main {
+  font-size: 30px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='single'] .trip-eta-sub {
+  font-size: var(--cielo-meta);
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='single'] .end-pill-btn {
+  height: 52px;
+  font-size: var(--cielo-label);
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='stacked'] .trip-eta-main {
+  font-size: 30px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='stacked'] .trip-eta-sub {
+  font-size: var(--cielo-meta);
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='stacked'] .end-pill-btn {
+  height: 50px;
+  font-size: var(--cielo-label);
+}
+
+body[data-cielo-mode='true'] .trip-stop-badge {
+  font-size: 15px;
+  padding: 3px 10px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .trip-eta-main {
+  font-size: var(--cielo-title);
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .trip-eta-sub {
+  font-size: var(--cielo-meta);
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .end-pill-btn {
+  height: 48px;
+  font-size: var(--cielo-action-compact);
+}
+
+/* 7. Map Layers & Settings Popover */
+body[data-cielo-mode='true'] .layers-popover {
+  width: min(396px, calc(100vw - 28px - var(--hud-inset-left) - var(--hud-inset-right)));
+  border-radius: var(--cielo-radius-sheet);
+  padding: 18px;
+  gap: 16px;
+}
+
+body[data-cielo-mode='true'] .pop-title {
+  font-size: var(--cielo-body);
+  font-weight: 800;
+}
+
+body[data-cielo-mode='true'] .map-type-card {
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+  border-radius: 16px;
+  padding: 8px;
+}
+
+body[data-cielo-mode='true'] .seg-btn {
+  min-height: 44px;
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .city-pill,
+body[data-cielo-mode='true'] .mini-pill-btn {
+  min-height: 42px;
+  padding: 0 14px;
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+}
+
+body[data-cielo-mode='true'] .pop-sub-label,
+body[data-cielo-mode='true'] .pop-status,
+body[data-cielo-mode='true'] .fps-pill {
+  font-size: 16px;
+}
+
+/* 8. Recenter Pill & Toast */
+body[data-cielo-mode='true'] .recenter-pill {
+  min-height: 52px;
+  padding: 0 20px;
+  gap: 10px;
+  font-size: var(--cielo-action-compact);
+  font-weight: 750;
+}
+
+body[data-cielo-mode='true'] .toast {
+  padding: 12px 18px;
+  font-size: var(--cielo-label-compact);
+  font-weight: 700;
+  border-radius: 16px;
+}
+
 
 
 
