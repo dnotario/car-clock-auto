@@ -452,8 +452,8 @@
         </div>
       </div>
 
-      <!-- UNIFIED BOTTOM NAV STATE + MAP ACTION PILL (Zero cluttered side rail!) -->
-      <section class="surface nav-dock-pill" aria-label="Navigation status and map controls">
+      <!-- COMPACT BOTTOM-LEFT TRIP ETA CARD (Google Maps AA / Apple Maps CarPlay style) -->
+      <section id="nav-dock-pill" class="surface nav-dock-pill hidden" aria-label="Active navigation trip status">
         <div id="nav-trip-wrap" class="nav-trip-contents hidden" aria-label="Active trip">
           <button id="btn-trip-expand" class="trip-eta-trigger" aria-expanded="false" title="Expand trip options">
             <div class="trip-eta-group">
@@ -476,69 +476,71 @@
             End
           </button>
         </div>
-
-        <!-- Integrated Map Actions Strip (inside the same pill as nav state) -->
-        <div class="map-actions-row" role="toolbar" aria-label="Map controls">
-          <button id="btn-along-route" class="map-action-btn nav-only hidden" title="Search along route (S)" aria-label="Search along route">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <circle cx="11" cy="11" r="7" />
-              <path d="m21 21-4.3-4.3" />
-            </svg>
-          </button>
-
-          <button id="btn-voice" class="map-action-btn nav-only hidden" title="Toggle voice guidance" aria-label="Toggle voice guidance">
-            <svg id="voice-icon-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-              <path d="m22 9-6 6m0-6 6 6" />
-            </svg>
-            <svg id="voice-icon-on" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
-            </svg>
-          </button>
-
-          <button id="btn-overview" class="map-action-btn nav-only hidden" title="Toggle route overview (O)" aria-label="Route overview">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="6" cy="19" r="2.5" />
-              <circle cx="18" cy="5" r="2.5" />
-              <path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H12" />
-            </svg>
-          </button>
-
-          <button id="btn-layers" class="map-action-btn" title="Map style & settings" aria-label="Map style and settings" aria-expanded="false">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
-              <polygon points="12 2 2 7 12 12 22 7 12 2" />
-              <polyline points="2 12 12 17 22 12" />
-              <polyline points="2 17 12 22 22 17" />
-            </svg>
-          </button>
-
-          <button id="btn-gps-fab" class="map-action-btn explore-only" title="Center on my GPS location" aria-label="My GPS location">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
-              <polygon points="3 11 22 2 13 21 11 13 3 11" />
-            </svg>
-          </button>
-
-          <span class="map-actions-sep" aria-hidden="true"></span>
-
-          <button id="btn-zoom-in" class="map-action-btn" title="Zoom in (+)" aria-label="Zoom in">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-          </button>
-
-          <button id="btn-zoom-out" class="map-action-btn" title="Zoom out (-)" aria-label="Zoom out">
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-              <path d="M5 12h14" />
-            </svg>
-          </button>
-        </div>
       </section>
 
       <div id="wasd-hint" class="surface wasd-pill hidden">
         <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or Arrows · <kbd>Space</kbd> Brake
       </div>
     </footer>
+
+    <!-- =====================================================================
+         RIGHT EDGE: Slim Floating Vertical Map Action Rail (Google Maps AA / Apple Maps style)
+         ===================================================================== -->
+    <aside id="map-controls-rail" class="surface map-controls-rail hud-right-rail" role="toolbar" aria-label="Map controls">
+      <button id="btn-along-route" class="map-action-btn nav-only hidden" title="Search along route (S)" aria-label="Search along route">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m21 21-4.3-4.3" />
+        </svg>
+      </button>
+
+      <button id="btn-voice" class="map-action-btn nav-only hidden" title="Toggle voice guidance" aria-label="Toggle voice guidance">
+        <svg id="voice-icon-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+          <path d="m22 9-6 6m0-6 6 6" />
+        </svg>
+        <svg id="voice-icon-on" class="hidden" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M11 5 6 9H2v6h4l5 4V5Z" />
+          <path d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14" />
+        </svg>
+      </button>
+
+      <button id="btn-overview" class="map-action-btn nav-only hidden" title="Toggle route overview (O)" aria-label="Route overview">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="6" cy="19" r="2.5" />
+          <circle cx="18" cy="5" r="2.5" />
+          <path d="M12 19h4.5a3.5 3.5 0 0 0 0-7h-9a3.5 3.5 0 0 1 0-7H12" />
+        </svg>
+      </button>
+
+      <button id="btn-layers" class="map-action-btn" title="Map style & settings" aria-label="Map style and settings" aria-expanded="false">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+          <polygon points="12 2 2 7 12 12 22 7 12 2" />
+          <polyline points="2 12 12 17 22 12" />
+          <polyline points="2 17 12 22 22 17" />
+        </svg>
+      </button>
+
+      <button id="btn-gps-fab" class="map-action-btn explore-only" title="Center on my GPS location" aria-label="My GPS location">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <polygon points="3 11 22 2 13 21 11 13 3 11" />
+        </svg>
+      </button>
+
+      <span class="map-actions-sep" aria-hidden="true"></span>
+
+      <button id="btn-zoom-in" class="map-action-btn" title="Zoom in (+)" aria-label="Zoom in">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+      </button>
+
+      <button id="btn-zoom-out" class="map-action-btn" title="Zoom out (-)" aria-label="Zoom out">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+          <path d="M5 12h14" />
+        </svg>
+      </button>
+    </aside>
 
     <div id="attribution-text" class="attribution">© OpenStreetMap · OpenFreeMap · OSRM</div>
 

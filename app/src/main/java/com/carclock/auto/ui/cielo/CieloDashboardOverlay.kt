@@ -501,16 +501,12 @@ internal fun CieloDashboardOverlay(
     ) {
         val maxWidthDp = maxWidth.value.roundToInt()
         val maxHeightDp = maxHeight.value.roundToInt()
-        val isWideLayout = isCieloWideLayout(maxWidthDp, maxHeightDp)
-        val compact = maxHeight < 460.dp || maxWidth < 900.dp
-        val railWidthDp = if (compact) 76 else 88
-        val dockHeightDp = if (compact) 72 else 82
-        val maxRightPanelForCorridor = (maxWidthDp - railWidthDp - 36 - 320).coerceAtLeast(300)
-        val deckWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.35f).toInt().coerceIn(310, 436).coerceAtMost(maxRightPanelForCorridor)
-        } else {
-            (maxWidth.value - 24f).toInt().coerceAtLeast(248)
-        }
+        val chrome = computeCieloChromeDimensions(maxWidthDp, maxHeightDp)
+        val isWideLayout = chrome.isWideLayout
+        val compact = chrome.compact
+        val railWidthDp = chrome.railWidthDp
+        val dockHeightDp = chrome.dockHeightDp
+        val deckWidthDp = chrome.deckWidthDp
         val deckHeightDp = if (measuredPortraitDeckHeightDp > 0) {
             measuredPortraitDeckHeightDp
         } else if (compact) {
@@ -518,11 +514,7 @@ internal fun CieloDashboardOverlay(
         } else {
             270
         }
-        val windowWidthDp = if (isWideLayout) {
-            (maxWidth.value * 0.50f).toInt().coerceIn(360, 590).coerceAtMost(maxRightPanelForCorridor)
-        } else {
-            (maxWidth.value - 24f).toInt().coerceAtLeast(280)
-        }
+        val windowWidthDp = chrome.windowWidthDp
 
         // Continuously keep Drive3D HUD safe insets & optical camera view-offset synced with BOTH
         // physical display cutouts/car insets AND floating Cielo chrome.
