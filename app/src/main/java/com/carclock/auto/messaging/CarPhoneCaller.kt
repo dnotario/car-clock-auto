@@ -34,7 +34,7 @@ object CarPhoneCaller {
             return Result.failure(IllegalArgumentException("Recipient phone number is empty"))
         }
         if (!hasCallPhonePermission(context)) {
-            return Result.failure(SecurityException("Grant Phone Call permission in CarClock Auto first"))
+            return Result.failure(SecurityException("Grant Phone Call permission in Rumbo Auto first"))
         }
 
         val appCtx = context.applicationContext

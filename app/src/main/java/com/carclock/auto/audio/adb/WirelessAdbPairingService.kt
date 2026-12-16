@@ -156,7 +156,7 @@ class WirelessAdbPairingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_rumbo)
             .setContentTitle("Searching for pairing service…")
             .setContentText("Go to Developer Options → Wireless debugging → Pair device with pairing code")
             .setStyle(
@@ -199,7 +199,7 @@ class WirelessAdbPairingService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_rumbo)
             .setContentTitle("Pairing service found (port $port)")
             .setContentText(errorHint ?: "Tap 'Enter pairing code' and type the 6-digit code shown on screen")
             .setOngoing(true)
@@ -211,8 +211,8 @@ class WirelessAdbPairingService : Service() {
 
     private fun buildWorkingNotification(message: String): Notification =
         NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle("CarClock Auto Audio Setup")
+            .setSmallIcon(R.drawable.ic_stat_rumbo)
+            .setContentTitle("Rumbo Auto Audio Setup")
             .setContentText(message)
             .setOngoing(true)
             .setProgress(0, 0, true)
@@ -226,7 +226,7 @@ class WirelessAdbPairingService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val notif = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_rumbo)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

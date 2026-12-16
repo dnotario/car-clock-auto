@@ -316,7 +316,7 @@ object WirelessAdbAudioManager {
             }.getOrNull()
             if (loaded != null) return loaded
         }
-        val generated = SelfSignedCertificate.generate("CarClock Auto")
+        val generated = SelfSignedCertificate.generate("Rumbo Auto")
         certFile.writeText(CertificateStore.pem("CERTIFICATE", generated.certificate.encoded))
         keyFile.writeText(CertificateStore.pem("PRIVATE KEY", generated.keyPair.private.encoded))
         return generated.certificate to generated.keyPair.private
@@ -350,6 +350,6 @@ object WirelessAdbAudioManager {
 
         override fun getPrivateKey(): PrivateKey = key
         override fun getCertificate(): Certificate = cert
-        override fun getDeviceName(): String = "CarClockAuto"
+        override fun getDeviceName(): String = "RumboAuto"
     }
 }

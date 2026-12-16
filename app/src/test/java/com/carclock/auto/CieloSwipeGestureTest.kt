@@ -777,4 +777,46 @@ class CieloSwipeGestureTest {
         composeRule.waitForIdle()
         assertEquals("Swiping right on ultrawide Messaging card must collapse column", 1, hideCount)
     }
+
+    @Test
+    fun browseSpotifyHeaderButtonOpensMediaWindowDirectly() {
+        var openMediaClicks = 0
+        var cycleSessionCalls = 0
+        val tokens = cieloTokens(nightMode = true)
+        val spotifySnap = sampleSnapshot()
+        val otherSnap = spotifySnap.copy(packageName = "com.google.android.apps.youtube.music", appLabel = "YT Music")
+
+        composeRule.setContent {
+            MaterialTheme {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CieloMediaCard(
+                        nowPlaying = spotifySnap,
+                        activeSessions = listOf(spotifySnap, otherSnap),
+                        actionStatus = null,
+                        tokens = tokens,
+                        compact = false,
+                        fillHeight = false,
+                        onTogglePlayPause = {},
+                        onSkipPrevious = {},
+                        onSkipNext = {},
+                        onCycleSession = { cycleSessionCalls++ },
+                        onOpenMediaWindow = { openMediaClicks++ },
+                        modifier = Modifier.width(420.dp),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tapping the clear "Browse Spotify" pill always opens the Media browser even with 2 sessions
+        composeRule.onNodeWithText("Browse Spotify").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Tapping Browse Spotify must open Media browser window", 1, openMediaClicks)
+        assertEquals("Tapping Browse Spotify must not hijack tap to cycle sessions", 0, cycleSessionCalls)
+
+        // Separate source-switcher button cycles sessions cleanly
+        composeRule.onNodeWithContentDescription("Switch media source").performClick()
+        composeRule.waitForIdle()
+        assertEquals("Tapping source switcher must cycle sessions", 1, cycleSessionCalls)
+    }
 }

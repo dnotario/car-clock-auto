@@ -96,7 +96,7 @@ internal fun WebAppsPage(
                         fontWeight = FontWeight.SemiBold,
                     )
                     Text(
-                        text = "Runs natively inside the car screen. Installed Chrome PWAs auto-appear, or paste any URL from CarClock Auto on phone.",
+                        text = "Runs natively inside the car screen. Installed Chrome PWAs auto-appear, or paste any URL from Rumbo Auto on phone.",
                         color = palette.secondaryText,
                         fontSize = 13.sp,
                         maxLines = 1,

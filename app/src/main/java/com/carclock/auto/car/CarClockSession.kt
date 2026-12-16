@@ -113,7 +113,7 @@ class CarClockSession(
         identity = identity,
         phone = PhoneDescription(
             deviceName = deviceName(),
-            label = "CarClock Auto",
+            label = "Rumbo Auto",
         ),
         callbacks = this,
         log = AppLog,
@@ -595,7 +595,7 @@ class CarClockSession(
                     ch.status(
                         MediaPlaybackStatus.newBuilder()
                             .setState(MediaPlaybackStatus.State.STOPPED)
-                            .setMediaSource("CarClock Auto")
+                            .setMediaSource("Rumbo Auto")
                             .build(),
                     )
                 }
