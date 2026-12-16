@@ -132,6 +132,12 @@
             android:exported="false"
             android:foregroundServiceType="connectedDevice|mediaProjection|location|microphone" />
 
+        <!-- Short-lived foreground service for Shizuku-style Wireless Debugging notification pairing. -->
+        <service
+            android:name=".audio.adb.WirelessAdbPairingService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
+
         <!-- Optional notification listener enabling MediaSessionManager active-session controls on the car screen. -->
         <service
             android:name=".media.CarMediaNotificationListener"

@@ -18,3 +18,20 @@
 
 # Keep source file and line numbers for readable crash stack traces.
 -keepattributes SourceFile,LineNumberTable
+
+# Keep ShellAudioHelper invoked directly by `app_process` under UID 2000 (shell) for REMOTE_SUBMIX audio capture.
+-keep class com.carclock.auto.audio.shell.ShellAudioHelper {
+    public static void main(java.lang.String[]);
+}
+-keep class com.carclock.auto.audio.shell.ShellAudioHelper$** { *; }
+-keep class com.carclock.auto.audio.shell.SubmixProtocol { *; }
+-keep class com.carclock.auto.audio.shell.SubmixProtocol$** { *; }
+
+# Keep Wireless Debugging ADB client, native BoringSSL SPAKE2 JNI bindings, and Conscrypt TLS 1.3 provider.
+-keep class io.github.muntashirakon.adb.** { *; }
+-keep class io.github.muntashirakon.crypto.spake2.** { *; }
+-keep class org.conscrypt.** { *; }
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn sun.security.**
+
