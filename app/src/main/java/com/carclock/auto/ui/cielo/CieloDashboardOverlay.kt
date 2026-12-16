@@ -1779,13 +1779,12 @@ internal fun CieloWideDashboardColumn(
             onSkipNext = { CarMediaHub.skipNext() },
             onCycleSession = { CarMediaHub.cycleSession(it) },
             onOpenMediaWindow = onOpenMediaWindow,
-            onCollapseColumn = onHideColumn,
             onSeekTo = onSeekTo,
             onOpenJumpTarget = onOpenJumpTarget,
             onOpenContextTarget = onOpenContextTarget,
             onOpenQueue = onOpenQueue,
             modifier = Modifier
-                .weight(0.53f)
+                .weight(0.52f)
                 .fillMaxWidth(),
         )
 
@@ -1803,7 +1802,7 @@ internal fun CieloWideDashboardColumn(
             onMarkRead = onMarkRead,
             onOpenMessagingWindow = onOpenMessagingWindow,
             modifier = Modifier
-                .weight(0.47f)
+                .weight(0.48f)
                 .fillMaxWidth(),
         )
     }
@@ -1943,7 +1942,7 @@ internal fun CieloSwipeableCardDeck(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    imageVector = if (isWideLayout) CarIcons.ChevronRight else CarIcons.Close,
+                    imageVector = CarIcons.Close,
                     contentDescription = "Hide card for full-screen map",
                     tint = tokens.textSecondary,
                     modifier = Modifier.size(22.dp),

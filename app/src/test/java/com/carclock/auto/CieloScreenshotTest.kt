@@ -2020,6 +2020,93 @@ class CieloScreenshotTest {
         }
     }
 
+    @Test
+    @Config(sdk = [35], qualifiers = "w1280dp-h540dp-mdpi")
+    fun renderCielo25UltrawideCarDashboard() {
+        val (sessions, threads, speech) = sampleData()
+        val podcastSession = sessions.first().copy(
+            title = "Ian Bremmer: The Biggest Risks of 2026",
+            artist = "Spotify",
+            album = "Prof G Markets",
+            isPodcast = true,
+            durationMs = 2_328_000L,
+            positionMs = 186_000L,
+            canSave = true,
+            canToggleShuffle = false,
+            canToggleRepeat = false,
+        )
+        val chatThread = threads.first().copy(
+            key = "chat-seval",
+            packageName = "com.google.android.apps.dynamite",
+            appLabel = "Chat",
+            channel = ChannelType.WHATSAPP,
+            title = "SEVAL DRI",
+            isGroup = true,
+            messages = listOf(
+                MessageLine(
+                    "Vidya Daundkar",
+                    "Narsi Villori is the owner of the Models API. Rahul can help review it tomorrow.",
+                    System.currentTimeMillis() - 10_800_000L,
+                    fromUser = false,
+                ),
+            ),
+            canReply = true,
+            lastTimeMs = System.currentTimeMillis() - 10_800_000L,
+        )
+        val tokens = cieloTokens(nightMode = true, artworkSeed = Color(0xFF22C55E))
+        val mapBg = loadMapBg("map_night_dashboard.png")
+
+        captureScene("cielo_25_ultrawide_car_dashboard.png") {
+            SceneFrame(mapBg = mapBg, fallbackBg = Color(0xFF0A101E)) {
+                CieloFloatingRail(
+                    vertical = true,
+                    openWindow = CieloOverlayWindow.NONE,
+                    deckVisible = true,
+                    isPlaying = true,
+                    unreadCount = 1,
+                    voiceListening = false,
+                    voiceModeIsReply = false,
+                    tokens = tokens,
+                    compact = false,
+                    clockOverride = "5:54",
+                    onMapsClick = {},
+                    onMediaClick = {},
+                    onMessagesClick = {},
+                    onVoiceClick = {},
+                    onSettingsClick = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .width(88.dp),
+                )
+
+                com.carclock.auto.ui.CieloWideDashboardColumn(
+                    nowPlaying = podcastSession,
+                    activeSessions = listOf(podcastSession, sessions[1]),
+                    mediaActionStatus = null,
+                    threads = listOf(chatThread),
+                    speakingThreadKey = null,
+                    listenerEnabled = true,
+                    speechStatus = speech,
+                    tokens = tokens,
+                    compact = false,
+                    onHideColumn = {},
+                    onOpenMediaWindow = {},
+                    onOpenMessagingWindow = {},
+                    onToggleReadThread = {},
+                    onVoiceReplyThread = {},
+                    onQuickReply = { _, _ -> },
+                    onMarkRead = {},
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .padding(top = 14.dp, bottom = 14.dp, end = 14.dp)
+                        .width(420.dp)
+                        .fillMaxHeight(),
+                )
+            }
+        }
+    }
+
     @Composable
     private fun SceneFrame(
         mapBg: ImageBitmap?,

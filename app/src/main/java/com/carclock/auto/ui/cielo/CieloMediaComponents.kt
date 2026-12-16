@@ -158,7 +158,6 @@ internal fun CieloMediaCard(
     onSkipNext: () -> Unit,
     onCycleSession: (Int) -> Unit,
     onOpenMediaWindow: () -> Unit,
-    onCollapseColumn: (() -> Unit)? = null,
     onSeekTo: (Long) -> Unit = { CarMediaHub.seekTo(it) },
     onSeekRelative: (Long) -> Unit = { CarMediaHub.seekRelative(it) },
     onToggleShuffle: () -> Unit = { CarMediaHub.toggleShuffle() },
@@ -185,7 +184,7 @@ internal fun CieloMediaCard(
     val glowAlpha = if (tokens.isDark) 0.34f else 0.18f
     val secondaryGlowAlpha = if (tokens.isDark) 0.16f else 0.09f
 
-    Column(
+    BoxWithConstraints(
         modifier = modifier
             .cieloStainedGlass(
                 shape = cardShape,
@@ -216,15 +215,24 @@ internal fun CieloMediaCard(
                     radius = size.maxDimension * 0.56f,
                     center = Offset(size.width * 0.86f, size.height * 0.24f),
                 )
-            }
-            .padding(if (compact) 12.dp else 14.dp),
-        verticalArrangement = if (fillHeight) {
-            Arrangement.SpaceBetween
-        } else {
-            Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
-        },
+            },
     ) {
-        // Header: source pill (tap to switch sessions) + live playing equalizer + library & collapse controls
+        val heightTight = fillHeight && maxHeight < 324.dp
+        val effectiveCompact = compact || heightTight
+        val cardPadding = if (effectiveCompact) 12.dp else 14.dp
+        val headerBtnSize = if (effectiveCompact) 42.dp else 46.dp
+
+        Column(
+            modifier = Modifier
+                .then(if (fillHeight) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+                .padding(cardPadding),
+            verticalArrangement = if (fillHeight) {
+                Arrangement.SpaceBetween
+            } else {
+                Arrangement.spacedBy(if (effectiveCompact) 8.dp else 10.dp)
+            },
+        ) {
+        // Header: source pill (tap to switch sessions) + live playing equalizer + library browse icon (swipe right anywhere to collapse)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -233,14 +241,14 @@ internal fun CieloMediaCard(
             Row(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .defaultMinSize(minHeight = if (compact) 46.dp else 50.dp)
+                    .defaultMinSize(minHeight = headerBtnSize)
                     .clip(CircleShape)
                     .background(tokens.tonalContainer)
                     .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
                     .cieloTactileClickable {
                         if (activeSessions.size > 1) onCycleSession(+1) else onOpenMediaWindow()
                     }
-                    .padding(horizontal = 15.dp, vertical = 8.dp),
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -257,7 +265,7 @@ internal fun CieloMediaCard(
                 Text(
                     text = nowPlaying?.appLabel ?: "Media",
                     color = tokens.textPrimary,
-                    fontSize = if (compact) CieloType.LabelCompact else CieloType.ActionCompact,
+                    fontSize = if (effectiveCompact) CieloType.LabelCompact else CieloType.ActionCompact,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -275,44 +283,21 @@ internal fun CieloMediaCard(
                 }
             }
 
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(CieloTouch.MinSpacing),
-                verticalAlignment = Alignment.CenterVertically,
+            Box(
+                modifier = Modifier
+                    .size(headerBtnSize)
+                    .clip(CircleShape)
+                    .background(tokens.tonalContainer)
+                    .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
+                    .cieloTactileClickable(onClick = onOpenMediaWindow),
+                contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(if (compact) 46.dp else 50.dp)
-                        .clip(CircleShape)
-                        .background(tokens.tonalContainer)
-                        .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
-                        .cieloTactileClickable(onClick = onOpenMediaWindow),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = CarIcons.QueueMusic,
-                        contentDescription = "Browse media library",
-                        tint = primaryColor,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-                if (onCollapseColumn != null) {
-                    Box(
-                        modifier = Modifier
-                            .size(if (compact) 46.dp else 50.dp)
-                            .clip(CircleShape)
-                            .background(tokens.tonalContainer)
-                            .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
-                            .cieloTactileClickable(onClick = onCollapseColumn),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = CarIcons.ChevronRight,
-                            contentDescription = "Hide dashboard cards for full-screen map",
-                            tint = tokens.textSecondary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = CarIcons.QueueMusic,
+                    contentDescription = "Browse media library",
+                    tint = primaryColor,
+                    modifier = Modifier.size(22.dp),
+                )
             }
         }
 
@@ -321,12 +306,13 @@ internal fun CieloMediaCard(
             val contextTarget = remember(nowPlaying) { CarMediaHub.resolveContextTarget(nowPlaying) }
             val showRichRow = nowPlaying.isSpotify || nowPlaying.isPodcast || nowPlaying.canSave ||
                 nowPlaying.canToggleShuffle || nowPlaying.canToggleRepeat
+            val showActionDock = showRichRow && (!fillHeight || this@BoxWithConstraints.maxHeight >= 324.dp)
 
             // Animated Track Hero (3 locked single-line text slots — zero vertical jank AND zero descender clipping)
             val heroMinHeight = when {
-                compact -> 72.dp
-                fillHeight && !showRichRow -> 86.dp
-                else -> 80.dp
+                effectiveCompact -> 68.dp
+                fillHeight && !showActionDock -> 84.dp
+                else -> 78.dp
             }
             AnimatedContent(
                 targetState = "${nowPlaying.packageName}:${nowPlaying.title}:${nowPlaying.artist}",
@@ -356,15 +342,15 @@ internal fun CieloMediaCard(
                                 onOpenMediaWindow()
                             }
                         },
-                    horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (effectiveCompact) 12.dp else 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     CieloArtworkThumb(
                         snapshot = nowPlaying,
                         sizeDp = when {
-                            compact -> 58
-                            fillHeight && showRichRow -> 72
-                            fillHeight -> 80
+                            effectiveCompact -> 58
+                            fillHeight && showActionDock -> 72
+                            fillHeight -> 78
                             else -> 70
                         },
                         tokens = tokens,
@@ -378,8 +364,8 @@ internal fun CieloMediaCard(
                         Text(
                             text = nowPlaying.title,
                             color = tokens.textPrimary,
-                            fontSize = if (compact) CieloType.TitleCompact else CieloType.Title,
-                            lineHeight = if (compact) 23.sp else 27.sp,
+                            fontSize = if (effectiveCompact) CieloType.TitleCompact else CieloType.Title,
+                            lineHeight = if (effectiveCompact) 23.sp else 27.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = (-0.4).sp,
                             minLines = 1,
@@ -390,8 +376,8 @@ internal fun CieloMediaCard(
                         Text(
                             text = actionStatus ?: nowPlaying.artist.ifBlank { nowPlaying.appLabel },
                             color = if (actionStatus != null) primaryColor else tokens.textSecondary,
-                            fontSize = if (compact) CieloType.BodyCompact else CieloType.Body,
-                            lineHeight = if (compact) 21.sp else 24.sp,
+                            fontSize = if (effectiveCompact) CieloType.BodyCompact else CieloType.Body,
+                            lineHeight = if (effectiveCompact) 21.sp else 24.sp,
                             fontWeight = FontWeight.SemiBold,
                             minLines = 1,
                             maxLines = 1,
@@ -430,8 +416,8 @@ internal fun CieloMediaCard(
                             } else {
                                 tokens.textMuted
                             },
-                            fontSize = if (compact) CieloType.Meta else CieloType.LabelCompact,
-                            lineHeight = if (compact) 18.sp else 20.sp,
+                            fontSize = if (effectiveCompact) CieloType.Meta else CieloType.LabelCompact,
+                            lineHeight = if (effectiveCompact) 18.sp else 20.sp,
                             fontWeight = if (hasDistinctContext) FontWeight.SemiBold else FontWeight.Medium,
                             minLines = 1,
                             maxLines = 1,
@@ -470,7 +456,7 @@ internal fun CieloMediaCard(
                         seconds = 15,
                         contentDescription = "Rewind 15 seconds",
                         tokens = tokens,
-                        compact = compact,
+                        compact = effectiveCompact,
                         onClick = { onSeekRelative(-15_000L) },
                     )
                 } else {
@@ -479,7 +465,7 @@ internal fun CieloMediaCard(
                         contentDescription = "Previous track",
                         enabled = nowPlaying.canSkipPrevious,
                         tokens = tokens,
-                        compact = compact,
+                        compact = effectiveCompact,
                         onClick = onSkipPrevious,
                     )
                 }
@@ -488,7 +474,7 @@ internal fun CieloMediaCard(
                     isPlaying = nowPlaying.isPlaying,
                     accentColor = primaryColor,
                     onAccentColor = tokens.onPrimary,
-                    compact = compact,
+                    compact = effectiveCompact,
                     onClick = onTogglePlayPause,
                 )
 
@@ -498,7 +484,7 @@ internal fun CieloMediaCard(
                         seconds = 15,
                         contentDescription = "Forward 15 seconds",
                         tokens = tokens,
-                        compact = compact,
+                        compact = effectiveCompact,
                         onClick = { onSeekRelative(15_000L) },
                     )
                 } else {
@@ -507,20 +493,20 @@ internal fun CieloMediaCard(
                         contentDescription = "Next track",
                         enabled = nowPlaying.canSkipNext,
                         tokens = tokens,
-                        compact = compact,
+                        compact = effectiveCompact,
                         onClick = onSkipNext,
                     )
                 }
             }
 
-            // Zero-scroll, full-width, car-safe Action Dock (never conflicts with card right-swipe)
-            if (showRichRow) {
+            // Zero-scroll, full-width, car-safe Action Dock (rendered only when card height fits cleanly without clipping)
+            if (showActionDock) {
                 CieloMediaActionDock(
                     nowPlaying = nowPlaying,
                     jumpTarget = jumpTarget,
                     tokens = tokens,
                     primaryColor = primaryColor,
-                    compact = compact,
+                    compact = effectiveCompact,
                     onToggleLike = onToggleLike,
                     onCyclePodcastSpeed = onCyclePodcastSpeed,
                     onOpenJumpTarget = onOpenJumpTarget,
@@ -539,7 +525,7 @@ internal fun CieloMediaCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(if (compact) 54.dp else 62.dp)
+                        .size(if (effectiveCompact) 54.dp else 62.dp)
                         .clip(RoundedCornerShape(CieloShape.ArtRadius))
                         .background(tokens.tonalContainer),
                     contentAlignment = Alignment.Center,
@@ -548,7 +534,7 @@ internal fun CieloMediaCard(
                         imageVector = CarIcons.MusicNote,
                         contentDescription = null,
                         tint = primaryColor,
-                        modifier = Modifier.size(if (compact) 26.dp else 30.dp),
+                        modifier = Modifier.size(if (effectiveCompact) 26.dp else 30.dp),
                     )
                 }
                 Column(
@@ -558,7 +544,7 @@ internal fun CieloMediaCard(
                     Text(
                         text = "Ready to Play",
                         color = tokens.textPrimary,
-                        fontSize = if (compact) CieloType.TitleCompact else CieloType.Title,
+                        fontSize = if (effectiveCompact) CieloType.TitleCompact else CieloType.Title,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                     )
@@ -582,7 +568,7 @@ internal fun CieloMediaCard(
                     filled = true,
                     accentColor = primaryColor,
                     tokens = tokens,
-                    compact = compact,
+                    compact = effectiveCompact,
                     onClick = onTogglePlayPause,
                     modifier = Modifier.weight(1f),
                 )
@@ -592,11 +578,12 @@ internal fun CieloMediaCard(
                     filled = false,
                     accentColor = primaryColor,
                     tokens = tokens,
-                    compact = compact,
+                    compact = effectiveCompact,
                     onClick = onOpenMediaWindow,
                     modifier = Modifier.weight(1f),
                 )
             }
+        }
         }
     }
 }
