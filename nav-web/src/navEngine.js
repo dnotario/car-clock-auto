@@ -168,6 +168,7 @@ export class NavEngine {
     // GPS tracking & kinematic dead-reckoning state
     this.gpsWatchId = null;
     this.gpsFuser = new GpsDeadReckoner();
+    this.roadMatcher = null;
     this.hasRealGps = false;
 
     // Route state
@@ -177,6 +178,7 @@ export class NavEngine {
     this.activeStepIdx = 0;
     this.arrived = false;
     this.lastSpokenStep = -1;
+    this.needsReroute = false;
 
     // Manual keyboard state
     this.keys = {
@@ -186,6 +188,11 @@ export class NavEngine {
       right: false,
       brake: false,
     };
+  }
+
+  /** Register a vector road-network matcher `(x, z, headingRad, opts) => match | null` */
+  setRoadMatcher(fn) {
+    this.roadMatcher = typeof fn === 'function' ? fn : null;
   }
 
   /** Teleport vehicle to a new lat/lon and re-anchor local projection */
@@ -679,10 +686,12 @@ export class NavEngine {
     this.activeStepIdx = steps.length > 1 ? 1 : 0;
     this.arrived = false;
     this.lastSpokenStep = -1;
+    this.needsReroute = false;
     this.isNavigating = Boolean(autoStart);
+    this.gpsFuser.resetRoute();
 
-    // Align heading along route start
-    if (points.length >= 2) {
+    // Align heading along route start in simulation/manual modes (never overwrite live GPS velocity)
+    if (points.length >= 2 && this.driveMode !== 'gps') {
       if (this.driveMode === 'auto') {
         this.x = points[0].x;
         this.z = points[0].z;
@@ -751,6 +760,8 @@ export class NavEngine {
     this.routeProgressDist = 0;
     this.activeStepIdx = 0;
     this.arrived = false;
+    this.needsReroute = false;
+    this.gpsFuser.resetRoute();
   }
 
   /** Sample position & tangent heading at distance d along the active route */
@@ -946,21 +957,28 @@ export class NavEngine {
   }
 
   _updateGpsDrive(dt, nowMonoMs = performance.now()) {
-    const state = this.gpsFuser.step(dt, nowMonoMs);
+    const state = this.gpsFuser.step(dt, nowMonoMs, {
+      route: this.route,
+      isNavigating: this.isNavigating,
+      findNearestRoad: this.roadMatcher,
+    });
     this.x = state.x;
     this.z = state.z;
     this.heading = state.heading;
     this.speedMps = state.speedMps;
     this.steer = state.steer;
     this.braking = state.braking;
+    this.needsReroute = Boolean(state.needsReroute);
 
     if (this.route) {
-      const proj = this._projectOntoRoute();
-      if (proj) {
-        this.routeProgressDist = proj.alongDist;
-        if (this.route.totalDist - this.routeProgressDist < 22) {
-          this.arrived = true;
-        }
+      if (Number.isFinite(state.routeAlongDist)) {
+        this.routeProgressDist = state.routeAlongDist;
+      } else {
+        const proj = this._projectOntoRoute();
+        if (proj) this.routeProgressDist = proj.alongDist;
+      }
+      if (this.route.totalDist - this.routeProgressDist < 22) {
+        this.arrived = true;
       }
     }
   }
@@ -971,6 +989,8 @@ export class NavEngine {
         hasRoute: false,
         speedMps: Math.abs(this.speedMps),
         heading: this.heading,
+        snapMode: this.gpsFuser.snapMode,
+        needsReroute: false,
       };
     }
 
@@ -1008,6 +1028,9 @@ export class NavEngine {
         ? step.lanes
         : null;
 
+    const rerouteFlag = this.needsReroute;
+    this.needsReroute = false;
+
     return {
       hasRoute: true,
       isNavigating: this.isNavigating,
@@ -1028,6 +1051,8 @@ export class NavEngine {
       remainingSec,
       speedMps: Math.abs(this.speedMps),
       heading: this.heading,
+      snapMode: this.gpsFuser.snapMode,
+      needsReroute: rerouteFlag,
     };
   }
 }

@@ -1,6 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
-import { LocalProjection, formatDistance, formatDuration, haversineMeters } from './geo.js';
+import { LocalProjection, formatDistance, formatDuration, haversineMeters, lerpAngle } from './geo.js';
 import { THEMES, createSkyDome } from './themes.js';
 import { TileWorld } from './tileWorld.js';
 import { HeroVehicle } from './vehicle.js';
@@ -254,6 +254,7 @@ const projection = new LocalProjection(PRESET_CITIES.sf.lat, PRESET_CITIES.sf.lo
 const nav = new NavEngine(projection);
 const world = new TileWorld(scene, projection, activeTheme, () => {});
 if (snapshotMode) world.offlineOnly = true;
+nav.setRoadMatcher((x, z, headingRad, opts) => world.findNearestRoadMatch(x, z, headingRad, opts));
 const satellite = new SatelliteLayer(scene, projection, renderer.capabilities.getMaxAnisotropy());
 const vehicle = new HeroVehicle(scene);
 const routeRenderer = new RouteRenderer(scene, activeTheme);
@@ -352,6 +353,9 @@ function setUxState(nextState) {
 }
 
 function resetPanAndOrbit(resetZoom = false) {
+  if (Math.hypot(panOffsetX, panOffsetZ) > 4) {
+    startCameraTransition();
+  }
   panOffsetX = 0;
   panOffsetZ = 0;
   panVelX = 0;
@@ -1577,9 +1581,25 @@ function handlePointerEnd(e) {
 window.addEventListener('pointerup', handlePointerEnd);
 window.addEventListener('pointercancel', handlePointerEnd);
 
-// ---------- Apple / Google Maps 3D Camera (Pan + Extended Zoom + Chase + Route Overview) ----------
+// ---------- Apple / Google Maps 3D Camera (Vehicle-Locked Polar Rig + Pan + Zoom + Route Overview) ----------
 const camPos = new THREE.Vector3(0, 38, 44);
 const camLook = new THREE.Vector3(0, 0, -45);
+let camHeading = 0;
+let camSpeedRatio = 0;
+let camRigHeight = 96;
+let camRigBack = 65;
+let camRigLookAhead = 14;
+let camRigLookY = 0;
+let camWasOverview = false;
+let camTransBlend = 0;
+const camTransPos = new THREE.Vector3();
+const camTransLook = new THREE.Vector3();
+
+function startCameraTransition() {
+  camTransPos.copy(camPos);
+  camTransLook.copy(camLook);
+  camTransBlend = 1.0;
+}
 
 function updateCamera(dt, snap = false) {
   // Apply smooth coasting inertia after a pan flick
@@ -1611,7 +1631,7 @@ function updateCamera(dt, snap = false) {
 
   userZoomScale = snap
     ? targetZoomScale
-    : userZoomScale + (targetZoomScale - userZoomScale) * Math.min(1, dt * 9.5);
+    : userZoomScale + (targetZoomScale - userZoomScale) * (1 - Math.exp(-9.5 * dt));
   const zScale = userZoomScale;
 
   const desiredPos = new THREE.Vector3();
@@ -1639,67 +1659,107 @@ function updateCamera(dt, snap = false) {
     desiredPos.set(cx + Math.sin(userYawOffset) * back, alt, cz + Math.cos(userYawOffset) * back + spanZ * 0.14);
     desiredLook.set(cx, 0, cz + spanZ * 0.12);
     targetFov = 46;
+    camWasOverview = true;
+
+    const overviewAlpha = snap ? 1 : isDragging || activePointers.size >= 2 ? 0.6 : 1 - Math.exp(-7.5 * dt);
+    camPos.lerp(desiredPos, overviewAlpha);
+    camLook.lerp(desiredLook, snap ? 1 : isDragging || activePointers.size >= 2 ? 0.65 : 1 - Math.exp(-8.5 * dt));
   } else {
+    if (camWasOverview) {
+      camWasOverview = false;
+      if (!snap) startCameraTransition();
+    }
+
     const mode = CAMERA_MODES[cameraModeIdx].id;
-    const heading = nav.heading + userYawOffset;
-    const fwdX = Math.sin(heading);
-    const fwdZ = -Math.cos(heading);
-    const speedRatio = Math.min(1, Math.abs(nav.speedMps) / 28);
+    const targetHeading = nav.heading + userYawOffset;
+    const rawSpeedRatio = Math.min(1, Math.abs(nav.speedMps) / 28);
+    // Heavily smooth speed-reactive camera lift/FOV so GPS speed jitter never pumps the arrow back and forth
+    camSpeedRatio = snap
+      ? rawSpeedRatio
+      : camSpeedRatio + (rawSpeedRatio - camSpeedRatio) * (1 - Math.exp(-0.85 * dt));
     const isIdleExplore = !nav.route && (uxState === 'explore' || uxState === 'search');
 
-    const anchorX = nav.x + panOffsetX;
-    const anchorZ = nav.z + panOffsetZ;
+    let targetHeight;
+    let targetBack;
+    let targetLookAhead;
+    let targetLookY = 0;
 
     if (isIdleExplore && mode === 'chase') {
       // Apple/Google Maps Explore mode: seamlessly scales from close street view (22m) to metro overview (2.4km)
-      const height = Math.min(3600, (96 + userPitchOffset * 55) * zScale);
-      // Gradually tilt more top-down as user zooms way out so wide regional views read like a crisp map
+      targetHeight = Math.min(3600, (96 + userPitchOffset * 55) * zScale);
       const pitchRatio = Math.max(0.22, 0.68 - Math.min(0.46, Math.log2(Math.max(1, zScale)) * 0.14));
-      const backDist = height * pitchRatio;
-      const lookAhead = zScale > 2.5 ? 0 : 14 * Math.min(1.4, zScale);
-      desiredPos.set(anchorX - fwdX * backDist, height, anchorZ - fwdZ * backDist);
-      desiredLook.set(anchorX + fwdX * lookAhead, 0, anchorZ + fwdZ * lookAhead);
+      targetBack = targetHeight * pitchRatio;
+      targetLookAhead = zScale > 2.5 ? 0 : 14 * Math.min(1.4, zScale);
+      targetLookY = 0;
       targetFov = 46;
     } else if (mode === 'chase') {
       // Active driving 3D follow with wide zoom-out support (lifts cleanly from 12m close-up to 2.2km regional view)
-      const height = Math.min(3400, (30 + speedRatio * 6 + userPitchOffset * 34) * Math.pow(zScale, 1.15));
+      targetHeight = Math.min(3400, (30 + camSpeedRatio * 6 + userPitchOffset * 34) * Math.pow(zScale, 1.15));
       const pitchRatio = Math.max(0.28, 1.18 - Math.min(0.88, Math.log2(Math.max(1, zScale)) * 0.28));
-      const backDist = height * pitchRatio;
-      const lookAhead = isPanned ? 0 : (29 + speedRatio * 14) * Math.min(2.0, 0.58 + 0.42 * Math.min(zScale, 2.5));
-      desiredPos.set(anchorX - fwdX * backDist, height, anchorZ - fwdZ * backDist);
-      desiredLook.set(anchorX + fwdX * lookAhead, zScale > 3 ? 0 : 2.0, anchorZ + fwdZ * lookAhead);
-      targetFov = 47 + speedRatio * 4;
+      targetBack = targetHeight * pitchRatio;
+      targetLookAhead = isPanned ? 0 : (29 + camSpeedRatio * 10) * Math.min(2.0, 0.58 + 0.42 * Math.min(zScale, 2.5));
+      targetLookY = zScale > 3 ? 0 : 2.0;
+      targetFov = 47 + camSpeedRatio * 3.5;
     } else if (mode === 'drone') {
-      const height = Math.min(4400, 175 * zScale);
-      const tiltBack = Math.min(height * 0.12, 60);
-      desiredPos.set(anchorX - fwdX * tiltBack, height, anchorZ - fwdZ * tiltBack);
-      desiredLook.set(anchorX, 0, anchorZ);
+      targetHeight = Math.min(4400, 175 * zScale);
+      targetBack = Math.min(targetHeight * 0.12, 60);
+      targetLookAhead = 0;
+      targetLookY = 0;
       targetFov = 48;
     } else {
-      const height = Math.min(2800, (10.2 + userPitchOffset * 16) * Math.pow(zScale, 1.25));
-      const backDist = Math.min(height * 1.75, 18.5 * Math.pow(zScale, 1.15));
-      const lookAhead = isPanned ? 0 : 30 * Math.min(2.0, 0.6 + 0.4 * Math.min(zScale, 2.2));
-      desiredPos.set(anchorX - fwdX * backDist, height, anchorZ - fwdZ * backDist);
-      desiredLook.set(anchorX + fwdX * lookAhead, zScale > 3 ? 0 : 2, anchorZ + fwdZ * lookAhead);
+      targetHeight = Math.min(2800, (10.2 + userPitchOffset * 16) * Math.pow(zScale, 1.25));
+      targetBack = Math.min(targetHeight * 1.75, 18.5 * Math.pow(zScale, 1.15));
+      targetLookAhead = isPanned ? 0 : 30 * Math.min(2.0, 0.6 + 0.4 * Math.min(zScale, 2.2));
+      targetLookY = zScale > 3 ? 0 : 2;
       targetFov = 55;
+    }
+
+    const gestureActive = isDragging || activePointers.size >= 2;
+    const rigAlpha = snap ? 1 : gestureActive ? 0.65 : 1 - Math.exp(-8.0 * dt);
+    const hdgAlpha = snap ? 1 : gestureActive ? 0.65 : 1 - Math.exp(-6.5 * dt);
+
+    camHeading = snap ? targetHeading : lerpAngle(camHeading, targetHeading, hdgAlpha);
+    camRigHeight += (targetHeight - camRigHeight) * rigAlpha;
+    camRigBack += (targetBack - camRigBack) * rigAlpha;
+    camRigLookAhead += (targetLookAhead - camRigLookAhead) * rigAlpha;
+    camRigLookY += (targetLookY - camRigLookY) * rigAlpha;
+
+    // Rigidly anchor camera translation 1:1 to vehicle (nav.x, nav.z) + user pan so the arrow
+    // stays pixel-locked on screen with zero translational rubber-banding at any speed.
+    const anchorX = nav.x + panOffsetX;
+    const anchorZ = nav.z + panOffsetZ;
+    const fwdX = Math.sin(camHeading);
+    const fwdZ = -Math.cos(camHeading);
+
+    desiredPos.set(anchorX - fwdX * camRigBack, camRigHeight, anchorZ - fwdZ * camRigBack);
+    desiredLook.set(anchorX + fwdX * camRigLookAhead, camRigLookY, anchorZ + fwdZ * camRigLookAhead);
+
+    if (snap) {
+      camTransBlend = 0;
+      camPos.copy(desiredPos);
+      camLook.copy(desiredLook);
+    } else if (camTransBlend > 0.005) {
+      camTransBlend *= Math.exp(-7.5 * dt);
+      if (camTransBlend <= 0.005) camTransBlend = 0;
+      camPos.copy(desiredPos).lerp(camTransPos, camTransBlend);
+      camLook.copy(desiredLook).lerp(camTransLook, camTransBlend);
+    } else {
+      camPos.copy(desiredPos);
+      camLook.copy(desiredLook);
     }
   }
 
   // Dynamically expand fog with camera altitude so zoomed-out city/metro vistas stay sharp & readable
-  const fogScale = Math.max(1.0, desiredPos.y / 88);
+  const fogScale = Math.max(1.0, camPos.y / 88);
   scene.fog.near = activeTheme.fogNear * fogScale;
-  scene.fog.far = activeTheme.fogFar * Math.max(fogScale, desiredPos.y / 65);
+  scene.fog.far = activeTheme.fogFar * Math.max(fogScale, camPos.y / 65);
   world.setFogRange(scene.fog.near, scene.fog.far);
 
-  // Use tighter lerp while actively dragging/panning so the map feels 1:1 glued to the finger
-  const lerpFactor = snap ? 1 : isDragging || activePointers.size >= 2 ? 0.58 : Math.min(1, dt * 7.5);
-  camPos.lerp(desiredPos, lerpFactor);
-  camLook.lerp(desiredLook, snap ? 1 : isDragging || activePointers.size >= 2 ? 0.65 : Math.min(1, dt * 9.0));
   camera.position.copy(camPos);
   camera.lookAt(camLook);
 
   if (Math.abs(camera.fov - targetFov) > 0.05) {
-    camera.fov += (targetFov - camera.fov) * (snap ? 1 : Math.min(1, dt * 5));
+    camera.fov += (targetFov - camera.fov) * (snap ? 1 : 1 - Math.exp(-4.5 * dt));
     camera.updateProjectionMatrix();
   }
 }
@@ -2028,6 +2088,8 @@ function scheduleNextFrame(renderDurationMs) {
   }
 }
 
+let rerouteInFlight = false;
+
 function animate(now) {
   const frameStart = performance.now();
   const rawDt = Math.max(0.001, (now - lastTime) / 1000);
@@ -2050,6 +2112,16 @@ function animate(now) {
   }
 
   const hud = nav.update(dt);
+  if (hud.needsReroute && !rerouteInFlight && activeDest && nav.driveMode === 'gps' && nav.isNavigating) {
+    rerouteInFlight = true;
+    showToast('Rerouting…', 1800);
+    previewRouteTo(activeDest.lat, activeDest.lon, activeDest.name, activeDest.subtitle, {
+      autoStart: true,
+      keepStops: true,
+    }).finally(() => {
+      rerouteInFlight = false;
+    });
+  }
 
   vehicle.update(nav.x, nav.z, nav.heading, nav.speedMps, nav.steer, nav.braking, dt);
   updateCamera(dt, firstCameraSnap);
