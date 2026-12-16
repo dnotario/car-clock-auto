@@ -1,7 +1,5 @@
 package com.carclock.auto.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,13 +8,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -169,16 +161,8 @@ internal fun CieloMediaCard(
     onOpenQueue: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val cardBg by animateColorAsState(
-        targetValue = tokens.cardSurface,
-        animationSpec = CieloMotion.snappySpring(),
-        label = "cieloMediaCardBg",
-    )
-    val primaryColor by animateColorAsState(
-        targetValue = tokens.primary,
-        animationSpec = CieloMotion.snappySpring(),
-        label = "cieloMediaPrimary",
-    )
+    val cardBg = tokens.cardSurface
+    val primaryColor = tokens.primary
 
     val cardShape = RoundedCornerShape(CieloShape.CardRadius)
     val glowAlpha = if (tokens.isDark) 0.34f else 0.18f
@@ -232,72 +216,91 @@ internal fun CieloMediaCard(
                 Arrangement.spacedBy(if (effectiveCompact) 8.dp else 10.dp)
             },
         ) {
-        // Header: source pill (tap to switch sessions) + live playing equalizer + library browse icon (swipe right anywhere to collapse)
+        // Header: clear "Browse Spotify" CTA button (always opens Media browser) + optional multi-source switcher
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val appLabel = nowPlaying?.appLabel?.ifBlank { "Media" } ?: "Media"
+            val fullBrowseLabel = "Browse $appLabel"
+            val headerFontSize = if (effectiveCompact) CieloType.LabelCompact else CieloType.ActionCompact
+            val switcherReserve = if (activeSessions.size > 1) 74.dp else 0.dp
+            val browseTextBudget = (this@BoxWithConstraints.maxWidth - cardPadding * 2 - switcherReserve - 56.dp)
+                .coerceAtLeast(0.dp)
+            val fullBrowseFits = rememberCieloTextFits(
+                text = fullBrowseLabel,
+                fontSize = headerFontSize,
+                fontWeight = FontWeight.Bold,
+                availableWidthDp = browseTextBudget,
+            )
+            val browseButtonLabel = if (fullBrowseFits) fullBrowseLabel else "Browse"
+
             Row(
                 modifier = Modifier
                     .weight(1f, fill = false)
                     .defaultMinSize(minHeight = headerBtnSize)
                     .clip(CircleShape)
-                    .background(tokens.tonalContainer)
-                    .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
-                    .cieloTactileClickable {
-                        if (activeSessions.size > 1) onCycleSession(+1) else onOpenMediaWindow()
-                    }
+                    .background(primaryColor.copy(alpha = if (tokens.isDark) 0.22f else 0.14f))
+                    .border(
+                        1.25.dp,
+                        primaryColor.copy(alpha = if (tokens.isDark) 0.58f else 0.42f),
+                        CircleShape,
+                    )
+                    .semantics { contentDescription = fullBrowseLabel }
+                    .cieloTactileClickable(onClick = onOpenMediaWindow)
                     .padding(horizontal = 14.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (nowPlaying?.isPlaying == true) {
-                    CieloPlayingEqualizer(color = tokens.playingGreen)
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(primaryColor),
-                    )
-                }
+                Icon(
+                    imageVector = CarIcons.QueueMusic,
+                    contentDescription = null,
+                    tint = primaryColor,
+                    modifier = Modifier.size(21.dp),
+                )
                 Text(
-                    text = nowPlaying?.appLabel ?: "Media",
+                    text = browseButtonLabel,
                     color = tokens.textPrimary,
-                    fontSize = if (effectiveCompact) CieloType.LabelCompact else CieloType.ActionCompact,
+                    fontSize = headerFontSize,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (activeSessions.size > 1) {
+            }
+
+            if (activeSessions.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .defaultMinSize(minHeight = headerBtnSize)
+                        .clip(CircleShape)
+                        .background(tokens.tonalContainer)
+                        .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
+                        .semantics { contentDescription = "Switch media source" }
+                        .cieloTactileClickable { onCycleSession(+1) }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = CarIcons.UnfoldMore,
+                        contentDescription = null,
+                        tint = tokens.textSecondary,
+                        modifier = Modifier.size(19.dp),
+                    )
                     Text(
-                        text = "• ${activeSessions.size}",
-                        color = tokens.textSecondary,
+                        text = "${activeSessions.size}",
+                        color = tokens.textPrimary,
                         style = TextStyle(
                             fontSize = CieloType.Meta,
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
                         ),
+                        maxLines = 1,
                     )
                 }
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(headerBtnSize)
-                    .clip(CircleShape)
-                    .background(tokens.tonalContainer)
-                    .border(1.dp, tokens.glassRim.copy(alpha = if (tokens.isDark) 0.18f else 0.55f), CircleShape)
-                    .cieloTactileClickable(onClick = onOpenMediaWindow),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = CarIcons.QueueMusic,
-                    contentDescription = "Browse media library",
-                    tint = primaryColor,
-                    modifier = Modifier.size(22.dp),
-                )
             }
         }
 
@@ -308,28 +311,17 @@ internal fun CieloMediaCard(
                 nowPlaying.canToggleShuffle || nowPlaying.canToggleRepeat
             val showActionDock = showRichRow && (!fillHeight || this@BoxWithConstraints.maxHeight >= 324.dp)
 
-            // Animated Track Hero (3 locked single-line text slots — zero vertical jank AND zero descender clipping)
+            // Static Track Hero (3 locked single-line text slots — zero animation, zero vertical jank)
             val heroMinHeight = when {
                 effectiveCompact -> 68.dp
                 fillHeight && !showActionDock -> 84.dp
                 else -> 78.dp
             }
-            AnimatedContent(
-                targetState = "${nowPlaying.packageName}:${nowPlaying.title}:${nowPlaying.artist}",
-                transitionSpec = {
-                    ((slideInHorizontally(
-                        initialOffsetX = { it / 6 },
-                        animationSpec = CieloMotion.snappySpring(),
-                    ) + fadeIn(tween(180))) togetherWith
-                        (slideOutHorizontally(
-                            targetOffsetX = { -it / 6 },
-                            animationSpec = CieloMotion.snappySpring(),
-                        ) + fadeOut(tween(120)))) using SizeTransform(clip = false) { _, _ -> snap() }
-                },
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = heroMinHeight),
-                label = "cieloTrackTransition",
+                contentAlignment = Alignment.CenterStart,
             ) {
                 Row(
                     modifier = Modifier
@@ -475,6 +467,7 @@ internal fun CieloMediaCard(
                     accentColor = primaryColor,
                     onAccentColor = tokens.onPrimary,
                     compact = effectiveCompact,
+                    animated = false,
                     onClick = onTogglePlayPause,
                 )
 
@@ -1904,30 +1897,41 @@ internal fun CieloMorphingPlayPauseButton(
     onAccentColor: Color,
     compact: Boolean,
     denseStrip: Boolean = false,
+    animated: Boolean = true,
     onClick: () -> Unit,
 ) {
-    val cornerRadius by animateDpAsState(
-        targetValue = when {
-            denseStrip && isPlaying -> 16.dp
-            denseStrip -> 24.dp
-            isPlaying -> 22.dp
-            else -> 37.dp
-        },
-        animationSpec = CieloMotion.expressiveSpring(),
-        label = "playPauseCornerMorph",
-    )
-    val width by animateDpAsState(
-        targetValue = when {
-            denseStrip && isPlaying -> 58.dp
-            denseStrip -> 48.dp
-            compact && isPlaying -> 72.dp
-            compact -> 60.dp
-            isPlaying -> 104.dp
-            else -> 76.dp
-        },
-        animationSpec = CieloMotion.expressiveSpring(),
-        label = "playPauseWidthMorph",
-    )
+    val targetCornerRadius = when {
+        denseStrip && isPlaying -> 16.dp
+        denseStrip -> 24.dp
+        isPlaying -> 22.dp
+        else -> 37.dp
+    }
+    val targetWidth = when {
+        denseStrip && isPlaying -> 58.dp
+        denseStrip -> 48.dp
+        compact && isPlaying -> 72.dp
+        compact -> 60.dp
+        isPlaying -> 104.dp
+        else -> 76.dp
+    }
+    val cornerRadius = if (animated) {
+        animateDpAsState(
+            targetValue = targetCornerRadius,
+            animationSpec = CieloMotion.expressiveSpring(),
+            label = "playPauseCornerMorph",
+        ).value
+    } else {
+        targetCornerRadius
+    }
+    val width = if (animated) {
+        animateDpAsState(
+            targetValue = targetWidth,
+            animationSpec = CieloMotion.expressiveSpring(),
+            label = "playPauseWidthMorph",
+        ).value
+    } else {
+        targetWidth
+    }
     val height = when {
         denseStrip -> 46.dp
         compact -> CieloTouch.CompactTarget
