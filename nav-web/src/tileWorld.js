@@ -3,6 +3,7 @@ import { VectorTile } from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import earcut from 'earcut';
 import { latLonToTile, tilePointToLatLon } from './geo.js';
+import { matchPointToRoads } from './roadMatcher.js';
 import {
   createBuildingEdgeMaterial,
   createBuildingMaterial,
@@ -1645,6 +1646,27 @@ export class TileWorld {
     return this._cachedLabels || [];
   }
 
+  /**
+   * Find the closest heading-compatible road centerline from loaded vector tiles around `(x, z)`.
+   * Spatially culls tiles first so per-frame map-matching only inspects 1–4 nearby tiles.
+   */
+  findNearestRoadMatch(x, z, headingRad, options = {}) {
+    const maxDist = options.maxDist ?? 26;
+    const pad = maxDist + 10;
+    const nearbyRoads = [];
+    for (const entry of this.tiles.values()) {
+      if (!entry.roads || entry.roads.length === 0) continue;
+      if (x < entry.minX - pad || x > entry.maxX + pad || z < entry.minZ - pad || z > entry.maxZ + pad) {
+        continue;
+      }
+      for (let i = 0; i < entry.roads.length; i++) {
+        nearbyRoads.push(entry.roads[i]);
+      }
+    }
+    if (nearbyRoads.length === 0) return null;
+    return matchPointToRoads(nearbyRoads, x, z, headingRad, options);
+  }
+
   async _loadTile(z, tx, ty, key) {
     const abortController = new AbortController();
     const nwLL = tilePointToLatLon(tx, ty, z, 0, 0, 1);
@@ -2061,7 +2083,29 @@ export class TileWorld {
         const hasSidewalk =
           !macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && cls !== 'motorway' && spec.sidewalk > 0;
 
-        minimapRoads.push({ pts, tier: spec.tier });
+        let rMinX = Infinity;
+        let rMaxX = -Infinity;
+        let rMinZ = Infinity;
+        let rMaxZ = -Infinity;
+        for (let k = 0; k < pts.length; k++) {
+          const px = pts[k].x;
+          const pz = pts[k].z;
+          if (px < rMinX) rMinX = px;
+          if (px > rMaxX) rMaxX = px;
+          if (pz < rMinZ) rMinZ = pz;
+          if (pz > rMaxZ) rMaxZ = pz;
+        }
+        minimapRoads.push({
+          id: `${tx}/${ty}:${polyId}`,
+          pts,
+          tier: spec.tier,
+          cls,
+          width: roadW,
+          minX: rMinX,
+          maxX: rMaxX,
+          minZ: rMinZ,
+          maxZ: rMaxZ,
+        });
         if (!macroOnly && !isBridge && !isRamp && !noFoot && !isCurvedRing && roadW >= 8.2 && cls !== 'motorway') {
           majorPolylines.push({ pts, width: roadW, polyId });
         }

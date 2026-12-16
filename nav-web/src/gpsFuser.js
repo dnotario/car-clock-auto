@@ -1,4 +1,5 @@
 import { lerpAngle, shortestAngleDiff, xzBearingRad } from './geo.js';
+import { matchPointToRoute, sampleRoutePoint } from './roadMatcher.js';
 
 const MAX_FIX_AGE_SEC = 1.8;
 const MAX_PLAUSIBLE_SPEED_MPS = 65; // ~145 mph
@@ -7,6 +8,12 @@ const FULL_DR_WINDOW_SEC = 2.2;
 const DR_COAST_END_SEC = 4.5;
 const TELEPORT_SNAP_METERS = 2500;
 const HARD_CORRECTION_METERS = 180;
+const ROUTE_FULL_SNAP_M = 18;
+const ROUTE_RELEASE_M = 34;
+const ROAD_FULL_SNAP_M = 14;
+const ROAD_RELEASE_M = 26;
+const OFF_ROUTE_REROUTE_SEC = 3.2;
+const REROUTE_COOLDOWN_MS = 10_000;
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
@@ -22,12 +29,14 @@ function computeFixAgeSec(timestampMs, wallNowMs) {
 }
 
 /**
- * Kinematic GPS dead-reckoning and accuracy-weighted error-correction filter.
+ * Kinematic GPS dead-reckoning, map-matching (route + vector road snapping), and
+ * accuracy-weighted error-correction filter.
  *
- * Bridges 0.5–1 Hz GPS fixes into smooth 60 fps vehicle motion by:
+ * Bridges 0.5–1 Hz GPS fixes into smooth 60 fps road-locked vehicle motion by:
  *  - Compensating for fix pipeline latency using the hardware fix timestamp
  *  - Continuously predicting position & curved heading forward at 60 fps between fixes
  *  - Blending GPS measurement innovations using accuracy-weighted adaptive gain
+ *  - Snapping position & heading onto the active route corridor or nearby vector road centerlines
  *  - Absorbing residual corrections with zero-steady-state-lag visual smoothing
  *  - Freezing heading while stationary or creeping (< 1.5 m/s) to stop stoplight spinning
  *  - Smoothly coasting to a stop if GPS drops out instead of drifting indefinitely
@@ -57,6 +66,21 @@ export class GpsDeadReckoner {
     this.lastFixMonoMs = null;
     this.lastRawFix = null;
     this.lastHeadingSample = null;
+
+    // Map-matching state
+    this.snapMode = 'raw';
+    this.onRoute = false;
+    this.routeAlongDist = null;
+    this.offRouteSec = 0;
+    this.lastRerouteMonoMs = -Infinity;
+    this.lockedRoadId = null;
+  }
+
+  resetRoute() {
+    this.onRoute = false;
+    this.routeAlongDist = null;
+    this.offRouteSec = 0;
+    if (this.snapMode === 'route') this.snapMode = 'raw';
   }
 
   /**
@@ -282,9 +306,10 @@ export class GpsDeadReckoner {
   }
 
   /**
-   * Advance kinematic dead reckoning and zero-lag visual smoothing by `dt` seconds.
+   * Advance kinematic dead reckoning, road/route map-matching, and zero-lag visual smoothing by `dt` seconds.
+   * `mapContext`: optional `{ route, isNavigating, findNearestRoad }`.
    */
-  step(dt, nowMonoMs = performance.now()) {
+  step(dt, nowMonoMs = performance.now(), mapContext = null) {
     const safeDt = clamp(Number.isFinite(dt) ? dt : 0, 0, 0.1);
 
     if (!this.hasFix || this.lastFixMonoMs === null) {
@@ -299,6 +324,9 @@ export class GpsDeadReckoner {
         steer: this.steer,
         braking: this.braking,
         stationary: true,
+        snapMode: this.snapMode,
+        routeAlongDist: this.routeAlongDist,
+        needsReroute: false,
       };
     }
 
@@ -325,19 +353,142 @@ export class GpsDeadReckoner {
     this.estX += stepDx;
     this.estZ += stepDz;
 
-    // Velocity-matched visual smoothing: advance visual pose by the same kinematic step
-    // so steady-state lag is 0m, while GPS innovation corrections glide in smoothly.
-    this.visX += stepDx;
-    this.visZ += stepDz;
-    this.visHeading += yawStep;
+    // Map-matching: Priority 1 = Active route corridor, Priority 2 = Vector tile road network, Priority 3 = Raw estimate
+    let targetX = this.estX;
+    let targetZ = this.estZ;
+    let targetHeading = this.estHeading;
+    let snapped = false;
+    let needsReroute = false;
 
-    const posAlpha = 1 - Math.exp(-8.5 * safeDt);
+    const route = mapContext?.route || null;
+    const isNavigating = Boolean(mapContext?.isNavigating);
+    const findNearestRoad = typeof mapContext?.findNearestRoad === 'function' ? mapContext.findNearestRoad : null;
+
+    if (route && route.points?.length >= 2) {
+      const routeMatch = matchPointToRoute(route, this.estX, this.estZ, this.estHeading, {
+        prevAlongDist: this.routeAlongDist,
+        speedMps: effSpeed,
+        wasOnRoute: this.onRoute,
+      });
+
+      if (routeMatch && routeMatch.matched) {
+        this.onRoute = true;
+        this.offRouteSec = 0;
+        this.snapMode = 'route';
+        this.lockedRoadId = null;
+
+        // Prevent tiny backward GPS longitudinal jitter from ticking route progress backwards while moving
+        let alongDist = routeMatch.alongDist;
+        if (
+          this.routeAlongDist !== null &&
+          !this.stationary &&
+          alongDist < this.routeAlongDist &&
+          this.routeAlongDist - alongDist < 6.0 &&
+          routeMatch.headingDiff < 1.1
+        ) {
+          alongDist = this.routeAlongDist;
+        }
+        this.routeAlongDist = alongDist;
+
+        const sampled = sampleRoutePoint(route.points, alongDist, routeMatch.heading);
+        const snapX = sampled ? sampled.x : routeMatch.x;
+        const snapZ = sampled ? sampled.z : routeMatch.z;
+        const snapHeading = routeMatch.heading;
+
+        // Full 100% road lock within 18m; smooth release taper from 18m..34m so side-turns glide cleanly
+        const weight =
+          routeMatch.lateralDist <= ROUTE_FULL_SNAP_M
+            ? 1
+            : clamp(1 - (routeMatch.lateralDist - ROUTE_FULL_SNAP_M) / (ROUTE_RELEASE_M - ROUTE_FULL_SNAP_M), 0, 1);
+
+        targetX = this.estX + (snapX - this.estX) * weight;
+        targetZ = this.estZ + (snapZ - this.estZ) * weight;
+        if (!this.stationary || this.lastHeadingSample === null) {
+          targetHeading = lerpAngle(this.estHeading, snapHeading, weight * 0.92);
+        } else {
+          targetHeading = this.visHeading;
+        }
+        snapped = true;
+      } else {
+        this.onRoute = false;
+        if (routeMatch) {
+          this.routeAlongDist = routeMatch.alongDist;
+          const clearlyOffRoute =
+            routeMatch.lateralDist > 38 || (effSpeed > 2.5 && routeMatch.headingDiff > 1.9);
+          if (isNavigating && effSpeed > 2.0 && clearlyOffRoute) {
+            this.offRouteSec += safeDt;
+            if (
+              this.offRouteSec >= OFF_ROUTE_REROUTE_SEC &&
+              nowMonoMs - this.lastRerouteMonoMs >= REROUTE_COOLDOWN_MS
+            ) {
+              needsReroute = true;
+              this.lastRerouteMonoMs = nowMonoMs;
+              this.offRouteSec = 0;
+            }
+          } else {
+            this.offRouteSec = Math.max(0, this.offRouteSec - safeDt * 0.5);
+          }
+        }
+      }
+    } else {
+      this.onRoute = false;
+      this.routeAlongDist = null;
+      this.offRouteSec = 0;
+    }
+
+    if (!snapped && findNearestRoad) {
+      const roadMatch = findNearestRoad(this.estX, this.estZ, this.estHeading, {
+        maxDist: ROAD_RELEASE_M,
+        lockedRoadId: this.lockedRoadId,
+        speedMps: effSpeed,
+      });
+
+      if (roadMatch && roadMatch.matched) {
+        this.snapMode = 'road';
+        this.lockedRoadId = roadMatch.roadId;
+
+        // 100% lock within 14m (absorbs typical 3–10m GPS drift), smooth taper 14m..26m for driveways/lots
+        const weight =
+          roadMatch.lateralDist <= ROAD_FULL_SNAP_M
+            ? 1
+            : clamp(1 - (roadMatch.lateralDist - ROAD_FULL_SNAP_M) / (ROAD_RELEASE_M - ROAD_FULL_SNAP_M), 0, 1);
+
+        targetX = this.estX + (roadMatch.x - this.estX) * weight;
+        targetZ = this.estZ + (roadMatch.z - this.estZ) * weight;
+        if (!this.stationary && effSpeed >= 1.5) {
+          targetHeading = lerpAngle(this.estHeading, roadMatch.heading, weight * 0.88);
+        } else if (this.lastHeadingSample === null) {
+          targetHeading = lerpAngle(this.estHeading, roadMatch.heading, weight * 0.85);
+        } else {
+          // Keep heading frozen while parked/stopped at a light
+          targetHeading = this.visHeading;
+        }
+        snapped = true;
+      } else {
+        this.snapMode = 'raw';
+        this.lockedRoadId = null;
+      }
+    } else if (!snapped) {
+      this.snapMode = 'raw';
+      this.lockedRoadId = null;
+    }
+
+    // Velocity-matched visual smoothing: advance visual pose by the kinematic step along the
+    // active travel direction so steady-state lag is 0m, while lateral road snaps & GPS corrections glide in.
+    const visMoveHeading = snapped ? targetHeading : midHeading;
+    this.visX += Math.sin(visMoveHeading) * effSpeed * safeDt;
+    this.visZ -= Math.cos(visMoveHeading) * effSpeed * safeDt;
+    if (!snapped) {
+      this.visHeading += yawStep;
+    }
+
+    const posAlpha = 1 - Math.exp(-9.0 * safeDt);
     const hdgAlpha = 1 - Math.exp(-8.5 * safeDt);
-    this.visX += (this.estX - this.visX) * posAlpha;
-    this.visZ += (this.estZ - this.visZ) * posAlpha;
-    this.visHeading = lerpAngle(this.visHeading, this.estHeading, hdgAlpha);
+    this.visX += (targetX - this.visX) * posAlpha;
+    this.visZ += (targetZ - this.visZ) * posAlpha;
+    this.visHeading = lerpAngle(this.visHeading, targetHeading, hdgAlpha);
 
-    const headingErr = shortestAngleDiff(this.visHeading, this.estHeading);
+    const headingErr = shortestAngleDiff(this.visHeading, targetHeading);
     const targetSteer = this.stationary ? 0 : clamp(this.yawRate * 1.4 + headingErr * 2.0, -1, 1);
     this.steer += (targetSteer - this.steer) * (1 - Math.exp(-10 * safeDt));
 
@@ -349,6 +500,9 @@ export class GpsDeadReckoner {
       steer: this.steer,
       braking: this.braking && effSpeed > 0.5,
       stationary: this.stationary || effSpeed < 0.1,
+      snapMode: this.snapMode,
+      routeAlongDist: this.routeAlongDist,
+      needsReroute,
     };
   }
 }
