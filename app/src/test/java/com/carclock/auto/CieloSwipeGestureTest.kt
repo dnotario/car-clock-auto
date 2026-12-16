@@ -10,6 +10,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -676,5 +677,104 @@ class CieloSwipeGestureTest {
         composeRule.onNodeWithContentDescription("YouTube").performClick()
         composeRule.waitForIdle()
         assertEquals("Tapping YouTube in parked horizontal dock must launch YouTube", 2, youtubeClicks)
+    }
+
+    @Test
+    fun ultrawideDashboardCardsHaveNoRightArrowsAndNeverClip() {
+        var hideCount = 0
+        var listenCount = 0
+        var replyCount = 0
+        val tokens = cieloTokens(nightMode = true)
+        val podcastSnap = sampleSnapshot().copy(
+            title = "Ian Bremmer: The Biggest Geopolitical Risks",
+            artist = "Spotify",
+            album = "Prof G Markets",
+            isPodcast = true,
+            durationMs = 2_328_000L,
+            positionMs = 186_000L,
+        )
+        val chatThread = sampleThread().copy(
+            title = "SEVAL DRI",
+            isGroup = true,
+            messages = listOf(
+                MessageLine(
+                    "Vidya Daundkar",
+                    "Narsi Villori is the owner of the Models API. Rahul can help review it tomorrow.",
+                    System.currentTimeMillis() - 10_800_000L,
+                    false,
+                ),
+            ),
+        )
+        val speech = GeminiNanoSpeechEngine.EngineStatus(
+            phase = GeminiNanoSpeechEngine.EnginePhase.READY,
+            speechMode = GeminiNanoSpeechEngine.SpeechMode.ADVANCED,
+            detail = "Ready",
+        )
+
+        // Exact ultrawide car head-unit height (~540dp display -> 512dp column height after 14dp top/bottom padding)
+        composeRule.setContent {
+            val exclusion = remember { CieloSwipeExclusionRegistry() }
+            CompositionLocalProvider(LocalCieloSwipeExclusion provides exclusion) {
+                MaterialTheme {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CieloWideDashboardColumn(
+                            nowPlaying = podcastSnap,
+                            activeSessions = listOf(podcastSnap),
+                            mediaActionStatus = null,
+                            threads = listOf(chatThread),
+                            speakingThreadKey = null,
+                            listenerEnabled = true,
+                            speechStatus = speech,
+                            tokens = tokens,
+                            compact = false,
+                            onHideColumn = { hideCount++ },
+                            onOpenMediaWindow = {},
+                            onOpenMessagingWindow = {},
+                            onToggleReadThread = { listenCount++ },
+                            onVoiceReplyThread = { replyCount++ },
+                            onQuickReply = { _, _ -> },
+                            onMarkRead = {},
+                            modifier = Modifier
+                                .width(420.dp)
+                                .height(512.dp),
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Neither Media nor Messaging card should expose a redundant right-arrow button
+        assertEquals(
+            "Media card must not show a right-arrow hide button",
+            0,
+            composeRule.onAllNodesWithContentDescription("Hide dashboard cards for full-screen map").fetchSemanticsNodes().size,
+        )
+        assertEquals(
+            "Messaging card must not show a right-arrow open button",
+            0,
+            composeRule.onAllNodesWithContentDescription("Open Messages").fetchSemanticsNodes().size,
+        )
+
+        // 2. Both primary Messaging actions ("Listen" & "Reply") must sit completely inside the 512dp column (zero clipping!)
+        val listenBounds = composeRule.onNodeWithContentDescription("Listen").getUnclippedBoundsInRoot()
+        val replyBounds = composeRule.onNodeWithContentDescription("Reply").getUnclippedBoundsInRoot()
+        val pauseBounds = composeRule.onNodeWithContentDescription("Pause").getUnclippedBoundsInRoot()
+        assertTrue("Listen button bottom (${listenBounds.bottom}) must stay cleanly inside 512dp column", listenBounds.bottom <= 510.dp)
+        assertTrue("Reply button bottom (${replyBounds.bottom}) must stay cleanly inside 512dp column", replyBounds.bottom <= 510.dp)
+        assertTrue("Media Pause button must sit inside top half of ultrawide column, got $pauseBounds", pauseBounds.bottom <= 270.dp)
+
+        // 3. Tapping Listen/Reply and swiping right on the column both work cleanly
+        composeRule.onNodeWithContentDescription("Listen").performClick()
+        composeRule.onNodeWithContentDescription("Reply").performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, listenCount)
+        assertEquals(1, replyCount)
+
+        composeRule.onNodeWithText("SEVAL DRI").performTouchInput {
+            swipeRight(startX = centerLeft.x, endX = centerLeft.x + 240f, durationMillis = 180L)
+        }
+        composeRule.waitForIdle()
+        assertEquals("Swiping right on ultrawide Messaging card must collapse column", 1, hideCount)
     }
 }
