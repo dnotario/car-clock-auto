@@ -65,8 +65,17 @@ object WebAppStore {
         0xFF14B8A6L, // teal
     )
 
+    val YOUTUBE_APP: WebApp = WebApp(
+        id = "builtin-youtube",
+        name = "YouTube",
+        url = "https://m.youtube.com",
+        accentArgb = 0xFFEF4444L,
+        desktopMode = false,
+        builtIn = true,
+    )
+
     val DEFAULT_APPS: List<WebApp> = listOf(
-        WebApp("builtin-youtube", "YouTube", "https://m.youtube.com", 0xFFEF4444L, desktopMode = false, builtIn = true),
+        YOUTUBE_APP,
         WebApp("builtin-google", "Google", "https://www.google.com", 0xFF3B82F6L, desktopMode = false, builtIn = true),
         WebApp("builtin-wikipedia", "Wikipedia", "https://en.m.wikipedia.org", 0xFF64748BL, desktopMode = false, builtIn = true),
         WebApp("builtin-weather", "Weather", "https://www.weather.gov", 0xFF0EA5E9L, desktopMode = false, builtIn = true),
@@ -89,6 +98,27 @@ object WebAppStore {
 
     @Volatile
     private var loadedFile: File? = null
+
+    fun isYouTubeApp(app: WebApp): Boolean {
+        if (app.id == YOUTUBE_APP.id) return true
+        val host = runCatching { URI(app.url).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        return host == "youtube.com" ||
+            host == "www.youtube.com" ||
+            host == "m.youtube.com" ||
+            host == "youtu.be"
+    }
+
+    /**
+     * Resolves the best YouTube [WebApp] entry for direct 1-tap launch from the Cielo launcher bar,
+     * preferring an installed YouTube PWA, then any saved YouTube entry, and falling back to [YOUTUBE_APP].
+     */
+    fun findYouTubeApp(
+        saved: List<WebApp> = _apps.value,
+        installed: List<WebApp> = _installedPwas.value,
+    ): WebApp =
+        installed.firstOrNull(::isYouTubeApp)
+            ?: saved.firstOrNull(::isYouTubeApp)
+            ?: YOUTUBE_APP
 
     fun openOnCarScreen(app: WebApp) {
         _activeCarWebApp.value = app

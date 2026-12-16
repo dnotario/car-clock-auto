@@ -327,4 +327,62 @@ class MediaStreamTest {
         assertFalse("a 4.3 head unit sends the whole config", reply.hasMargins())
         assertEquals(30, reply.contentInsets.top)
     }
+
+    @Test
+    fun microphoneAcceptsEarlyDataAndHeaderlessPcm() {
+        val server = ServerSocket(0)
+        val huSocket = Socket("127.0.0.1", server.localPort)
+        val phoneSocket = server.accept()
+        server.close()
+
+        val hu = HeadUnitSimulator(SocketTransport(huSocket), maxUnacked = 2)
+        links += hu
+        val running = CountDownLatch(1)
+        val micReady = CountDownLatch(1)
+        val micOpened = CountDownLatch(1)
+        val receivedLens = LinkedBlockingQueue<Int>()
+        val micChannel = java.util.concurrent.atomic.AtomicReference<net.prototux.aare.aap.channels.MicrophoneChannel?>(null)
+
+        val id = SelfSignedCertificate.generate("phone")
+        AapSession(
+            SocketTransport(phoneSocket),
+            PhoneIdentity(id.certificate, id.keyPair.private),
+            PhoneDescription(deviceName = "Test phone", label = "AARE", instanceId = "test-mic"),
+            callbacks = object : AapSession.Callbacks {
+                override fun onServiceDiscovery(session: AapSession, response: ServiceDiscoveryResponse): List<ServiceChannel> =
+                    response.channelsList.mapNotNull { s ->
+                        if (s.hasMediaSourceService()) {
+                            net.prototux.aare.aap.channels.MicrophoneChannel(
+                                s,
+                                object : net.prototux.aare.aap.channels.MicrophoneChannel.Listener {
+                                    override fun onMicReady(config: aap_protobuf.service.media.shared.message.AudioConfigurationOuterClass.AudioConfiguration?) {
+                                        micReady.countDown()
+                                    }
+                                    override fun onMicOpened(ok: Boolean) {
+                                        if (ok) micOpened.countDown()
+                                    }
+                                    override fun onMicData(data: ByteArray, offset: Int, length: Int, timestampUs: Long) {
+                                        receivedLens.add(length)
+                                    }
+                                },
+                            ).also { micChannel.set(it) }
+                        } else null
+                    }
+                override fun onRunning(session: AapSession) = running.countDown()
+                override fun onClosed(session: AapSession, reason: String, error: Throwable?) {}
+            },
+        ).start()
+        hu.start()
+        assertTrue(running.await(5, TimeUnit.SECONDS))
+        assertTrue(micReady.await(5, TimeUnit.SECONDS))
+
+        micChannel.get()!!.openMic()
+        assertTrue(micOpened.await(5, TimeUnit.SECONDS))
+        // Standard timestamped DATA chunk arrives automatically on open
+        assertTrue((receivedLens.poll(3, TimeUnit.SECONDS) ?: 0) > 0)
+
+        // Headerless PCM frame delivered on message ID 0x0001 (CODEC_CONFIG) should also be accepted
+        hu.sendBytes(hu.mic, MediaMsg.CODEC_CONFIG, ByteArray(128) { 0x11 })
+        assertEquals(128, receivedLens.poll(3, TimeUnit.SECONDS))
+    }
 }

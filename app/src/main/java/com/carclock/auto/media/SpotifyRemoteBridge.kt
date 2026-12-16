@@ -488,6 +488,49 @@ object SpotifyRemoteBridge {
         return true
     }
 
+    /**
+     * Attempts a silent background App Remote connection (`showAuthView = false`) and immediately
+     * plays [uri] without ever launching the Spotify app UI. Must be called off the main thread.
+     */
+    fun connectAndPlayUriSilently(
+        context: Context,
+        uri: String,
+        timeoutMs: Long = 3_500L,
+    ): Boolean {
+        if (uri.isBlank()) return false
+        if (playUri(uri)) return true
+        val appCtx = context.applicationContext
+        val cfg = SpotifyAppRemoteConfig.ensureLoaded(appCtx)
+        if (!cfg.isConfigured || !isSpotifyInstalled(appCtx)) return false
+        if (Looper.myLooper() == Looper.getMainLooper()) return false
+
+        val latch = java.util.concurrent.CountDownLatch(1)
+        val played = java.util.concurrent.atomic.AtomicBoolean(false)
+        connect(
+            context = appCtx,
+            showAuthView = false,
+            onConnected = { remote ->
+                val ok = try {
+                    remote.playerApi.play(uri)
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+                played.set(ok)
+                latch.countDown()
+            },
+            onFailure = { _, _ ->
+                latch.countDown()
+            },
+        )
+        try {
+            latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+        }
+        return played.get()
+    }
+
     fun queueUri(
         uri: String,
         onResult: (Boolean, String?) -> Unit = { _, _ -> },

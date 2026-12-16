@@ -7,6 +7,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -199,15 +202,21 @@ private fun NowPlayingBar(
                     text = snapshot.title,
                     color = palette.primaryText,
                     fontSize = if (compact) 14.sp else 16.sp,
+                    lineHeight = if (compact) 18.sp else 20.sp,
                     fontWeight = FontWeight.SemiBold,
+                    minLines = 1,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = statusNote ?: snapshot.subtitle,
+                    text = (statusNote ?: snapshot.subtitle).ifBlank { " " },
                     color = if (statusNote != null && statusNote.contains("blocks")) Color(0xFFFBBF24) else palette.secondaryText,
                     fontSize = if (compact) 11.sp else 13.sp,
+                    lineHeight = if (compact) 14.sp else 16.sp,
+                    minLines = 1,
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -231,19 +240,21 @@ private fun NowPlayingBar(
                 if (snapshot.isPodcast) {
                     Box(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = if (compact) 40.dp else 46.dp)
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(CircleShape)
                             .background(palette.bgBottom.copy(alpha = 0.55f))
                             .border(1.25.dp, palette.border, CircleShape)
                             .clickable { CarMediaHub.cyclePodcastSpeed() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = CarMediaHub.formatPlaybackSpeed(snapshot.playbackSpeed),
                             color = palette.primaryText,
-                            fontSize = if (compact) 12.sp else 13.sp,
+                            fontSize = if (compact) 14.sp else 15.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }
@@ -325,9 +336,9 @@ private fun TransportButton(
     onClick: () -> Unit,
 ) {
     val size = when {
-        large -> if (compact) 52.dp else 64.dp
-        compact -> 44.dp
-        else -> 50.dp
+        large -> if (compact) 56.dp else 64.dp
+        compact -> 48.dp
+        else -> 52.dp
     }
     Box(
         modifier = Modifier
@@ -351,7 +362,7 @@ private fun TransportButton(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (!enabled) palette.secondaryText.copy(alpha = 0.35f) else palette.primaryText,
-            modifier = Modifier.size(if (large) 30.dp else if (compact) 22.dp else 26.dp),
+            modifier = Modifier.size(if (large) 30.dp else if (compact) 23.dp else 26.dp),
         )
     }
 }
@@ -385,9 +396,10 @@ private fun MediaAppGridView(
                 Text(
                     text = "Media Apps (${apps.size})",
                     color = palette.primaryText,
-                    fontSize = if (compact) 14.sp else 18.sp,
+                    fontSize = if (compact) 16.sp else 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val sub = actionStatus ?: if (sessionAccessGranted) {
                     "MediaBrowser library apps & active MediaSession controls"
@@ -398,7 +410,7 @@ private fun MediaAppGridView(
                     Text(
                         text = sub,
                         color = if (actionStatus != null) palette.accent else palette.secondaryText,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -412,58 +424,61 @@ private fun MediaAppGridView(
                 if (!hasNowPlaying) {
                     Row(
                         modifier = Modifier
-                            .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .background(palette.accent.copy(alpha = 0.22f))
-                            .border(1.dp, palette.accent, RoundedCornerShape(12.dp))
+                            .border(1.25.dp, palette.accent, RoundedCornerShape(14.dp))
                             .clickable(onClick = onQuickPlayPause)
-                            .padding(horizontal = if (compact) 10.dp else 14.dp, vertical = 6.dp),
+                            .padding(horizontal = if (compact) 12.dp else 16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                     ) {
                         Icon(
                             imageVector = CarIcons.PlayArrow,
                             contentDescription = "Play / Resume",
                             tint = palette.accent,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(21.dp),
                         )
-                        Text(
-                            text = "Play",
-                            color = palette.primaryText,
-                            fontSize = if (compact) 12.sp else 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
+                        if (!compact) {
+                            Text(
+                                text = "Play",
+                                color = palette.primaryText,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                        }
                     }
                 }
 
                 Row(
                     modifier = Modifier
-                        .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(palette.chipBg)
-                        .border(1.dp, palette.border, RoundedCornerShape(12.dp))
+                        .border(1.25.dp, palette.border, RoundedCornerShape(14.dp))
                         .clickable(onClick = onRefresh)
-                        .padding(
-                            horizontal = if (compact) 10.dp else 14.dp,
-                            vertical = if (compact) 6.dp else 8.dp,
-                        ),
+                        .padding(horizontal = if (compact) 12.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                 ) {
                     Icon(
                         imageVector = CarIcons.Refresh,
                         contentDescription = "Refresh media apps",
                         tint = palette.accent,
-                        modifier = Modifier.size(if (compact) 16.dp else 18.dp),
+                        modifier = Modifier.size(20.dp),
                     )
-                    Text(
-                        text = "Refresh",
-                        color = palette.primaryText,
-                        fontSize = if (compact) 12.sp else 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                    )
+                    if (!compact) {
+                        Text(
+                            text = "Refresh",
+                            color = palette.primaryText,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }
@@ -904,31 +919,54 @@ private fun ClassicMediaQuickPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val fontSize = if (compact) 12.sp else 13.sp
+    val fg = if (active) palette.accent else palette.primaryText
+    BoxWithConstraints(
         modifier = modifier
             .defaultMinSize(minHeight = if (compact) 38.dp else 44.dp)
             .clip(CircleShape)
             .background(if (active) palette.accent.copy(alpha = 0.22f) else palette.chipBg)
             .border(1.dp, if (active) palette.accent else palette.border, CircleShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            .semantics { contentDescription = label }
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (active) palette.accent else palette.primaryText,
-            modifier = Modifier.size(17.dp),
-        )
-        Text(
+        val textFits = rememberCieloTextFits(
             text = label,
-            color = if (active) palette.accent else palette.primaryText,
-            fontSize = if (compact) 12.sp else 13.sp,
+            fontSize = fontSize,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            availableWidthDp = (maxWidth - 43.dp).coerceAtLeast(0.dp),
         )
+        if (!textFits) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(if (compact) 19.dp else 21.dp),
+            )
+        } else {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = fontSize,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

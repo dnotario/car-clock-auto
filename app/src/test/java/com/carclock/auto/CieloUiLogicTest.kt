@@ -12,6 +12,7 @@ import com.carclock.auto.ui.CieloTouch
 import com.carclock.auto.ui.CieloType
 import com.carclock.auto.ui.channelAccentForMode
 import com.carclock.auto.ui.cieloTokens
+import com.carclock.auto.ui.computeCieloChromeDimensions
 import com.carclock.auto.ui.computeCieloMapInsets
 import com.carclock.auto.ui.formatMediaDuration
 import com.carclock.auto.ui.formatRelativeTime
@@ -71,6 +72,33 @@ class CieloUiLogicTest {
         // Narrow portrait phone uses vertical bottom-dock mode
         assertFalse(isCieloWideLayout(widthDp = 412, heightDp = 915))
         assertFalse(isCieloWideLayout(widthDp = 580, heightDp = 800))
+    }
+
+    @Test
+    fun computesPalisadeShortWideChromeDimensionsForGenerousMapCorridor() {
+        // Hyundai Palisade 12.3" 1920x720 @ 240dpi -> 1280x480dp
+        val palisade240 = computeCieloChromeDimensions(maxWidthDp = 1280, maxHeightDp = 480)
+        assertTrue(palisade240.isWideLayout)
+        assertTrue(palisade240.isShortWide)
+        assertTrue(palisade240.compact)
+        assertEquals(74, palisade240.railWidthDp)
+        assertTrue("Palisade deck should stay compact (<= 380dp)", palisade240.deckWidthDp <= 380)
+        val palisadeCorridor = 1280 - (palisade240.railWidthDp + 18) - (palisade240.deckWidthDp + 18)
+        assertTrue("Palisade map corridor should get >= 61% screen width", palisadeCorridor >= 780)
+
+        // Hyundai Palisade high-DPI stress 1920x720 @ 260dpi -> 1180x443dp
+        val palisade260 = computeCieloChromeDimensions(maxWidthDp = 1180, maxHeightDp = 443)
+        assertTrue(palisade260.isShortWide)
+        assertEquals(74, palisade260.railWidthDp)
+        assertTrue(palisade260.deckWidthDp <= 360)
+
+        // Standard 1280x720 @ 160dpi retains full 88dp rail & 436dp deck
+        val std720 = computeCieloChromeDimensions(maxWidthDp = 1280, maxHeightDp = 720)
+        assertTrue(std720.isWideLayout)
+        assertFalse(std720.isShortWide)
+        assertFalse(std720.compact)
+        assertEquals(88, std720.railWidthDp)
+        assertEquals(436, std720.deckWidthDp)
     }
 
     @Test
@@ -349,5 +377,46 @@ class CieloUiLogicTest {
         assertEquals("5m", formatRelativeTime(now - 5 * 60_000L, now))
         assertEquals("2h", formatRelativeTime(now - 2 * 3_600_000L, now))
         assertEquals("3d", formatRelativeTime(now - 3 * 86_400_000L, now))
+    }
+
+    @Test
+    fun adaptsSixButtonLauncherRailSizingAcrossWideCompactAndNarrowPortraitDisplays() {
+        // 1280x720 widescreen car display: full 74dp primary targets + clock cluster
+        val wide720 = com.carclock.auto.ui.computeCieloRailSizing(vertical = true, compact = false, availableMainAxisDp = 720)
+        assertEquals(74, wide720.buttonWidthDp)
+        assertEquals(74, wide720.buttonHeightDp)
+        assertTrue(wide720.showClockCluster)
+
+        // 800x480 compact car display: full 58dp targets + clock cluster fit within 480dp
+        val compact480 = com.carclock.auto.ui.computeCieloRailSizing(vertical = true, compact = true, availableMainAxisDp = 480)
+        assertEquals(58, compact480.buttonHeightDp)
+        assertTrue(compact480.showClockCluster)
+
+        // 960x540 tighter vertical head unit: smoothly shrinks height to fit all 6 buttons + clock
+        val tight540 = com.carclock.auto.ui.computeCieloRailSizing(vertical = true, compact = false, availableMainAxisDp = 540)
+        assertTrue(tight540.showClockCluster)
+        val total540 = tight540.paddingDp * 2 + 56 + 2 + 8 * tight540.spacingDp + 6 * tight540.buttonHeightDp
+        assertTrue("Vertical 540dp rail total ($total540) must fit <= 540dp", total540 <= 540)
+
+        // 480x854 portrait dock (available 456dp): full 58dp buttons + clock fit with zero clipping
+        val portrait480 = com.carclock.auto.ui.computeCieloRailSizing(vertical = false, compact = true, availableMainAxisDp = 456)
+        assertEquals(58, portrait480.buttonWidthDp)
+        assertTrue(portrait480.showClockCluster)
+        val total480 = portrait480.paddingDp * 2 + 54 + 2 + 8 * portrait480.spacingDp + 6 * portrait480.buttonWidthDp
+        assertTrue("Portrait 480dp dock total ($total480) must fit <= 456dp", total480 <= 456)
+
+        // 412x915 Pixel portrait dock (available 388dp): keeps clock and >= 46dp targets
+        val portrait412 = com.carclock.auto.ui.computeCieloRailSizing(vertical = false, compact = true, availableMainAxisDp = 388)
+        assertTrue(portrait412.showClockCluster)
+        assertTrue(portrait412.buttonWidthDp >= 46)
+        val total412 = portrait412.paddingDp * 2 + 54 + 2 + 8 * portrait412.spacingDp + 6 * portrait412.buttonWidthDp
+        assertTrue("Portrait 412dp dock total ($total412) must fit <= 388dp", total412 <= 388)
+
+        // 360x780 narrow portrait dock (available 336dp): omits clock to preserve >= 48dp targets
+        val portrait360 = com.carclock.auto.ui.computeCieloRailSizing(vertical = false, compact = true, availableMainAxisDp = 336)
+        assertFalse(portrait360.showClockCluster)
+        assertTrue(portrait360.buttonWidthDp >= 48)
+        val total360 = portrait360.paddingDp * 2 + 1 + 6 * portrait360.spacingDp + 6 * portrait360.buttonWidthDp
+        assertTrue("Portrait 360dp dock total ($total360) must fit <= 336dp", total360 <= 336)
     }
 }

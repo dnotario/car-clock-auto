@@ -204,8 +204,8 @@ android {
         applicationId = "com.carclock.auto"
         minSdk = 26
         targetSdk = 36
-        versionCode = 50
-        versionName = "0.34.0"
+        versionCode = 63
+        versionName = "0.45.0"
     }
 
     signingConfigs {
@@ -302,6 +302,8 @@ dependencies {
         exclude(group = "com.google.errorprone", module = "error_prone_annotations")
     }
     implementation("androidx.browser:browser:1.5.0")
+    implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
+    implementation("org.conscrypt:conscrypt-android:2.5.3")
     implementation(files("libs/spotify-app-remote-release-0.8.0.aar"))
     testImplementation(libs.junit)
     testImplementation(project(":headunit"))
@@ -310,4 +312,10 @@ dependencies {
     testImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation("androidx.compose.ui:ui-test-manifest")
+}
+
+// Keep conscrypt-android in Android APKs, but exclude it from JVM unit-test classpaths so
+// Robolectric resolves its own desktop `conscrypt-openjdk-uber` provider instead of Android JNI.
+configurations.matching { it.name.contains("UnitTest") }.configureEach {
+    exclude(group = "org.conscrypt", module = "conscrypt-android")
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.compositionLocalOf
@@ -35,8 +36,13 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.carclock.auto.messaging.CarMessageStore
@@ -88,6 +94,7 @@ internal data class CieloTokens(
     val railSurface: Color,
     val cardSurface: Color,
     val cardSurfaceElevated: Color,
+    val bannerSurface: Color,
     val windowSurface: Color,
     val tonalContainer: Color,
     val tonalContainerActive: Color,
@@ -578,6 +585,7 @@ internal fun cieloTokens(
             railSurface = lerp(Color(0xFF0E1626), primary, 0.10f).copy(alpha = 0.46f),
             cardSurface = opaqueCardBase.copy(alpha = 0.48f),
             cardSurfaceElevated = lerp(Color(0xFF142038), primary, 0.14f).copy(alpha = 0.58f),
+            bannerSurface = lerp(Color(0xFF0E1729), primary, 0.14f).copy(alpha = 0.94f),
             windowSurface = opaqueWindowBase.copy(alpha = 0.54f),
             tonalContainer = lerp(Color(0xFF1E2B44), primary, 0.10f).copy(alpha = 0.52f),
             tonalContainerActive = primary.copy(alpha = 0.30f),
@@ -625,6 +633,7 @@ internal fun cieloTokens(
             railSurface = lerp(Color(0xFFF6FAFF), primary, 0.06f).copy(alpha = 0.50f),
             cardSurface = opaqueCardBase.copy(alpha = 0.52f),
             cardSurfaceElevated = lerp(Color(0xFFFFFFFF), primary, 0.06f).copy(alpha = 0.62f),
+            bannerSurface = lerp(Color(0xFFFFFFFF), primary, 0.05f).copy(alpha = 0.95f),
             windowSurface = opaqueWindowBase.copy(alpha = 0.58f),
             tonalContainer = lerp(Color(0xFFDCE8F8), primary, 0.08f).copy(alpha = 0.54f),
             tonalContainerActive = primary.copy(alpha = 0.22f),
@@ -801,6 +810,56 @@ internal fun isCieloWideLayout(widthDp: Int, heightDp: Int): Boolean =
     widthDp >= 640 || (widthDp >= 600 && widthDp > heightDp)
 
 /**
+ * Adaptive Cielo chrome dimensions for widescreen car displays (e.g., Hyundai Palisade
+ * 1920x720 @ 213-260dpi -> 1180-1440dp x 443-540dp), standard 16:9 head units, foldables,
+ * and portrait phones. On short ultrawide car screens (height <= 560dp, width >= 960dp),
+ * slims the left rail and right dashboard deck to ~30% width (matching Android Auto Coolwalk
+ * and Apple CarPlay widescreen proportions) so the live 3D map corridor gets >= 62% width.
+ */
+internal data class CieloChromeDimensions(
+    val isWideLayout: Boolean,
+    val isShortWide: Boolean,
+    val compact: Boolean,
+    val railWidthDp: Int,
+    val dockHeightDp: Int,
+    val deckWidthDp: Int,
+    val windowWidthDp: Int,
+)
+
+internal fun computeCieloChromeDimensions(maxWidthDp: Int, maxHeightDp: Int): CieloChromeDimensions {
+    val isWideLayout = isCieloWideLayout(maxWidthDp, maxHeightDp)
+    val isShortWide = isWideLayout && maxHeightDp <= 560 && maxWidthDp >= 960
+    val compact = maxHeightDp < 520 || maxWidthDp < 900
+    val railWidthDp = when {
+        isShortWide && maxHeightDp <= 500 -> 74
+        compact -> 76
+        else -> 88
+    }
+    val dockHeightDp = if (compact) 72 else 82
+    val minCorridorDp = if (isShortWide) 360 else 320
+    val maxRightPanelForCorridor = (maxWidthDp - railWidthDp - 36 - minCorridorDp).coerceAtLeast(290)
+    val deckWidthDp = when {
+        isShortWide -> (maxWidthDp * 0.295f).toInt().coerceIn(300, 380).coerceAtMost(maxRightPanelForCorridor)
+        isWideLayout -> (maxWidthDp * 0.35f).toInt().coerceIn(310, 436).coerceAtMost(maxRightPanelForCorridor)
+        else -> (maxWidthDp - 24).coerceAtLeast(248)
+    }
+    val windowWidthDp = when {
+        isShortWide -> (maxWidthDp * 0.44f).toInt().coerceIn(340, 520).coerceAtMost(maxRightPanelForCorridor)
+        isWideLayout -> (maxWidthDp * 0.50f).toInt().coerceIn(360, 590).coerceAtMost(maxRightPanelForCorridor)
+        else -> (maxWidthDp - 24).coerceAtLeast(280)
+    }
+    return CieloChromeDimensions(
+        isWideLayout = isWideLayout,
+        isShortWide = isShortWide,
+        compact = compact,
+        railWidthDp = railWidthDp,
+        dockHeightDp = dockHeightDp,
+        deckWidthDp = deckWidthDp,
+        windowWidthDp = windowWidthDp,
+    )
+}
+
+/**
  * Pure spatial layout calculation for Cielo's dynamic map safe insets (in dp).
  *
  * The 3D map canvas always fills 100% edge-to-edge behind all floating Cielo surfaces; these
@@ -853,3 +912,127 @@ internal fun computeCieloMapInsets(
         )
     }
 }
+
+/**
+ * Adaptive dimensions for [CieloFloatingRail] so all launcher buttons (Maps, Media, Messages,
+ * YouTube, Settings, Voice) remain crisp and completely unclipped across widescreen car displays,
+ * 480p head units, foldables, and narrow portrait phone screens.
+ */
+internal data class CieloRailSizing(
+    val buttonWidthDp: Int,
+    val buttonHeightDp: Int,
+    val spacingDp: Int,
+    val paddingDp: Int,
+    val showClockCluster: Boolean = true,
+)
+
+internal fun computeCieloRailSizing(
+    vertical: Boolean,
+    compact: Boolean,
+    availableMainAxisDp: Int,
+    buttonCount: Int = 6,
+): CieloRailSizing {
+    val defaultBtn = if (compact) 58 else CieloTouch.PrimaryTarget.value.roundToInt()
+    val defaultPadding = if (compact) 6 else 8
+    val defaultSpacing = if (vertical) {
+        if (compact) 5 else 8
+    } else {
+        if (compact) 6 else 10
+    }
+    val clockExtent = if (vertical) {
+        if (compact) 48 else 56
+    } else {
+        54
+    }
+    val dividersWithClock = 2
+    val gapsWithClock = buttonCount + 2
+    val defaultNeeded = defaultPadding * 2 + clockExtent + dividersWithClock +
+        gapsWithClock * defaultSpacing + buttonCount * defaultBtn
+
+    if (availableMainAxisDp <= 0 || availableMainAxisDp >= defaultNeeded) {
+        return CieloRailSizing(
+            buttonWidthDp = defaultBtn,
+            buttonHeightDp = defaultBtn,
+            spacingDp = defaultSpacing,
+            paddingDp = defaultPadding,
+            showClockCluster = true,
+        )
+    }
+
+    val tightPadding = 6
+    val tightSpacing = if (vertical) 4 else if (availableMainAxisDp >= 420) 4 else 3
+    val tightOverhead = tightPadding * 2 + clockExtent + dividersWithClock + gapsWithClock * tightSpacing
+    val fittedWithClock = (availableMainAxisDp - tightOverhead) / buttonCount
+    val minWithClock = if (vertical) 44 else 46
+
+    if (fittedWithClock >= minWithClock) {
+        val fitted = fittedWithClock.coerceAtMost(defaultBtn)
+        return CieloRailSizing(
+            buttonWidthDp = if (vertical) defaultBtn else fitted,
+            buttonHeightDp = if (vertical) fitted else defaultBtn,
+            spacingDp = tightSpacing,
+            paddingDp = tightPadding,
+            showClockCluster = true,
+        )
+    }
+
+    // Ultra-constrained main axis (e.g. 360dp narrow portrait phone or very short landscape):
+    // omit the rail clock cluster (system bar already shows time) so every button stays >= 48dp.
+    val compactPadding = 4
+    val compactSpacing = 3
+    val overheadNoClock = compactPadding * 2 + 1 + buttonCount * compactSpacing
+    val fittedNoClock = ((availableMainAxisDp - overheadNoClock) / buttonCount).coerceIn(40, defaultBtn)
+    return CieloRailSizing(
+        buttonWidthDp = if (vertical) defaultBtn else fittedNoClock,
+        buttonHeightDp = if (vertical) fittedNoClock else defaultBtn,
+        spacingDp = compactSpacing,
+        paddingDp = compactPadding,
+        showClockCluster = false,
+    )
+}
+
+/**
+ * Measures the single-line rendered width (in [Dp]) of [text] at [fontSize] and [fontWeight],
+ * automatically respecting the live display density and system font scale.
+ */
+@Composable
+internal fun rememberCieloTextWidthDp(
+    text: String,
+    fontSize: TextUnit,
+    fontWeight: FontWeight = FontWeight.Bold,
+): Dp {
+    if (text.isEmpty()) return 0.dp
+    val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val style = remember(fontSize, fontWeight) {
+        TextStyle(fontSize = fontSize, fontWeight = fontWeight)
+    }
+    return remember(text, style, density.density, density.fontScale) {
+        val widthPx = textMeasurer.measure(
+            text = text,
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+        ).size.width
+        with(density) { widthPx.toDp() }
+    }
+}
+
+/**
+ * Returns `true` when [text] fits completely inside [availableWidthDp] (plus [safetyMarginDp])
+ * without truncation, allowing car buttons to stay Icon+Label when spacious and collapse cleanly
+ * to crisp Icon-Only pills when constrained by narrow displays or large system font scales.
+ */
+@Composable
+internal fun rememberCieloTextFits(
+    text: String,
+    fontSize: TextUnit,
+    fontWeight: FontWeight = FontWeight.Bold,
+    availableWidthDp: Dp,
+    safetyMarginDp: Dp = 4.dp,
+): Boolean {
+    if (text.isEmpty()) return true
+    val textWidth = rememberCieloTextWidthDp(text = text, fontSize = fontSize, fontWeight = fontWeight)
+    return textWidth + safetyMarginDp <= availableWidthDp
+}
+

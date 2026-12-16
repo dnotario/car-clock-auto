@@ -155,6 +155,8 @@ const btnStartNav = document.getElementById('btn-start-nav');
 const btnPreviewAddStop = document.getElementById('btn-preview-add-stop');
 const btnCancelPreview = document.getElementById('btn-cancel-preview');
 
+const navDockPill = document.getElementById('nav-dock-pill');
+const mapControlsRail = document.getElementById('map-controls-rail');
 const navTripWrap = document.getElementById('nav-trip-wrap');
 const navDrawer = document.getElementById('nav-drawer');
 const drawerStopsSection = document.getElementById('drawer-stops-section');
@@ -317,8 +319,10 @@ function setUxState(nextState) {
   previewSheet.classList.toggle('hidden', !isPreview);
 
   navBannerWrap.classList.toggle('hidden', !isDriving);
+  navDockPill.classList.toggle('hidden', !isDriving);
   navTripWrap.classList.toggle('hidden', !isDriving);
   alongRouteSheet.classList.toggle('hidden', !isAlong);
+  mapControlsRail.classList.toggle('hidden', isSearch);
 
   // Right rail contextual mode: Driving vs Explore
   btnAlongRoute.classList.toggle('hidden', !isDriving);
@@ -595,6 +599,8 @@ async function previewRouteTo(destLat, destLon, destLabel = 'Destination', subti
 
 function startActiveNavigation() {
   if (!nav.route) return;
+  btnTurnCard.classList.remove('imminent', 'arrived');
+  btnEndNav.classList.remove('arrived');
   nav.startNavigation();
   setUxState('navigating');
   showToast(`Navigating to ${nav.route.destLabel}`, 2000);
@@ -606,6 +612,8 @@ function cancelNavigation(silent = false) {
   activeStops = [];
   activeDest = null;
   routeOverviewActive = false;
+  btnTurnCard.classList.remove('imminent', 'arrived');
+  btnEndNav.classList.remove('arrived');
   setUxState('explore');
   if (!silent) showToast('Navigation ended', 1800);
 }
@@ -1931,8 +1939,10 @@ function syncCieloSafeViewport() {
   const cieloActive = hudInsets.top > 0 || hudInsets.right > 0 || hudInsets.bottom > 0 || hudInsets.left > 0;
   document.body.dataset.cieloMode = cieloActive ? 'true' : 'false';
   document.body.dataset.cieloCorridor = usableW < 470 ? 'narrow' : 'wide';
-  document.body.dataset.cieloPill = usableW >= 660 ? 'single' : 'stacked';
-  // Center the top bar along the usable safe-inset corridor whenever no right-side cards/window are present
+  document.body.dataset.cieloPill = usableW >= 780 ? 'single' : 'stacked';
+  document.body.dataset.cieloHeight = usableH <= 560 ? 'short' : 'tall';
+  // Google Maps AA & Apple Maps CarPlay anchor nav/preview cards top-left to preserve 100%
+  // vertical visibility over the center driving corridor; only center Explore search when full-width.
   document.body.dataset.cieloTopAlign = cieloActive && hudInsets.right < 220 ? 'center' : 'start';
   // Hide Drive3D HUD chrome whenever the unobstructed inset box has too little room to house
   // top + bottom navigation controls cleanly (e.g., full-height portrait app overlay).
@@ -1944,17 +1954,37 @@ function applyCameraViewOffset(dt, snap) {
   const h = window.innerHeight;
   if (w <= 0 || h <= 0) return;
 
-  // Optically re-center the 3D vehicle & route strictly inside the unobstructed safe-inset box.
-  const maxX = w * 0.34;
+  // Optically re-center the 3D vehicle & route inside the unobstructed driving lane between
+  // the left-anchored nav/preview column (~300px) and the slim right map action rail (~58px),
+  // matching Google Maps Android Auto and Apple Maps CarPlay widescreen framing.
+  const maxX = w * 0.36;
   const maxY = h * 0.32;
-  const stackedPillLift =
-    document.body.dataset.cieloMode === 'true' &&
-    document.body.dataset.cieloPill === 'stacked' &&
-    (uxState === 'navigating' || uxState === 'along-route')
-      ? 36
+  const usableW = Math.max(0, w - hudInsets.left - hudInsets.right);
+  const cieloWide = document.body.dataset.cieloMode === 'true' && usableW >= 540;
+  let leftHudOpticalBias = 0;
+  let rightRailOpticalBias = 0;
+  if (cieloWide) {
+    rightRailOpticalBias = 34;
+    if (uxState === 'navigating' || uxState === 'along-route' || uxState === 'preview') {
+      leftHudOpticalBias = Math.min(usableW * 0.28, 178);
+    } else if (uxState === 'search') {
+      leftHudOpticalBias = Math.min(usableW * 0.30, 196);
+    }
+  }
+  const effectiveLeft = hudInsets.left + leftHudOpticalBias;
+  const effectiveRight = hudInsets.right + rightRailOpticalBias;
+  // On short ultrawide car displays (e.g., Palisade 443-540dp tall), lift the chase-camera
+  // vehicle projection slightly above the bottom bezel so the full navigation puck + halo
+  // sit comfortably in the lower third with maximum forward horizon visibility.
+  const shortNavPuckLift =
+    cieloWide &&
+    document.body.dataset.cieloHeight === 'short' &&
+    (uxState === 'navigating' || uxState === 'along-route') &&
+    !routeOverviewActive
+      ? 24
       : 0;
-  const targetX = Math.max(-maxX, Math.min(maxX, (hudInsets.right - hudInsets.left) * 0.5));
-  const targetY = Math.max(-maxY, Math.min(maxY, (hudInsets.bottom + stackedPillLift - hudInsets.top) * 0.5));
+  const targetX = Math.max(-maxX, Math.min(maxX, (effectiveRight - effectiveLeft) * 0.5));
+  const targetY = Math.max(-maxY, Math.min(maxY, (hudInsets.bottom + shortNavPuckLift - hudInsets.top) * 0.5));
 
   const alpha = snap ? 1 : Math.min(1, dt * 7.5);
   currentViewOffsetX += (targetX - currentViewOffsetX) * alpha;
@@ -2111,9 +2141,12 @@ function animate(now) {
     maneuverRoad.textContent = shortRoad;
     maneuverSub.textContent = shortSub;
     maneuverIcon.innerHTML = maneuverSvg(hud.maneuverType, hud.maneuverModifier, 34);
+    const isImminentTurn = !hud.arrived && Number.isFinite(hud.distToTurn) && hud.distToTurn > 0 && hud.distToTurn <= 120;
+    btnTurnCard.classList.toggle('imminent', isImminentTurn);
+    btnTurnCard.classList.toggle('arrived', Boolean(hud.arrived));
 
     if (turnProgressFill) {
-      const pct = Math.round(Math.max(8, Math.min(100, (hud.stepProgress ?? 0.12) * 100)));
+      const pct = hud.arrived ? 100 : Math.round(Math.max(8, Math.min(100, (hud.stepProgress ?? 0.12) * 100)));
       turnProgressFill.style.width = `${pct}%`;
     }
 
@@ -2146,6 +2179,7 @@ function animate(now) {
     remDistValue.textContent = hud.arrived ? hud.destLabel : formatDistance(hud.remainingDist);
     arrivalClock.textContent = hud.arrived ? 'Done' : formatArrivalClock(hud.remainingSec);
     btnEndNav.textContent = hud.arrived ? 'Done' : 'End';
+    btnEndNav.classList.toggle('arrived', Boolean(hud.arrived));
   }
 
   const renderMs = performance.now() - frameStart;

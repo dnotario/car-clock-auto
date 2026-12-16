@@ -228,13 +228,13 @@ class PhoneKeyboardActivity : ComponentActivity() {
                 .setAutoCancel(true)
                 .setContentIntent(pending)
                 .build()
-            runCatching { nm.notify(NOTIF_ID, notif) }
+            try { nm.notify(NOTIF_ID, notif) } catch (_: Throwable) {}
         }
 
         private fun cancelFallbackNotification(context: Context) {
-            runCatching {
+            try {
                 context.getSystemService(NotificationManager::class.java)?.cancel(NOTIF_ID)
-            }
+            } catch (_: Throwable) {}
         }
     }
 }
@@ -296,7 +296,7 @@ private fun PhoneCarKeyboardScreen(
 
     LaunchedEffect(mode, initialQuery) {
         delay(80L)
-        runCatching { focusRequester.requestFocus() }
+        try { focusRequester.requestFocus() } catch (_: Throwable) {}
         keyboardController?.show()
     }
 
@@ -344,12 +344,15 @@ private fun PhoneCarKeyboardScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(46.dp)
                             .clip(CircleShape)
                             .background(accent.copy(alpha = 0.16f))
                             .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
@@ -362,7 +365,7 @@ private fun PhoneCarKeyboardScreen(
                             modifier = Modifier.size(22.dp),
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = when {
                                 isSpotify -> "Spotify Car Search"
@@ -372,6 +375,8 @@ private fun PhoneCarKeyboardScreen(
                             color = Color(0xFFF8FAFC),
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                         Text(
                             text = if (isSpotify) {
@@ -381,13 +386,15 @@ private fun PhoneCarKeyboardScreen(
                             },
                             color = Color(0xFF94A3B8),
                             fontSize = 13.sp,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
                 }
 
                 Box(
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(Color(0xFF1E293B))
                         .clickable(onClick = onClose),
@@ -397,7 +404,7 @@ private fun PhoneCarKeyboardScreen(
                         imageVector = CarIcons.Close,
                         contentDescription = "Close",
                         tint = Color(0xFFE2E8F0),
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(22.dp),
                     )
                 }
             }
@@ -426,7 +433,7 @@ private fun PhoneCarKeyboardScreen(
                     {
                         Box(
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xFF1E293B))
                                 .clickable {
@@ -439,7 +446,7 @@ private fun PhoneCarKeyboardScreen(
                                 imageVector = CarIcons.Close,
                                 contentDescription = "Clear search",
                                 tint = Color(0xFFE2E8F0),
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
@@ -473,19 +480,24 @@ private fun PhoneCarKeyboardScreen(
                         Text(
                             text = "Recent",
                             color = Color(0xFF94A3B8),
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text(
-                            text = "Clear",
-                            color = accent,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                        Box(
                             modifier = Modifier
+                                .height(36.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = onClearRecents)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Clear",
+                                color = accent,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        }
                     }
                     Row(
                         modifier = Modifier
@@ -496,6 +508,7 @@ private fun PhoneCarKeyboardScreen(
                         recentQueries.forEach { recent ->
                             Row(
                                 modifier = Modifier
+                                    .height(44.dp)
                                     .clip(CircleShape)
                                     .background(accent.copy(alpha = 0.14f))
                                     .border(1.dp, accent.copy(alpha = 0.42f), CircleShape)
@@ -504,7 +517,7 @@ private fun PhoneCarKeyboardScreen(
                                         onQueryChanged(recent)
                                         onSubmit(recent)
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                    .padding(horizontal = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -512,7 +525,7 @@ private fun PhoneCarKeyboardScreen(
                                     imageVector = CarIcons.Search,
                                     contentDescription = null,
                                     tint = accent,
-                                    modifier = Modifier.size(15.dp),
+                                    modifier = Modifier.size(16.dp),
                                 )
                                 Text(
                                     text = recent,

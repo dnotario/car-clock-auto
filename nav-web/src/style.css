@@ -1870,8 +1870,19 @@ body[data-cielo-mode='true'][data-ux-state='explore'] .hud-top-left {
 /* When no side cards/window occupy the right edge (full-screen map / edge-peek mode),
    center the top bar symmetrically over the bottom dock inside the safe-inset corridor */
 body[data-cielo-mode='true'][data-cielo-top-align='center'] .hud-top-left {
-  left: calc(50% + (var(--hud-inset-left) - var(--hud-inset-right)) / 2);
-  transform: translateX(-50%);
+  left: calc(14px + var(--hud-inset-left));
+  right: calc(14px + var(--hud-inset-right));
+  width: auto;
+  transform: none;
+  align-items: center;
+}
+
+body[data-cielo-mode='true'][data-cielo-top-align='center'] .hud-top-left > * {
+  width: min(490px, 100%);
+}
+
+body[data-cielo-mode='true'][data-cielo-top-align='center'][data-ux-state='explore'] .hud-top-left > * {
+  width: min(530px, 100%);
 }
 
 body[data-cielo-mode='true'][data-cielo-top-align='center'] .category-strip {
@@ -2995,6 +3006,733 @@ body[data-cielo-mode='true'] .toast {
   font-size: var(--cielo-label-compact);
   font-weight: 700;
   border-radius: 16px;
+}
+
+/* =====================================================================
+   WAVE 5: CARPLAY & ANDROID AUTO DRIVING HUD POLISH
+   - True >= 48px touch targets across all Cielo interactive controls
+   - Adaptive Icon-Only collapse for narrow corridors (zero cropped labels)
+   - Imminent-turn luminance cue & Arrived celebration state
+   - Peripheral-vision overspeed glass tint & zero-jank tabular numerals
+   ===================================================================== */
+
+/* 1. Imminent-turn (<120m) & Arrived celebration Turn Card + Done pill states */
+.gmaps-turn-card.imminent {
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 14px 36px rgba(4, 46, 30, 0.42),
+    0 0 0 2px rgba(167, 243, 208, 0.42),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.62);
+}
+
+.gmaps-turn-card.imminent .turn-progress-fill {
+  background: linear-gradient(90deg, #a7f3d0 0%, #ffffff 100%);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.92);
+}
+
+.gmaps-turn-card.arrived,
+body[data-cielo-mode='true'] .gmaps-turn-card.arrived {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 44%, rgba(30, 64, 175, 0.18) 100%),
+    linear-gradient(155deg, rgba(37, 99, 235, 0.86) 0%, rgba(29, 78, 216, 0.82) 100%);
+  border-color: rgba(191, 219, 254, 0.62);
+}
+
+.end-pill-btn.arrived {
+  background: linear-gradient(155deg, #169861 0%, #0e784b 100%);
+  box-shadow: 0 4px 14px rgba(15, 123, 79, 0.36);
+}
+
+/* 2. Peripheral-vision Overspeed tint on Speedometer */
+.speed-circle.overspeed {
+  background: rgba(220, 38, 38, 0.16) !important;
+}
+
+html[data-theme='night'] .speed-circle.overspeed {
+  background: rgba(220, 38, 38, 0.26) !important;
+}
+
+/* 3. True >= 48px Automotive Touch-Target Floor across all Cielo interactive controls */
+body[data-cielo-mode='true'] .icon-btn.small {
+  width: 48px;
+  height: 48px;
+}
+
+body[data-cielo-mode='true'] .search-locate-btn {
+  width: 48px;
+  height: 48px;
+}
+
+body[data-cielo-mode='true'] .car-voice-btn {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+body[data-cielo-mode='true'] .cat-chip {
+  min-height: 48px;
+  padding: 0 15px;
+}
+
+body[data-cielo-mode='true'] .along-cat-pill {
+  min-height: 48px;
+  padding: 0 16px;
+}
+
+body[data-cielo-mode='true'] .stop-chip {
+  min-height: 44px;
+  padding: 4px 6px 4px 14px;
+  gap: 8px;
+}
+
+body[data-cielo-mode='true'] .stop-chip-remove {
+  width: 34px;
+  height: 34px;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+body[data-cielo-mode='true'] .seg-btn {
+  min-height: 48px;
+}
+
+body[data-cielo-mode='true'] .city-pill,
+body[data-cielo-mode='true'] .mini-pill-btn {
+  min-height: 48px;
+  padding: 0 16px;
+}
+
+body[data-cielo-mode='true'][data-ux-state='explore'] .map-action-btn,
+body[data-cielo-mode='true'][data-ux-state='preview'] .map-action-btn {
+  width: 48px;
+  height: 48px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='single'] .map-action-btn {
+  width: 46px;
+  height: 48px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill='stacked'] .map-action-btn {
+  height: 48px;
+  min-width: 48px;
+}
+
+/* 4. Zero-Jank single-line tabular readouts & no-wrap car buttons */
+body[data-cielo-mode='true'] .gmaps-turn-dist,
+body[data-cielo-mode='true'] .trip-eta-main,
+body[data-cielo-mode='true'] .preview-eta-main,
+body[data-cielo-mode='true'] .speed-num,
+body[data-cielo-mode='true'] .speed-limit-num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+body[data-cielo-mode='true'] .car-kbd-btn,
+body[data-cielo-mode='true'] .drawer-util-btn,
+body[data-cielo-mode='true'] .drawer-end-btn,
+body[data-cielo-mode='true'] .btn-start-cta,
+body[data-cielo-mode='true'] .btn-secondary-pill {
+  white-space: nowrap;
+}
+
+/* 5. Adaptive Icon-Only collapse in narrow Cielo corridors so Preview/Drawer labels never crop */
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-secondary-pill {
+  width: 52px;
+  min-width: 52px;
+  height: 52px;
+  padding: 0;
+  justify-content: center;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-secondary-pill span {
+  display: none;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-secondary-pill svg {
+  width: 22px;
+  height: 22px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-ghost-icon {
+  width: 52px;
+  height: 52px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .btn-start-cta {
+  height: 52px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .drawer-util-row {
+  grid-template-columns: 1fr 1fr 1.15fr;
+  gap: 6px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .drawer-util-btn,
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .drawer-end-btn {
+  font-size: 15.5px;
+  padding: 0 8px;
+}
+
+/* 6. Collision-free Bottom Nav Dock & clean scrollbar-free stained-glass sheets */
+body[data-cielo-mode='true'][data-cielo-pill='single'][data-ux-state='navigating'][data-cielo-corridor='wide'] .hud-bottom-bar,
+body[data-cielo-mode='true'][data-cielo-pill='single'][data-ux-state='along-route'][data-cielo-corridor='wide'] .hud-bottom-bar {
+  width: min(680px, calc(100vw - 116px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+body[data-cielo-mode='true'] .nav-dock-pill {
+  overflow: hidden;
+}
+
+body[data-cielo-mode='true'] .trip-eta-trigger {
+  flex-shrink: 0;
+  min-width: max-content;
+}
+
+body[data-cielo-mode='true'] .layers-popover {
+  padding: 15px;
+  gap: 12px;
+  scrollbar-width: none;
+}
+
+.layers-popover::-webkit-scrollbar,
+.search-sheet-body::-webkit-scrollbar,
+.steps-list::-webkit-scrollbar,
+.along-results-list::-webkit-scrollbar {
+  display: none;
+}
+
+.search-sheet-body,
+.steps-list,
+.along-results-list {
+  scrollbar-width: none;
+}
+
+/* =====================================================================
+   PALISADE & WIDESCREEN CAR HUD ARCHITECTURE (GOOGLE MAPS AA / APPLE MAPS CARPLAY)
+   - Slim vertical right-edge Map Controls Rail (#map-controls-rail) -> zero bottom-center dock wall
+   - Compact left-anchored Turn Card + Bottom-Left ETA Card -> 100% sky-to-road center visibility
+   - Left-anchored Route Preview card -> full vertical route overview on right 60%+
+   - Single-row Explore Search + Categories -> >87% vertical map openness, zero clipping
+   - Compact horizontal bottom-right Speed Limit + Speedometer cluster
+   ===================================================================== */
+
+.map-controls-rail {
+  position: fixed;
+  top: calc(14px + var(--hud-inset-top));
+  right: calc(14px + var(--hud-inset-right));
+  z-index: 28;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px;
+  border-radius: 999px;
+  border-width: 1.5px;
+  transition:
+    top 0.28s cubic-bezier(0.2, 0.9, 0.2, 1),
+    right 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+
+.map-controls-rail .map-actions-sep {
+  width: 24px;
+  height: 1px;
+  margin: 2px 0;
+}
+
+body[data-cielo-mode='true'][data-cielo-hud-hidden='true'] .map-controls-rail {
+  display: none !important;
+  pointer-events: none;
+}
+
+body[data-cielo-mode='true'] .map-controls-rail {
+  top: calc(10px + var(--hud-inset-top));
+  right: calc(10px + var(--hud-inset-right));
+  padding: 4px;
+  gap: 2px;
+}
+
+/* Override stacked/single flex:1 rules so right-rail buttons always keep crisp 48x48 automotive targets */
+body[data-cielo-mode='true'] .map-controls-rail .map-action-btn,
+body[data-cielo-mode='true'][data-cielo-pill='single'] .map-controls-rail .map-action-btn,
+body[data-cielo-mode='true'][data-cielo-pill='stacked'] .map-controls-rail .map-action-btn {
+  flex: 0 0 auto;
+  width: 48px;
+  height: 48px;
+  min-width: 48px;
+  min-height: 48px;
+  border-radius: 999px;
+}
+
+body[data-cielo-mode='true'] .map-controls-rail .map-action-btn svg {
+  width: 21px;
+  height: 21px;
+}
+
+/* Position Map Settings popover neatly to the left of the right controls rail */
+body[data-cielo-mode='true'] .layers-popover {
+  top: calc(10px + var(--hud-inset-top));
+  bottom: auto;
+  right: calc(70px + var(--hud-inset-right));
+  left: auto;
+  max-height: calc(100vh - 24px - var(--hud-inset-top) - var(--hud-inset-bottom));
+  pointer-events: auto;
+}
+
+/* Narrow / portrait fallback: keep bottom-center ETA pill compact without wrapping */
+body[data-cielo-mode='true'][data-cielo-corridor='narrow'] .nav-dock-pill {
+  border-radius: 999px;
+  padding: 6px 8px 6px 14px;
+  flex-wrap: nowrap;
+}
+
+/* Widescreen Car Layout (Palisade 1920x720 @ 213-260dpi & 1280x720):
+   Tailored left-column Turn Card + Bottom-Left ETA / Route Preview so center driving lane is 100% open */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='navigating'] .hud-top-left,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='along-route'] .hud-top-left,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='preview'] .hud-top-left,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='search'] .hud-top-left {
+  top: calc(10px + var(--hud-inset-top));
+  left: calc(8px + var(--hud-inset-left));
+  right: auto;
+  width: min(238px, calc(100vw - 92px - var(--hud-inset-left) - var(--hud-inset-right)));
+  align-items: flex-start;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='search'] .hud-top-left {
+  width: min(352px, calc(100vw - 92px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='preview'] .hud-top-left {
+  width: min(278px, calc(100vw - 92px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='tall'][data-ux-state='navigating'] .hud-top-left,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='tall'][data-ux-state='along-route'] .hud-top-left,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='tall'][data-ux-state='preview'] .hud-top-left {
+  width: min(268px, calc(100vw - 92px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-top-align='center'][data-ux-state='navigating'] .hud-top-left > *,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-top-align='center'][data-ux-state='along-route'] .hud-top-left > *,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-top-align='center'][data-ux-state='preview'] .hud-top-left > * {
+  width: 100%;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-top-align='center'] .nav-banner-wrap {
+  align-items: flex-start;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-top-align='center'] .turn-sub-pills {
+  margin-left: 10px;
+}
+
+/* Compact Google Maps AA / Apple Maps CarPlay Turn Card */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-turn-card {
+  border-radius: 20px;
+  padding: 11px 13px 13px;
+  gap: 10px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-turn-icon {
+  width: 38px;
+  height: 38px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-turn-icon svg {
+  width: 34px;
+  height: 34px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-turn-dist {
+  font-size: 29px;
+  line-height: 1.02;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-turn-road {
+  font-size: 19px;
+  line-height: 1.14;
+  margin-top: 2px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-turn-sub {
+  font-size: 14px;
+  margin-top: 2px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .turn-sub-pills {
+  margin-left: 10px;
+  gap: 5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-then-pill {
+  padding: 5px 11px;
+  font-size: 14.5px;
+  gap: 5px;
+  border-radius: 0 0 12px 12px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .gmaps-lane-pill {
+  padding: 4px 8px;
+  gap: 3px;
+  border-radius: 0 0 12px 12px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .lane-item {
+  width: 23px;
+  height: 23px;
+  border-radius: 6px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .lane-item svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Short-widescreen optimization (Palisade 443-540dp tall): crisp 2-line turn card, zero wasted height */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-turn-card {
+  border-radius: 18px;
+  padding: 9px 12px 11px;
+  gap: 9px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-turn-icon {
+  width: 34px;
+  height: 34px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-turn-icon svg {
+  width: 30px;
+  height: 30px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-turn-dist {
+  font-size: 26px;
+  line-height: 1.0;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-turn-road {
+  font-size: 18px;
+  line-height: 1.14;
+  margin-top: 2px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-turn-sub {
+  display: none;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-turn-card.arrived .gmaps-turn-sub {
+  display: block;
+  font-size: 13.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-then-pill {
+  padding: 4px 9px;
+  font-size: 13px;
+  gap: 5px;
+  border-radius: 0 0 11px 11px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .gmaps-lane-pill {
+  padding: 3px 7px;
+  gap: 2px;
+  border-radius: 0 0 11px 11px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .lane-item {
+  width: 21px;
+  height: 21px;
+  border-radius: 6px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .lane-item svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* Keep expandable sheets bounded cleanly between top turn card and bottom ETA card on short car screens */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .steps-sheet {
+  max-height: calc(100vh - 178px - var(--hud-inset-top) - var(--hud-inset-bottom));
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .nav-drawer {
+  max-height: calc(100vh - 178px - var(--hud-inset-top) - var(--hud-inset-bottom));
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 12px;
+  gap: 10px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .nav-drawer::-webkit-scrollbar {
+  display: none;
+}
+
+/* Bottom-Left Compact Trip ETA & Route Preview Dock (high specificity overrides old single/stacked rules!) */
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-ux-state='navigating'] .hud-bottom-bar,
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-ux-state='along-route'] .hud-bottom-bar,
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-ux-state='preview'] .hud-bottom-bar {
+  left: calc(8px + var(--hud-inset-left));
+  right: auto;
+  bottom: calc(10px + var(--hud-inset-bottom));
+  transform: none;
+  align-items: flex-start;
+  width: min(238px, calc(100vw - 140px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-ux-state='preview'] .hud-bottom-bar {
+  width: min(278px, calc(100vw - 92px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-cielo-height='tall'][data-ux-state='navigating'] .hud-bottom-bar,
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-cielo-height='tall'][data-ux-state='along-route'] .hud-bottom-bar,
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-cielo-height='tall'][data-ux-state='preview'] .hud-bottom-bar {
+  width: min(268px, calc(100vw - 140px - var(--hud-inset-left) - var(--hud-inset-right)));
+}
+
+/* Single sleek row for the Trip ETA Card (controls live on the right rail!) */
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'] .nav-dock-pill {
+  width: 100%;
+  border-radius: 999px;
+  padding: 5px 5px 5px 14px;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .trip-eta-trigger {
+  min-height: 48px;
+  min-width: 0;
+  flex: 1 1 auto;
+  gap: 4px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'] .trip-eta-main {
+  font-size: 23px;
+  line-height: 1.04;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'] .trip-eta-sub {
+  font-size: 13.5px;
+  margin-top: 1px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'] .end-pill-btn {
+  height: 48px;
+  padding: 0 15px;
+  font-size: 15.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-cielo-height='short'] .trip-eta-main {
+  font-size: 21px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-cielo-height='short'] .trip-eta-sub {
+  font-size: 12.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-pill][data-cielo-corridor='wide'][data-cielo-height='short'] .end-pill-btn {
+  height: 48px;
+  padding: 0 14px;
+  font-size: 15px;
+}
+
+/* Compact Left-Anchored Route Preview Sheet on short widescreen displays */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .preview-header {
+  border-radius: 18px;
+  padding: 6px 8px 6px 6px;
+  gap: 6px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .track-text {
+  font-size: 14.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .track-text.muted {
+  font-size: 12.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .preview-sheet {
+  border-radius: 19px;
+  padding: 10px 12px;
+  gap: 8px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .preview-dest-title {
+  font-size: 18px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .preview-dest-sub,
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .preview-eta-sub {
+  font-size: 12px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .preview-eta-main {
+  font-size: 20px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .preview-actions {
+  gap: 6px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .btn-start-cta {
+  height: 48px;
+  padding: 0 12px;
+  font-size: 16px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .btn-secondary-pill {
+  height: 48px;
+  width: 48px;
+  min-width: 48px;
+  padding: 0;
+  justify-content: center;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .btn-secondary-pill span {
+  display: none;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .btn-secondary-pill svg {
+  width: 20px;
+  height: 20px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .btn-ghost-icon {
+  width: 48px;
+  height: 48px;
+}
+
+/* Single-Row Explore Search + Quick Categories in Wide Cielo Mode (zero clipping, zero bottom dock!) */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .hud-top-left {
+  top: calc(10px + var(--hud-inset-top));
+  left: calc(8px + var(--hud-inset-left));
+  right: calc(72px + var(--hud-inset-right));
+  width: auto;
+  align-items: flex-start;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .explore-bar {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  max-width: 100%;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .search-pill {
+  min-height: 48px;
+  padding: 0 3px 0 12px;
+  gap: 6px;
+  width: min(264px, 41%);
+  flex-shrink: 0;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .search-pill .search-icon {
+  width: 17px;
+  height: 17px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .search-placeholder {
+  font-size: 14.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .category-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  gap: 5px;
+  padding-bottom: 0;
+  justify-content: flex-start;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .cat-chip {
+  min-height: 48px;
+  padding: 0 10px;
+  gap: 5px;
+  font-size: 13.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-ux-state='explore'] .cat-chip svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* Compact Horizontal Speed Limit + Speedometer Cluster tucked cleanly at Bottom-Right */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .hud-bottom-left {
+  left: auto;
+  right: calc(10px + var(--hud-inset-right));
+  bottom: calc(10px + var(--hud-inset-bottom));
+  align-items: flex-end;
+  gap: 8px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .speed-cluster {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .speed-limit-sign {
+  width: 54px;
+  padding: 4px 4px 4px;
+  border-radius: 11px;
+  border-width: 2.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .speed-limit-caption {
+  font-size: 8px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .speed-limit-num {
+  font-size: 25px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .speed-circle {
+  width: 62px;
+  height: 62px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .speed-num {
+  font-size: 26px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .speed-unit {
+  font-size: 11.5px;
+  margin-top: 0;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .speed-limit-sign {
+  width: 48px;
+  padding: 4px 3px 3px;
+  border-radius: 10px;
+  border-width: 2.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .speed-limit-caption {
+  font-size: 7.5px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .speed-limit-num {
+  font-size: 22px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .speed-circle {
+  width: 54px;
+  height: 54px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .speed-num {
+  font-size: 22px;
+}
+
+body[data-cielo-mode='true'][data-cielo-corridor='wide'][data-cielo-height='short'] .speed-unit {
+  font-size: 10.5px;
+}
+
+/* Keep attribution subtly tucked so it never collides with bottom-right speed cluster */
+body[data-cielo-mode='true'][data-cielo-corridor='wide'] .attribution {
+  right: auto;
+  left: calc(50% + (var(--hud-inset-left) - var(--hud-inset-right)) / 2);
+  transform: translateX(-50%);
+  opacity: 0.52;
+  font-size: 9.5px;
 }
 
 

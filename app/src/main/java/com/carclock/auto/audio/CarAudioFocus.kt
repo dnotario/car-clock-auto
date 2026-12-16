@@ -33,6 +33,7 @@ class CarAudioFocus(
 
     private val lock = Any()
     private var mediaWanted = false
+    private var voiceSessionActive = false
     private var awaitingAnswer = false
     private var rearmReleasePending = false
     private var retryAttempts = 0
@@ -40,6 +41,30 @@ class CarAudioFocus(
     private var closed = false
 
     private val retryTask = Runnable { onRetryTimer() }
+
+    /**
+     * Signals an AAP voice recognition session so head units that mute native FM/media and open
+     * their cabin microphone ADC only during transient focus receive `AUDIO_FOCUS_GAIN_TRANSIENT`,
+     * and releases focus on close if media playback is not active.
+     */
+    fun requestVoiceSession(active: Boolean) {
+        synchronized(lock) {
+            if (closed) return
+            if (active) {
+                if (voiceSessionActive) return
+                voiceSessionActive = true
+                onLog("Audio focus: requesting GAIN_TRANSIENT for car voice session")
+                sendRequest(AudioFocusRequestType.AUDIO_FOCUS_GAIN_TRANSIENT, Priority.CONTROL)
+            } else {
+                if (!voiceSessionActive) return
+                voiceSessionActive = false
+                if (!mediaWanted) {
+                    onLog("Audio focus: releasing transient voice focus")
+                    sendRequest(AudioFocusRequestType.AUDIO_FOCUS_RELEASE, Priority.AUDIO)
+                }
+            }
+        }
+    }
 
     /**
      * Asks the head unit for full media focus ([playing] = true) or releases it ([playing] = false).
@@ -74,7 +99,9 @@ class CarAudioFocus(
                 refusalRetries = 0
                 awaitingAnswer = false
                 rearmReleasePending = false
-                sendRequest(AudioFocusRequestType.AUDIO_FOCUS_RELEASE, Priority.AUDIO)
+                if (!voiceSessionActive) {
+                    sendRequest(AudioFocusRequestType.AUDIO_FOCUS_RELEASE, Priority.AUDIO)
+                }
             }
         }
     }
@@ -125,6 +152,7 @@ class CarAudioFocus(
         synchronized(lock) {
             closed = true
             mediaWanted = false
+            voiceSessionActive = false
             mediaGranted = false
             awaitingAnswer = false
             rearmReleasePending = false

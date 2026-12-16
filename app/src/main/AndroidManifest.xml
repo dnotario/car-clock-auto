@@ -9,12 +9,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission
         android:name="android.permission.BLUETOOTH"
@@ -129,7 +131,13 @@
         <service
             android:name=".service.ProjectionService"
             android:exported="false"
-            android:foregroundServiceType="connectedDevice|mediaProjection|location" />
+            android:foregroundServiceType="connectedDevice|mediaProjection|location|microphone" />
+
+        <!-- Short-lived foreground service for Shizuku-style Wireless Debugging notification pairing. -->
+        <service
+            android:name=".audio.adb.WirelessAdbPairingService"
+            android:exported="false"
+            android:foregroundServiceType="shortService" />
 
         <!-- Optional notification listener enabling MediaSessionManager active-session controls on the car screen. -->
         <service

@@ -808,6 +808,141 @@ class CarAudioStreamerTest {
         }
     }
 
+    @Test
+    fun audioOutputModePrefValueRoundTripAndDefault() {
+        assertEquals(
+            com.carclock.auto.audio.CarAudioOutputMode.USB_AAP,
+            com.carclock.auto.audio.CarAudioOutputMode.fromPrefValue(null),
+        )
+        assertEquals(
+            com.carclock.auto.audio.CarAudioOutputMode.USB_AAP,
+            com.carclock.auto.audio.CarAudioOutputMode.fromPrefValue("unknown"),
+        )
+        for (mode in com.carclock.auto.audio.CarAudioOutputMode.entries) {
+            assertEquals(mode, com.carclock.auto.audio.CarAudioOutputMode.fromPrefValue(mode.prefValue))
+        }
+    }
+
+    @Test
+    fun bluetoothAudioOutputModePolicyDisablesUsbCaptureAndKeepsCarA2dp() {
+        val allApps = com.carclock.auto.audio.CarAudioOutputMode.USB_ALL_APPS
+        val usb = com.carclock.auto.audio.CarAudioOutputMode.USB_AAP
+        val bt = com.carclock.auto.audio.CarAudioOutputMode.BLUETOOTH
+
+        // All-App USB (REMOTE_SUBMIX) runs USB capture, uses shell submix, does NOT mute STREAM_MUSIC
+        // (REMOTE_SUBMIX silences the speaker natively), suppresses car BT A2DP when enabled, hides
+        // MediaProjection notification prompt, and pauses on unsolicited AAP focus loss.
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldRunUsbAudioCapture(allApps))
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.usesSubmixShellCapture(allApps))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldUsePhoneSpeakerMuter(allApps))
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(allApps, stopBtMediaEnabled = true))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(allApps, stopBtMediaEnabled = false))
+        assertFalse(
+            com.carclock.auto.audio.CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = allApps,
+                connected = true,
+                audioCaptureAuthorized = false,
+            ),
+        )
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldPauseMediaOnUnsolicitedAapFocusLoss(allApps))
+
+        // USB AAP mode allows capture, uses PhoneAudioMuter, A2DP suppression (when enabled), capture prompt, and AAP focus-loss pause.
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldRunUsbAudioCapture(usb))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.usesSubmixShellCapture(usb))
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldUsePhoneSpeakerMuter(usb))
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(usb, stopBtMediaEnabled = true))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(usb, stopBtMediaEnabled = false))
+        assertTrue(
+            com.carclock.auto.audio.CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = usb,
+                connected = true,
+                audioCaptureAuthorized = false,
+            ),
+        )
+        assertFalse(
+            com.carclock.auto.audio.CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = usb,
+                connected = true,
+                audioCaptureAuthorized = true,
+            ),
+        )
+        assertTrue(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldPauseMediaOnUnsolicitedAapFocusLoss(usb))
+
+        // Bluetooth mode disables USB capture, never mutes phone, never suppresses car A2DP, hides the
+        // MediaProjection notification nag, and ignores unsolicited AAP focus loss so Spotify keeps playing over BT!
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldRunUsbAudioCapture(bt))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.usesSubmixShellCapture(bt))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldUsePhoneSpeakerMuter(bt))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(bt, stopBtMediaEnabled = true))
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldSuppressCarBluetoothA2dp(bt, stopBtMediaEnabled = false))
+        assertFalse(
+            com.carclock.auto.audio.CarAudioRoutingPrefs.shouldShowCaptureNotificationAction(
+                mode = bt,
+                connected = true,
+                audioCaptureAuthorized = false,
+            ),
+        )
+        assertFalse(com.carclock.auto.audio.CarAudioRoutingPrefs.shouldPauseMediaOnUnsolicitedAapFocusLoss(bt))
+    }
+
+    @Test
+    fun submixProtocolRoundTripAndSecurityChecks() {
+        val token = com.carclock.auto.audio.shell.SubmixProtocol.generateToken()
+        assertEquals(com.carclock.auto.audio.shell.SubmixProtocol.TOKEN_HEX_LEN, token.length)
+        assertTrue(token.all { it in '0'..'9' || it in 'a'..'f' })
+        assertTrue(com.carclock.auto.audio.shell.SubmixProtocol.tokensMatch(token, token))
+        assertFalse(com.carclock.auto.audio.shell.SubmixProtocol.tokensMatch(token, "0".repeat(32)))
+        assertFalse(com.carclock.auto.audio.shell.SubmixProtocol.tokensMatch(token, "short"))
+
+        val reqOut = java.io.ByteArrayOutputStream()
+        val original = com.carclock.auto.audio.shell.SubmixProtocol.Request(
+            command = com.carclock.auto.audio.shell.SubmixProtocol.CMD_STREAM,
+            sampleRate = 48_000,
+            channelCount = 2,
+            token = token,
+        )
+        com.carclock.auto.audio.shell.SubmixProtocol.writeRequest(reqOut, original)
+        val decoded = com.carclock.auto.audio.shell.SubmixProtocol.readRequest(
+            java.io.ByteArrayInputStream(reqOut.toByteArray()),
+        )
+        assertEquals(original, decoded)
+
+        // Bad magic is rejected cleanly as null
+        assertEquals(
+            null,
+            com.carclock.auto.audio.shell.SubmixProtocol.readRequest(
+                java.io.ByteArrayInputStream(ByteArray(48) { 0x42 }),
+            ),
+        )
+
+        // OK and error responses round-trip cleanly
+        val okOut = java.io.ByteArrayOutputStream()
+        com.carclock.auto.audio.shell.SubmixProtocol.writeResponse(okOut, ok = true, message = "STREAMING 48000Hz 2ch")
+        val okResp = com.carclock.auto.audio.shell.SubmixProtocol.readResponse(java.io.ByteArrayInputStream(okOut.toByteArray()))
+        assertTrue(okResp.ok)
+        assertEquals("STREAMING 48000Hz 2ch", okResp.message)
+
+        val errOut = java.io.ByteArrayOutputStream()
+        com.carclock.auto.audio.shell.SubmixProtocol.writeResponse(errOut, ok = false, message = "Invalid session token")
+        val errResp = com.carclock.auto.audio.shell.SubmixProtocol.readResponse(java.io.ByteArrayInputStream(errOut.toByteArray()))
+        assertFalse(errResp.ok)
+        assertEquals("Invalid session token", errResp.message)
+
+        // Launch command contains app_process, ShellAudioHelper entry point, and token
+        val launchCmd = com.carclock.auto.audio.shell.SubmixProtocol.buildLaunchCommand(
+            apkPath = "/data/app/com.carclock.auto/base.apk",
+            token = token,
+        )
+        assertTrue(launchCmd.contains("app_process /system/bin com.carclock.auto.audio.shell.ShellAudioHelper"))
+        assertTrue(launchCmd.contains(token))
+        assertTrue(launchCmd.contains("setsid"))
+
+        val pcCmd = com.carclock.auto.audio.shell.SubmixProtocol.buildManualPcAdbCommand("com.carclock.auto", token)
+        assertTrue(pcCmd.startsWith("adb shell "))
+        assertTrue(pcCmd.contains("pm path"))
+        assertTrue(pcCmd.contains(token))
+    }
+
     private fun generateToneChunk(rate: Int, channels: Int, bytes: Int): ByteArray {
         val out = ByteArray(bytes)
         val frames = bytes / (2 * channels)

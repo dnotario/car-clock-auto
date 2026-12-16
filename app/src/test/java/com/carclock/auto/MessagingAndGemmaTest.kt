@@ -280,14 +280,154 @@ class MessagingAndGemmaTest {
 
             assertTrue("Mic channel should become ready", micReadyLatch.await(5, TimeUnit.SECONDS))
             val mic = micChannelRef.get()!!
+            phone.voiceSession(true)
             mic.openMic()
             assertTrue("Head unit should open mic", huMicOpenedLatch.await(5, TimeUnit.SECONDS))
             assertTrue("Phone should receive mic opened confirmation", micOpenedLatch.await(5, TimeUnit.SECONDS))
             mic.closeMic()
+            phone.voiceSession(false)
             assertTrue("Head unit should close mic", huMicClosedLatch.await(5, TimeUnit.SECONDS))
         } finally {
             hu.close("test done")
             phone.stop()
         }
+    }
+
+    @Test
+    fun downmixesStereoCarMicPcmAndDetectsDigitalSilence() {
+        // 2 stereo frames: L=1000, R=3000 -> avg=2000; L=-4000, R=0 -> avg=-2000
+        val stereo = ByteArray(8)
+        val bb = ByteBuffer.wrap(stereo).order(ByteOrder.LITTLE_ENDIAN)
+        bb.putShort(1000).putShort(3000).putShort(-4000).putShort(0)
+
+        val mono = WavEncoder.downmixToMonoPcm16(stereo, offset = 0, length = stereo.size, channels = 2)
+        assertEquals(4, mono.size)
+        val outBb = ByteBuffer.wrap(mono).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(2000.toShort(), outBb.getShort(0))
+        assertEquals((-2000).toShort(), outBb.getShort(2))
+
+        // Mono passthrough preserves bytes and trims odd trailing byte
+        val monoIn = byteArrayOf(0x10, 0x00, 0x20, 0x00, 0x7F)
+        val monoPass = WavEncoder.downmixToMonoPcm16(monoIn, offset = 0, length = monoIn.size, channels = 1)
+        assertEquals(4, monoPass.size)
+
+        // Digital silence vs non-zero audio detection
+        org.junit.Assert.assertFalse(WavEncoder.hasNonZeroSamples(ByteArray(64)))
+        assertTrue(WavEncoder.hasNonZeroSamples(mono))
+    }
+
+    @Test
+    fun resolvesMicSourcePreferenceDiagnosesCarMicFailuresAndFallback() {
+        assertEquals(
+            GeminiNanoSpeechEngine.MicSourcePreference.AUTO,
+            GeminiNanoSpeechEngine.MicSourcePreference.fromId("unknown"),
+        )
+        assertEquals(
+            GeminiNanoSpeechEngine.MicSourcePreference.PHONE_ONLY,
+            GeminiNanoSpeechEngine.MicSourcePreference.fromId("phone"),
+        )
+        assertEquals(
+            GeminiNanoSpeechEngine.MicSourcePreference.CAR_ONLY,
+            GeminiNanoSpeechEngine.MicSourcePreference.fromId("car"),
+        )
+
+        // Effective source resolution
+        assertTrue(GeminiNanoSpeechEngine.resolveEffectiveMicSource(GeminiNanoSpeechEngine.MicSourcePreference.AUTO, carMicAvailable = true))
+        org.junit.Assert.assertFalse(GeminiNanoSpeechEngine.resolveEffectiveMicSource(GeminiNanoSpeechEngine.MicSourcePreference.AUTO, carMicAvailable = false))
+        org.junit.Assert.assertFalse(GeminiNanoSpeechEngine.resolveEffectiveMicSource(GeminiNanoSpeechEngine.MicSourcePreference.PHONE_ONLY, carMicAvailable = true))
+        assertTrue(GeminiNanoSpeechEngine.resolveEffectiveMicSource(GeminiNanoSpeechEngine.MicSourcePreference.CAR_ONLY, carMicAvailable = true))
+
+        // Refused by head unit
+        val refused = GeminiNanoSpeechEngine.CarMicSessionStats(opened = false, responseStatus = -254)
+        assertTrue(GeminiNanoSpeechEngine.diagnoseCarMicFailure(refused)!!.contains("-254"))
+        assertTrue(GeminiNanoSpeechEngine.shouldFallbackToPhoneMic(refused, null))
+
+        // Opened but 0 packets
+        val noPackets = GeminiNanoSpeechEngine.CarMicSessionStats(opened = true, responseStatus = 0, packetsReceived = 0)
+        assertTrue(GeminiNanoSpeechEngine.diagnoseCarMicFailure(noPackets)!!.contains("0 audio packets"))
+        assertTrue(GeminiNanoSpeechEngine.shouldFallbackToPhoneMic(noPackets, null))
+
+        // Digital zero-fill silence
+        val allZeros = GeminiNanoSpeechEngine.CarMicSessionStats(opened = true, packetsReceived = 50, bytesReceived = 32_000, nonZeroPackets = 0)
+        assertTrue(GeminiNanoSpeechEngine.diagnoseCarMicFailure(allZeros)!!.contains("digital silence"))
+        assertTrue(GeminiNanoSpeechEngine.shouldFallbackToPhoneMic(allZeros, null))
+
+        // Healthy car mic audio with ML Kit INVALID_REQUEST should trigger fallback in AUTO mode
+        val healthyStats = GeminiNanoSpeechEngine.CarMicSessionStats(
+            opened = true,
+            packetsReceived = 60,
+            bytesReceived = 38_400,
+            nonZeroPackets = 60,
+            peakRms = 0.42f,
+        )
+        org.junit.Assert.assertNull(GeminiNanoSpeechEngine.diagnoseCarMicFailure(healthyStats))
+        org.junit.Assert.assertFalse(GeminiNanoSpeechEngine.shouldFallbackToPhoneMic(healthyStats, "No speech detected"))
+        assertTrue(GeminiNanoSpeechEngine.shouldFallbackToPhoneMic(healthyStats, "ERROR_TYPE_INVALID_REQUEST"))
+    }
+
+    @Test
+    fun leadingSilenceGateTrimsSilenceAndPreservesPreRollOnSpeechOnset() {
+        val gate = GeminiNanoSpeechEngine.LeadingSilenceGate(
+            onsetRmsThreshold = 0.025f,
+            maxPreRollBytes = 16,
+        )
+        val quiet1 = byteArrayOf(1, 0, 1, 0, 1, 0, 1, 0) // 8 bytes
+        val quiet2 = byteArrayOf(2, 0, 2, 0, 2, 0, 2, 0) // 8 bytes
+        val quiet3 = byteArrayOf(3, 0, 3, 0, 3, 0, 3, 0) // 8 bytes (evicts quiet1)
+        val voice = byteArrayOf(0, 40, 0, 40, 0, 40, 0, 40)
+
+        assertTrue(gate.offer(quiet1, rms = 0.005f).isEmpty())
+        assertTrue(gate.offer(quiet2, rms = 0.005f).isEmpty())
+        assertTrue(gate.offer(quiet3, rms = 0.010f).isEmpty())
+        org.junit.Assert.assertFalse(gate.opened)
+
+        // Voice onset flushes only the bounded rolling pre-roll (quiet2 + quiet3) followed by voice
+        val flushed = gate.offer(voice, rms = 0.08f)
+        assertTrue(gate.opened)
+        assertEquals(3, flushed.size)
+        assertEquals(2.toByte(), flushed[0][0])
+        assertEquals(3.toByte(), flushed[1][0])
+        assertEquals(40.toByte(), flushed[2][1])
+
+        // Subsequent chunks pass straight through even if quiet
+        val tail = gate.offer(quiet1, rms = 0.001f)
+        assertEquals(1, tail.size)
+    }
+
+    @Test
+    fun carAudioFocusRequestsTransientVoiceFocusWithoutDroppingActiveMedia() {
+        val sent = mutableListOf<aap_protobuf.service.control.message.AudioFocusRequestTypeOuterClass.AudioFocusRequestType>()
+        val focus = com.carclock.auto.audio.CarAudioFocus(
+            sendRequest = { type, _ -> sent += type },
+            scheduler = object : com.carclock.auto.audio.CarAudioFocus.Scheduler {
+                override fun postDelayed(delayMs: Long, task: Runnable) {}
+                override fun cancel(task: Runnable) {}
+            },
+            clockMs = { 0L },
+        )
+
+        // When media is NOT playing: voice session requests GAIN_TRANSIENT and releases on close
+        focus.requestVoiceSession(true)
+        focus.requestVoiceSession(false)
+        assertEquals(
+            listOf(
+                aap_protobuf.service.control.message.AudioFocusRequestTypeOuterClass.AudioFocusRequestType.AUDIO_FOCUS_GAIN_TRANSIENT,
+                aap_protobuf.service.control.message.AudioFocusRequestTypeOuterClass.AudioFocusRequestType.AUDIO_FOCUS_RELEASE,
+            ),
+            sent,
+        )
+
+        // When media IS wanted: closing voice session does NOT release focus
+        sent.clear()
+        focus.requestMedia(true)
+        focus.requestVoiceSession(true)
+        focus.requestVoiceSession(false)
+        assertEquals(
+            listOf(
+                aap_protobuf.service.control.message.AudioFocusRequestTypeOuterClass.AudioFocusRequestType.AUDIO_FOCUS_GAIN,
+                aap_protobuf.service.control.message.AudioFocusRequestTypeOuterClass.AudioFocusRequestType.AUDIO_FOCUS_GAIN_TRANSIENT,
+            ),
+            sent,
+        )
     }
 }

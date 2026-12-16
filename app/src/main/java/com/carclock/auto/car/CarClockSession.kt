@@ -18,6 +18,9 @@ import aap_protobuf.service.sensorsource.message.SensorBatchOuterClass.SensorBat
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -36,10 +39,14 @@ import com.carclock.auto.AppLog
 import com.carclock.auto.audio.AudioChannelSink
 import com.carclock.auto.audio.AudioProjectionHolder
 import com.carclock.auto.audio.CarAudioFocus
+import com.carclock.auto.audio.CarAudioOutputMode
+import com.carclock.auto.audio.CarAudioRoutingPrefs
 import com.carclock.auto.audio.CarAudioStreamer
 import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PhoneAudioMuter
 import com.carclock.auto.audio.PlaybackCapturePcmSource
+import com.carclock.auto.audio.SubmixSocketPcmSource
+import com.carclock.auto.audio.adb.WirelessAdbAudioManager
 import com.carclock.auto.media.CarMediaHub
 import com.carclock.auto.nav.CarGpsFix
 import com.carclock.auto.nav.CarNavHub
@@ -155,7 +162,11 @@ class CarClockSession(
     private var micProvider: CarMicBridge.CarMicProvider? = null
     @Volatile private var micOpenedCb: ((Boolean) -> Unit)? = null
     @Volatile private var micDataCb: ((ByteArray, Int, Int) -> Unit)? = null
+    @Volatile private var lastMicResponseStatus: Int? = null
+    @Volatile private var voiceSessionNotified = false
+    @Volatile private var micTestRunning = false
     private var audioStreamer: CarAudioStreamer? = null
+    private var activeCaptureMode: CarAudioOutputMode? = null
     private var pausedByCar = false
     private var lastSyncedMetaKey: String? = null
     private var lastSyncedPlayState: Boolean? = null
@@ -188,6 +199,7 @@ class CarClockSession(
      */
     private val silentMediaCheck = Runnable {
         if (closed) return@Runnable
+        if (activeCaptureMode != CarAudioOutputMode.USB_AAP) return@Runnable
         val np = CarMediaHub.nowPlaying.value
         val streamer = audioStreamer
         if (np != null && np.isPlaying && streamer != null) {
@@ -202,7 +214,7 @@ class CarClockSession(
                 carBluetoothMedia.restoreForBlockedCapture(
                     "${np.appLabel} blocks USB capture — restored car BT media",
                 )
-                listener.onAudioStatusChanged("${np.appLabel} blocks USB capture — using Car BT / phone")
+                listener.onAudioStatusChanged("${np.appLabel} blocks USB capture — use All Apps (USB) or Bluetooth")
             }
         }
     }
@@ -251,6 +263,10 @@ class CarClockSession(
     fun onBluetoothMediaPolicyChanged() {
         main.post {
             if (closed) return@post
+            if (CarAudioRoutingPrefs.getOutputMode(context) == CarAudioOutputMode.BLUETOOTH) {
+                carBluetoothMedia.onBluetoothModeActive(carBtAddress, uiState.value.headUnitName)
+                return@post
+            }
             if (audioStreamer != null) {
                 carBluetoothMedia.refreshPolicy()
             } else {
@@ -259,12 +275,25 @@ class CarClockSession(
         }
     }
 
+    /** Applies live switches between USB AAP audio streaming and Bluetooth A2DP car audio. */
+    fun onAudioOutputModeChanged() {
+        main.post {
+            if (closed) return@post
+            syncAudioCapture()
+        }
+    }
+
     /**
-     * Plays a brief stereo harmonic chime directly over the AAP `AudioChannel` (completely bypassing
-     * `AudioPlaybackCapture`) so the driver can confirm car speaker output from Cielo Settings.
+     * Plays a brief stereo harmonic chime either over the car's Bluetooth A2DP route (when
+     * [CarAudioOutputMode.BLUETOOTH] is active) or directly over the AAP `AudioChannel`
+     * (completely bypassing `AudioPlaybackCapture`) so the driver can confirm car speaker output.
      */
     fun playTestTone() {
         if (closed || testToneRunning) return
+        if (CarAudioRoutingPrefs.getOutputMode(context) == CarAudioOutputMode.BLUETOOTH) {
+            playBluetoothTestTone()
+            return
+        }
         val ch = mediaAudio
         val cfg = mediaAudioConfig
         if (ch == null || cfg == null || !ch.opened || !ch.ready) {
@@ -356,6 +385,170 @@ class CarClockSession(
         }
     }
 
+    /**
+     * Plays a brief harmonic C5 → E5 chime through standard Android `USAGE_MEDIA` (`AudioTrack`)
+     * so it routes directly over the phone's active Bluetooth A2DP connection to the car speakers
+     * without touching AAP USB audio focus.
+     */
+    private fun playBluetoothTestTone() {
+        testToneRunning = true
+        Thread({
+            var track: AudioTrack? = null
+            try {
+                AppLog.i("Playing Bluetooth A2DP test chime via Android USAGE_MEDIA")
+                main.post {
+                    if (!closed) listener.onAudioStatusChanged("Testing Bluetooth audio (chime)…")
+                }
+                val sampleRate = 48_000
+                val totalFrames = (sampleRate * 0.65).toInt()
+                val pcm = ShortArray(totalFrames * 2)
+                for (f in 0 until totalFrames) {
+                    val freq = if (f < totalFrames / 2) 523.25 else 659.25
+                    val env = minOf(1.0, f / (sampleRate * 0.02), (totalFrames - f) / (sampleRate * 0.05))
+                        .coerceAtLeast(0.0)
+                    val sample = (sin(2.0 * PI * freq * f / sampleRate) * 14_000.0 * env).toInt().toShort()
+                    pcm[f * 2] = sample
+                    pcm[f * 2 + 1] = sample
+                }
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                val fmt = AudioFormat.Builder()
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
+                    .build()
+                val minBuf = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_STEREO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                )
+                val bufBytes = maxOf(minBuf, pcm.size * 2)
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(attrs)
+                    .setAudioFormat(fmt)
+                    .setBufferSizeInBytes(bufBytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+                track.write(pcm, 0, pcm.size)
+                track.play()
+                Thread.sleep(700L)
+                main.post {
+                    if (!closed) {
+                        listener.onAudioStatusChanged("Bluetooth test chime played (Car A2DP)")
+                    }
+                }
+            } catch (e: Exception) {
+                AppLog.w("Bluetooth test chime failed: ${e.message}", e)
+                main.post {
+                    if (!closed) listener.onAudioStatusChanged("Bluetooth audio active (Car A2DP)")
+                }
+            } finally {
+                runCatching { track?.stop() }
+                runCatching { track?.release() }
+                testToneRunning = false
+            }
+        }, "carclock-bt-audio-test").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    /**
+     * Runs a brief (~2.2 s) direct AAP car microphone diagnostic probe (bypassing ASR engines)
+     * so the driver can verify whether the head unit opens its cabin mic and streams non-zero PCM.
+     */
+    fun testCarMic() {
+        if (closed || micTestRunning) return
+        val provider = micProvider
+        if (provider == null) {
+            val msg = if (microphone == null) {
+                "Head unit did not advertise a car mic channel"
+            } else {
+                "Car mic channel still initializing…"
+            }
+            AppLog.w("Car mic test: $msg")
+            CarMicBridge.updateDiagnostics(msg, healthy = false)
+            return
+        }
+        micTestRunning = true
+        val chLabel = if (provider.channelCount == 2) "stereo" else "mono"
+        CarMicBridge.updateDiagnostics(
+            "Testing car mic (${provider.sampleRate} Hz $chLabel)… speak now",
+            healthy = true,
+            testing = true,
+        )
+        Thread({
+            var openedFlag: Boolean? = null
+            var packets = 0
+            var totalBytes = 0L
+            var nonZeroPackets = 0
+            var peakRms = 0f
+            try {
+                AppLog.i("Starting direct AAP car mic test (${provider.sampleRate} Hz, ${provider.channelCount}ch, ${provider.bitsPerSample}-bit)")
+                provider.openMic(
+                    onOpened = { ok -> openedFlag = ok },
+                    onData = { data, offset, length ->
+                        if (length <= 0) return@openMic
+                        packets++
+                        totalBytes += length
+                        val mono = WavEncoder.downmixToMonoPcm16(data, offset, length, provider.channelCount)
+                        if (WavEncoder.hasNonZeroSamples(mono)) {
+                            nonZeroPackets++
+                            val rms = WavEncoder.computeNormalizedLevel(mono)
+                            if (rms > peakRms) peakRms = rms
+                        }
+                    },
+                )
+                val deadline = SystemClock.elapsedRealtime() + 2_200L
+                while (!closed && SystemClock.elapsedRealtime() < deadline) {
+                    if (openedFlag == false) break
+                    Thread.sleep(50L)
+                }
+            } catch (e: Exception) {
+                AppLog.w("Car mic test failed: ${e.message}", e)
+            } finally {
+                runCatching { provider.closeMic() }
+                micTestRunning = false
+            }
+
+            val status = provider.lastResponseStatus
+            val summary: String
+            val healthy: Boolean
+            when {
+                openedFlag == false -> {
+                    summary = "Car mic refused by head unit (status=${status ?: "err"})"
+                    healthy = false
+                }
+                packets == 0 -> {
+                    summary = if (openedFlag == true) {
+                        "Car mic opened (status=${status ?: 0}) but sent 0 audio packets"
+                    } else {
+                        "No MICROPHONE_RESPONSE or audio packets from head unit"
+                    }
+                    healthy = false
+                }
+                nonZeroPackets == 0 -> {
+                    summary = "Car mic sent digital silence ($packets pkts, ${totalBytes / 1024} KB, all zeros)"
+                    healthy = false
+                }
+                else -> {
+                    val peakPct = (peakRms * 100f).roundToInt().coerceIn(1, 100)
+                    summary = "Car mic OK: $packets pkts (${totalBytes / 1024} KB, peak $peakPct%)"
+                    healthy = true
+                }
+            }
+            AppLog.i("Car mic test result: $summary")
+            if (!closed) {
+                CarMicBridge.updateDiagnostics(summary, healthy = healthy, testing = false)
+            }
+        }, "carclock-mic-test").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
     fun exitToCar() {
         val ch = video ?: return
         if (aap.state == AapSession.State.RUNNING && ch.opened) {
@@ -367,6 +560,9 @@ class CarClockSession(
     private fun onUserMediaPlaybackRequested() {
         if (closed || aap.state != AapSession.State.RUNNING) return
         pausedByCar = false
+        if (!CarAudioRoutingPrefs.shouldRunUsbAudioCapture(CarAudioRoutingPrefs.getOutputMode(context))) {
+            return
+        }
         val streamer = audioStreamer
         if (streamer != null) {
             streamer.nudgeFocus(forceRearm = !audioFocus.mediaGranted)
@@ -376,7 +572,8 @@ class CarClockSession(
     }
 
     private fun onMediaNowPlayingChanged(snapshot: CarMediaHub.PlaybackSnapshot?) {
-        if (snapshot?.isPlaying == true) {
+        val usbMode = CarAudioRoutingPrefs.shouldRunUsbAudioCapture(CarAudioRoutingPrefs.getOutputMode(context))
+        if (usbMode && snapshot?.isPlaying == true && audioStreamer != null) {
             pausedByCar = false
             main.removeCallbacks(silentMediaCheck)
             main.postDelayed(silentMediaCheck, SILENT_MEDIA_CHECK_MS)
@@ -481,7 +678,13 @@ class CarClockSession(
                     val mic = MicrophoneChannel(service, micListener)
                     microphone = mic
                     channels += mic
-                    AppLog.i("Opening car microphone channel #${service.id}")
+                    val cfg = service.mediaSourceService.audioConfig
+                    val cfgDesc = if (cfg != null && cfg.samplingRate > 0) {
+                        " (${cfg.samplingRate} Hz, ${cfg.numberOfChannels}ch, ${cfg.numberOfBits}-bit)"
+                    } else {
+                        " (default 16 kHz mono)"
+                    }
+                    AppLog.i("Opening car microphone channel #${service.id}$cfgDesc")
                 }
 
                 service.hasMediaPlaybackService() && playbackChannel == null -> {
@@ -559,7 +762,11 @@ class CarClockSession(
         main.post {
             if (!closed) {
                 listener.onStatus("Projecting to $name")
-                if (audioStreamer != null) {
+                val mode = CarAudioRoutingPrefs.getOutputMode(context)
+                if (mode == CarAudioOutputMode.BLUETOOTH) {
+                    carBluetoothMedia.onBluetoothModeActive(carBtAddress, name)
+                    listener.onAudioStatusChanged("Bluetooth audio active (Car A2DP)")
+                } else if (audioStreamer != null) {
                     carBluetoothMedia.onProjectionStarted(carBtAddress, name)
                 }
                 publishPlaybackStatus(CarMediaHub.nowPlaying.value)
@@ -569,6 +776,9 @@ class CarClockSession(
 
     override fun onAudioFocus(session: AapSession, notification: AudioFocusNotification) {
         audioFocus.onAudioFocus(notification)
+        if (!CarAudioRoutingPrefs.shouldPauseMediaOnUnsolicitedAapFocusLoss(CarAudioRoutingPrefs.getOutputMode(context))) {
+            return
+        }
         val state = notification.focusState
         when {
             notification.unsolicited && (
@@ -611,22 +821,46 @@ class CarClockSession(
         override fun onMicReady(config: AudioConfiguration?) {
             val channel = microphone ?: return
             val hz = config?.samplingRate?.takeIf { it > 0 } ?: WavEncoder.TARGET_SAMPLE_RATE
+            val ch = config?.numberOfChannels?.takeIf { it in 1..2 } ?: 1
+            val bits = config?.numberOfBits?.takeIf { it > 0 } ?: 16
             val bridge = object : CarMicBridge.CarMicProvider {
                 override val sampleRate: Int = hz
+                override val channelCount: Int = ch
+                override val bitsPerSample: Int = bits
+                override val lastResponseStatus: Int? get() = lastMicResponseStatus
                 override fun openMic(onOpened: (Boolean) -> Unit, onData: (ByteArray, Int, Int) -> Unit) {
+                    lastMicResponseStatus = null
                     micOpenedCb = onOpened
                     micDataCb = onData
+                    // Notify the head unit that a voice session is starting and request transient
+                    // AAP audio focus so OEM head units switch their cabin mic DSP into voice mode.
+                    if (!voiceSessionNotified) {
+                        voiceSessionNotified = true
+                        runCatching { aap.voiceSession(true) }
+                        audioFocus.requestVoiceSession(true)
+                    }
+                    AppLog.i("Opening car mic ($hz Hz, ${ch}ch, ${bits}-bit) + VOICE_SESSION_START")
                     channel.openMic()
                 }
                 override fun closeMic() {
                     micOpenedCb = null
                     micDataCb = null
                     runCatching { channel.closeMic() }
+                    if (voiceSessionNotified) {
+                        voiceSessionNotified = false
+                        runCatching { aap.voiceSession(false) }
+                        audioFocus.requestVoiceSession(false)
+                    }
                 }
             }
             micProvider = bridge
             CarMicBridge.attach(bridge)
-            AppLog.i("Car mic attached ($hz Hz)")
+            AppLog.i("Car mic attached ($hz Hz, ${ch}ch, ${bits}-bit)")
+        }
+
+        override fun onMicResponse(status: Int, sessionId: Int) {
+            lastMicResponseStatus = status
+            AppLog.i("Car mic response: status=$status, sessionId=$sessionId")
         }
 
         override fun onMicOpened(ok: Boolean) {
@@ -656,31 +890,62 @@ class CarClockSession(
     }
 
     private fun syncAudioCapture() {
+        val mode = CarAudioRoutingPrefs.getOutputMode(context)
+        if (!CarAudioRoutingPrefs.shouldRunUsbAudioCapture(mode)) {
+            stopAudioStreamer(restoreBtStatus = false)
+            if (audioFocus.mediaGranted) {
+                audioFocus.requestMedia(false)
+            }
+            pausedByCar = false
+            carBluetoothMedia.onBluetoothModeActive(carBtAddress, uiState.value.headUnitName)
+            listener.onAudioStatusChanged("Bluetooth audio active (Car A2DP)")
+            AppLog.i("Audio output mode: Bluetooth (Car A2DP) — USB capture & AAP media focus disabled")
+            return
+        }
+
+        // If switching live between All-App USB (REMOTE_SUBMIX) and standard USB (AudioPlaybackCapture),
+        // tear down the previous streamer first so we open the newly selected PCM source cleanly.
+        if (audioStreamer != null && activeCaptureMode != mode) {
+            stopAudioStreamer(restoreBtStatus = false)
+        }
+
         val ch = mediaAudio ?: return
         val cfg = mediaAudioConfig ?: return
         if (audioStreamer != null) return
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            listener.onAudioStatusChanged("Car audio capture requires Android 10+")
-            return
-        }
-        val hasRecordAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!hasRecordAudio) {
-            carBluetoothMedia.restoreForBlockedCapture("Car BT kept active (grant Car Audio permission)")
-            listener.onAudioStatusChanged("Grant Car Audio permission in app")
-            return
-        }
-        val projection = audioProjection.currentProjection()
-        if (projection == null) {
-            carBluetoothMedia.restoreForBlockedCapture("Car BT kept active (authorize Media Capture for USB audio)")
-            listener.onAudioStatusChanged("Tap 'Enable Car Audio' notification on phone for USB audio")
-            return
-        }
-
         val sampleRate = if (cfg.samplingRate > 0) cfg.samplingRate else 48_000
         val channelCount = if (cfg.numberOfChannels in 1..2) cfg.numberOfChannels else 2
-        val source = PlaybackCapturePcmSource(projection, sampleRate, channelCount)
+
+        val source = if (CarAudioRoutingPrefs.usesSubmixShellCapture(mode)) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+                listener.onAudioStatusChanged("All-App USB Audio requires Android 11+")
+                return
+            }
+            val token = WirelessAdbAudioManager.getOrCreateToken(context)
+            SubmixSocketPcmSource(token = token, sampleRate = sampleRate, channelCount = channelCount)
+        } else {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                listener.onAudioStatusChanged("Car audio capture requires Android 10+")
+                return
+            }
+            val hasRecordAudio = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (!hasRecordAudio) {
+                carBluetoothMedia.restoreForBlockedCapture("Car BT kept active (grant Car Audio permission)")
+                listener.onAudioStatusChanged("Grant Car Audio permission in app")
+                return
+            }
+            val projection = audioProjection.currentProjection()
+            if (projection == null) {
+                carBluetoothMedia.restoreForBlockedCapture("Car BT kept active (authorize Media Capture for USB audio)")
+                listener.onAudioStatusChanged("Tap 'Enable Car Audio' notification on phone for USB audio")
+                return
+            }
+            PlaybackCapturePcmSource(projection, sampleRate, channelCount)
+        }
+
+        val usePhoneMuter = CarAudioRoutingPrefs.shouldUsePhoneSpeakerMuter(mode)
+        val isSubmix = CarAudioRoutingPrefs.usesSubmixShellCapture(mode)
         val sink = AudioChannelSink(ch, sampleRate, channelCount)
         val streamer = CarAudioStreamer(
             source = source,
@@ -688,13 +953,18 @@ class CarClockSession(
             focus = audioFocus,
             onStatus = { status ->
                 main.post {
-                    if (!closed) listener.onAudioStatusChanged(status)
+                    if (!closed) {
+                        val prefix = if (isSubmix) "All-App USB: " else ""
+                        listener.onAudioStatusChanged(prefix + status)
+                    }
                 }
             },
             onAudibleChanged = { audible ->
                 main.post {
                     if (!closed) {
-                        phoneMuter.setAudibleStreaming(audible)
+                        if (usePhoneMuter) {
+                            phoneMuter.setAudibleStreaming(audible)
+                        }
                         if (audible) {
                             main.removeCallbacks(silentMediaCheck)
                         }
@@ -702,32 +972,43 @@ class CarClockSession(
                 }
             },
             onEndedUnexpectedly = { reason ->
-                AppLog.w("Car audio capture ended unexpectedly: $reason")
+                AppLog.w("Car audio capture ended unexpectedly ($mode): $reason")
                 main.post {
                     audioStreamer = null
+                    activeCaptureMode = null
                     phoneMuter.setMuted(false)
-                    carBluetoothMedia.restoreForBlockedCapture("USB audio ended ($reason) — restored car BT")
+                    if (isSubmix) {
+                        WirelessAdbAudioManager.refreshStatus(context)
+                        listener.onAudioStatusChanged("All-App Audio helper not running — tap Start on phone")
+                        carBluetoothMedia.restoreForBlockedCapture("All-App Audio helper offline — start on phone")
+                    } else {
+                        carBluetoothMedia.restoreForBlockedCapture("USB audio ended ($reason) — restored car BT")
+                    }
                 }
             },
         )
         audioStreamer = streamer
-        phoneMuter.setMuted(true)
-        // Only suppress car Bluetooth A2DP once USB AudioPlaybackCapture is actively running!
+        activeCaptureMode = mode
+        phoneMuter.setMuted(usePhoneMuter)
+        // Suppress car Bluetooth A2DP while USB audio streaming is active so media doesn't route to BT.
         carBluetoothMedia.onProjectionStarted(carBtAddress, uiState.value.headUnitName)
         streamer.start()
-        if (CarMediaHub.nowPlaying.value?.isPlaying == true) {
+        if (!isSubmix && CarMediaHub.nowPlaying.value?.isPlaying == true) {
             main.removeCallbacks(silentMediaCheck)
             main.postDelayed(silentMediaCheck, SILENT_MEDIA_CHECK_MS)
         }
-        AppLog.i("Started car audio capture (${sampleRate} Hz, ${channelCount}ch PCM)")
+        AppLog.i("Started car audio capture ($mode, ${sampleRate} Hz, ${channelCount}ch PCM)")
     }
 
-    private fun stopAudioStreamer() {
+    private fun stopAudioStreamer(restoreBtStatus: Boolean = true) {
         main.removeCallbacks(silentMediaCheck)
         audioStreamer?.stop()
         audioStreamer = null
+        activeCaptureMode = null
         phoneMuter.setMuted(false)
-        carBluetoothMedia.restoreForBlockedCapture("USB audio stopped — car BT restored")
+        if (restoreBtStatus) {
+            carBluetoothMedia.restoreForBlockedCapture("USB audio stopped — car BT restored")
+        }
     }
 
     // ---- Video channel ----
@@ -849,6 +1130,7 @@ class CarClockSession(
                             isCarProjection = true,
                             onExitToCar = ::exitToCar,
                             onTestCarAudio = ::playTestTone,
+                            onTestCarMic = ::testCarMic,
                             onRequestAudioCapture = { ProjectionService.requestAudioCapturePrompt(context) },
                         )
                     }
@@ -994,6 +1276,9 @@ class CarClockSession(
         micProvider = null
         micOpenedCb = null
         micDataCb = null
+        lastMicResponseStatus = null
+        voiceSessionNotified = false
+        micTestRunning = false
         microphone = null
         playbackChannel = null
         bluetoothChannel = null
