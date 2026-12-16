@@ -810,6 +810,56 @@ internal fun isCieloWideLayout(widthDp: Int, heightDp: Int): Boolean =
     widthDp >= 640 || (widthDp >= 600 && widthDp > heightDp)
 
 /**
+ * Adaptive Cielo chrome dimensions for widescreen car displays (e.g., Hyundai Palisade
+ * 1920x720 @ 213-260dpi -> 1180-1440dp x 443-540dp), standard 16:9 head units, foldables,
+ * and portrait phones. On short ultrawide car screens (height <= 560dp, width >= 960dp),
+ * slims the left rail and right dashboard deck to ~30% width (matching Android Auto Coolwalk
+ * and Apple CarPlay widescreen proportions) so the live 3D map corridor gets >= 62% width.
+ */
+internal data class CieloChromeDimensions(
+    val isWideLayout: Boolean,
+    val isShortWide: Boolean,
+    val compact: Boolean,
+    val railWidthDp: Int,
+    val dockHeightDp: Int,
+    val deckWidthDp: Int,
+    val windowWidthDp: Int,
+)
+
+internal fun computeCieloChromeDimensions(maxWidthDp: Int, maxHeightDp: Int): CieloChromeDimensions {
+    val isWideLayout = isCieloWideLayout(maxWidthDp, maxHeightDp)
+    val isShortWide = isWideLayout && maxHeightDp <= 560 && maxWidthDp >= 960
+    val compact = maxHeightDp < 520 || maxWidthDp < 900
+    val railWidthDp = when {
+        isShortWide && maxHeightDp <= 500 -> 74
+        compact -> 76
+        else -> 88
+    }
+    val dockHeightDp = if (compact) 72 else 82
+    val minCorridorDp = if (isShortWide) 360 else 320
+    val maxRightPanelForCorridor = (maxWidthDp - railWidthDp - 36 - minCorridorDp).coerceAtLeast(290)
+    val deckWidthDp = when {
+        isShortWide -> (maxWidthDp * 0.295f).toInt().coerceIn(300, 380).coerceAtMost(maxRightPanelForCorridor)
+        isWideLayout -> (maxWidthDp * 0.35f).toInt().coerceIn(310, 436).coerceAtMost(maxRightPanelForCorridor)
+        else -> (maxWidthDp - 24).coerceAtLeast(248)
+    }
+    val windowWidthDp = when {
+        isShortWide -> (maxWidthDp * 0.44f).toInt().coerceIn(340, 520).coerceAtMost(maxRightPanelForCorridor)
+        isWideLayout -> (maxWidthDp * 0.50f).toInt().coerceIn(360, 590).coerceAtMost(maxRightPanelForCorridor)
+        else -> (maxWidthDp - 24).coerceAtLeast(280)
+    }
+    return CieloChromeDimensions(
+        isWideLayout = isWideLayout,
+        isShortWide = isShortWide,
+        compact = compact,
+        railWidthDp = railWidthDp,
+        dockHeightDp = dockHeightDp,
+        deckWidthDp = deckWidthDp,
+        windowWidthDp = windowWidthDp,
+    )
+}
+
+/**
  * Pure spatial layout calculation for Cielo's dynamic map safe insets (in dp).
  *
  * The 3D map canvas always fills 100% edge-to-edge behind all floating Cielo surfaces; these
