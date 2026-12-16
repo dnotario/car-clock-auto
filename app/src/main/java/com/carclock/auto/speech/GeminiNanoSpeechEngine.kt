@@ -144,6 +144,7 @@ object GeminiNanoSpeechEngine {
         val engineLabel: String,
         val cleanedByGeminiNano: Boolean,
         val latencyMs: Long,
+        val alternatives: List<String> = emptyList(),
     )
 
     internal data class CarMicSessionStats(
@@ -162,6 +163,7 @@ object GeminiNanoSpeechEngine {
         val transcript: String,
         val error: String?,
         val carMicStats: CarMicSessionStats? = null,
+        val alternatives: List<String> = emptyList(),
     )
 
     private data class ModeProbeResult(
@@ -348,7 +350,7 @@ object GeminiNanoSpeechEngine {
 
         activeDictationJob = scope.launch {
             val startedMs = SystemClock.elapsedRealtime()
-            val (rawTranscript, streamError, mode) = try {
+            val (attemptResult, mode) = try {
                 val ready = ensureInitialized(appCtx, allowDownload = true, forceRecheck = false)
                 val activeMode = activeSpeechMode
                 val mlKitRecognizer = speechClient
@@ -436,12 +438,14 @@ object GeminiNanoSpeechEngine {
                         }
                     }
                 }
-                Triple(attempt.transcript, attempt.error, activeMode)
+                attempt to activeMode
             } finally {
                 // Microphone is closed — restore music cleanly even if cancelled or errored.
                 CarAudioFocusCoordinator.releaseVoiceInput()
             }
 
+            val rawTranscript = attemptResult.transcript
+            val streamError = attemptResult.error
             if (rawTranscript.isBlank()) {
                 val err = streamError ?: "No speech detected — try speaking a bit louder"
                 main.post { onError(err) }
@@ -463,7 +467,12 @@ object GeminiNanoSpeechEngine {
 
             val elapsedMs = (SystemClock.elapsedRealtime() - startedMs).coerceAtLeast(1L)
             val engineLabel = buildEngineLabel(mode, cleanedByNano)
-            AppLog.i("Dictation (${elapsedMs}ms, $engineLabel): \"$finalText\"")
+            val altLog = if (attemptResult.alternatives.size > 1) {
+                " (alts=${attemptResult.alternatives.drop(1).joinToString(" | ")})"
+            } else {
+                ""
+            }
+            AppLog.i("Dictation (${elapsedMs}ms, $engineLabel): \"$finalText\"$altLog")
             main.post {
                 onResult(
                     DictationResult(
@@ -472,6 +481,7 @@ object GeminiNanoSpeechEngine {
                         engineLabel = engineLabel,
                         cleanedByGeminiNano = cleanedByNano,
                         latencyMs = elapsedMs,
+                        alternatives = attemptResult.alternatives,
                     ),
                 )
             }
@@ -633,7 +643,7 @@ object GeminiNanoSpeechEngine {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE, cleanLocale.toLanguageTag())
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 if (mode == SpeechMode.ANDROID_ON_DEVICE) {
                     putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                 }
@@ -656,11 +666,11 @@ object GeminiNanoSpeechEngine {
                 }
             }
 
-            val (transcript, error) = suspendCancellableCoroutine<Pair<String, String?>> { cont ->
+            val (transcript, alternatives, error) = suspendCancellableCoroutine<Triple<String, List<String>, String?>> { cont ->
                 val finished = AtomicBoolean(false)
                 var recognizerRef: AndroidSpeechRecognizer? = null
 
-                fun finish(transcript: String, error: String?) {
+                fun finish(transcript: String, alts: List<String>, error: String?) {
                     if (finished.compareAndSet(false, true)) {
                         hardAbortRecognizer.set(null)
                         pump?.stop(flushPreRoll = false)
@@ -671,13 +681,14 @@ object GeminiNanoSpeechEngine {
                             main.post { runCatching { rec.destroy() } }
                         }
                         if (cont.isActive) {
-                            cont.resume(transcript to error)
+                            cont.resume(Triple(transcript, alts, error))
                         }
                     }
                 }
 
                 hardAbortRecognizer.set {
-                    finish(latestPartial, if (latestPartial.isBlank()) "Car microphone produced no audio" else null)
+                    val alts = if (latestPartial.isNotBlank()) listOf(latestPartial) else emptyList()
+                    finish(latestPartial, alts, if (latestPartial.isBlank()) "Car microphone produced no audio" else null)
                 }
 
                 activeStopAction = {
@@ -711,7 +722,7 @@ object GeminiNanoSpeechEngine {
                     }.getOrNull()
 
                     if (rec == null) {
-                        finish("", "Failed to create Android SpeechRecognizer")
+                        finish("", emptyList(), "Failed to create Android SpeechRecognizer")
                         return@post
                     }
                     recognizerRef = rec
@@ -745,22 +756,24 @@ object GeminiNanoSpeechEngine {
                             }
 
                             override fun onResults(results: Bundle?) {
-                                val text = results
+                                val rawList = results
                                     ?.getStringArrayList(AndroidSpeechRecognizer.RESULTS_RECOGNITION)
-                                    ?.firstOrNull()
-                                    ?.trim()
+                                    ?.map { it.trim() }
+                                    ?.filter { it.isNotEmpty() }
+                                    ?.distinct()
                                     .orEmpty()
-                                    .ifEmpty { latestPartial }
-                                finish(text, null)
+                                val text = rawList.firstOrNull().orEmpty().ifEmpty { latestPartial }
+                                val alts = if (rawList.isNotEmpty()) rawList else listOfNotNull(text.takeIf { it.isNotEmpty() })
+                                finish(text, alts, null)
                             }
 
                             override fun onError(error: Int) {
                                 val errMsg = describeAndroidSpeechError(error)
                                 AppLog.w("Android SpeechRecognizer error ($error): $errMsg")
                                 if (latestPartial.isNotBlank()) {
-                                    finish(latestPartial, null)
+                                    finish(latestPartial, listOf(latestPartial), null)
                                 } else {
-                                    finish("", errMsg)
+                                    finish("", emptyList(), errMsg)
                                 }
                             }
                         },
@@ -773,7 +786,7 @@ object GeminiNanoSpeechEngine {
                         }
                         .onFailure { e ->
                             AppLog.w("Android SpeechRecognizer.startListening failed: ${e.message}", e)
-                            finish("", e.message ?: "Speech recognition failed to start")
+                            finish("", emptyList(), e.message ?: "Speech recognition failed to start")
                         }
                 }
             }
@@ -781,6 +794,7 @@ object GeminiNanoSpeechEngine {
                 transcript = transcript,
                 error = error,
                 carMicStats = pump?.snapshotStats(),
+                alternatives = alternatives,
             )
         } catch (ce: CancellationException) {
             throw ce

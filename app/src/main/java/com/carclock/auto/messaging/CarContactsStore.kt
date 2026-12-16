@@ -17,9 +17,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.Normalizer
-import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Downloads, caches, and indexes Android contacts locally so the voice assistant can pass
@@ -46,6 +43,7 @@ object CarContactsStore {
         val organization: String = "",
         val relations: List<String> = emptyList(),
         val phoneticName: String = "",
+        val note: String = "",
         val starred: Boolean = false,
         val timesContacted: Int = 0,
         val lastTimeContacted: Long = 0L,
@@ -90,6 +88,9 @@ object CarContactsStore {
                 }
                 if (phoneticName.isNotBlank() && !phoneticName.equals(displayName, ignoreCase = true)) {
                     add("phonetic:$phoneticName")
+                }
+                if (note.isNotBlank()) {
+                    add(note.take(48))
                 }
             }
             val labels = phones.map { it.label.trim() }.filter { it.isNotEmpty() }.distinct()
@@ -258,6 +259,7 @@ object CarContactsStore {
             val relations = LinkedHashSet<String>()
             var organization: String = ""
             var phoneticName: String = ""
+            var note: String = ""
         }
 
         val byId = LinkedHashMap<Long, MutableContact>()
@@ -333,7 +335,7 @@ object CarContactsStore {
 
         if (byId.isEmpty()) return emptyList()
 
-        // Enrich contacts with nicknames, organizations, relations, and phonetic names.
+        // Enrich contacts with nicknames, organizations, relations, phonetic names, and short notes.
         val dataProjection = arrayOf(
             ContactsContract.Data.CONTACT_ID,
             ContactsContract.Data.MIMETYPE,
@@ -345,12 +347,13 @@ object CarContactsStore {
             ContactsContract.Data.DATA8,
             ContactsContract.Data.DATA9,
         )
-        val mimeSelection = "${ContactsContract.Data.MIMETYPE} IN (?, ?, ?, ?)"
+        val mimeSelection = "${ContactsContract.Data.MIMETYPE} IN (?, ?, ?, ?, ?)"
         val mimeArgs = arrayOf(
             ContactsContract.CommonDataKinds.Nickname.CONTENT_ITEM_TYPE,
             ContactsContract.CommonDataKinds.Organization.CONTENT_ITEM_TYPE,
             ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE,
             ContactsContract.CommonDataKinds.Relation.CONTENT_ITEM_TYPE,
+            ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE,
         )
 
         runCatching {
@@ -421,6 +424,21 @@ object CarContactsStore {
                                 target.relations += relName
                             }
                         }
+
+                        ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE -> {
+                            if (target.note.isEmpty()) {
+                                val rawNote = if (d1Idx >= 0) cursor.getString(d1Idx).orEmpty() else ""
+                                val singleLine = rawNote
+                                    .replace('\n', ' ')
+                                    .replace('\r', ' ')
+                                    .replace(Regex("\\s+"), " ")
+                                    .trim()
+                                    .take(60)
+                                if (singleLine.isNotEmpty()) {
+                                    target.note = singleLine
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -443,6 +461,7 @@ object CarContactsStore {
                     organization = mc.organization,
                     relations = mc.relations.toList(),
                     phoneticName = mc.phoneticName,
+                    note = mc.note,
                     starred = mc.starred,
                     timesContacted = mc.timesContacted,
                     lastTimeContacted = mc.lastTimeContacted,
@@ -490,6 +509,7 @@ object CarContactsStore {
                 addProperty("displayName", c.displayName)
                 addProperty("organization", c.organization)
                 addProperty("phoneticName", c.phoneticName)
+                addProperty("note", c.note)
                 addProperty("starred", c.starred)
                 addProperty("timesContacted", c.timesContacted)
                 addProperty("lastTimeContacted", c.lastTimeContacted)
@@ -523,7 +543,7 @@ object CarContactsStore {
             contactsArr.add(obj)
         }
         val root = JsonObject().apply {
-            addProperty("version", 1)
+            addProperty("version", 2)
             addProperty("syncedAtMs", state.syncedAtMs)
             add("contacts", contactsArr)
         }
@@ -563,6 +583,7 @@ object CarContactsStore {
                 organization = o.str("organization"),
                 relations = relations,
                 phoneticName = o.str("phoneticName"),
+                note = o.str("note"),
                 starred = o.bool("starred"),
                 timesContacted = o.intVal("timesContacted"),
                 lastTimeContacted = o.longVal("lastTimeContacted"),
@@ -571,393 +592,62 @@ object CarContactsStore {
         SyncState(contacts = contacts, syncedAtMs = syncedAtMs, syncing = false, lastError = null)
     }.getOrNull()
 
-    // ---- Pure JVM-testable fuzzy + phonetic + nickname retrieval & scoring ----
+    // ---- Pure JVM-testable matching & retrieval facades (delegating to ContactMatcher) ----
 
-    /**
-     * Ranks [contacts] against [query] using exact, prefix, nickname/relationship synonym,
-     * phonetic-key, and Damerau-Levenshtein edit-similarity matching.
-     */
     internal fun rankContacts(
         contacts: List<SyncedContact>,
         query: String,
         limit: Int = 5,
         minScore: Int = DEFAULT_MIN_FUZZY_SCORE,
-    ): List<ScoredContact> {
-        val normQuery = normalizeText(query)
-        if (normQuery.isEmpty() || contacts.isEmpty()) return emptyList()
-        val queryTokens = normQuery.split(' ').filter { it.isNotEmpty() }
+        alternativeQueries: List<String> = emptyList(),
+    ): List<ScoredContact> = ContactMatcher.rankContacts(
+        contacts = contacts,
+        query = query,
+        alternativeQueries = alternativeQueries,
+        limit = limit,
+        minScore = minScore,
+    )
 
-        val scored = ArrayList<ScoredContact>()
-        for (c in contacts) {
-            val base = scoreContactAgainstTokens(c, normQuery, queryTokens)
-            if (base < minScore) continue
-            val importanceBonus = (if (c.starred) 4 else 0) + min(c.timesContacted / 5, 3)
-            scored += ScoredContact(contact = c, score = base + importanceBonus)
-        }
-
-        return scored
-            .sortedWith(
-                compareByDescending<ScoredContact> { it.score }
-                    .thenByDescending { it.contact.starred }
-                    .thenByDescending { it.contact.timesContacted }
-                    .thenBy { it.contact.displayName.length }
-                    .thenBy { it.contact.displayName.lowercase() },
-            )
-            .take(limit)
-    }
-
-    /**
-     * Selects the best compact contact roster to inject into an LLM prompt for a raw spoken
-     * [transcript].
-     *
-     * - When total contacts <= [maxCount] (e.g. <= 250 for Cloud Gemini), returns the ENTIRE
-     *   contact book so the LLM has 100% visibility.
-     * - When total contacts > [maxCount] (e.g. Gemini Nano's smaller context window or very large
-     *   address books), extracts candidate n-grams from [transcript], runs fuzzy + phonetic
-     *   retrieval to pull the most relevant contacts first, and fills remaining slots with
-     *   starred and frequently contacted people.
-     */
     internal fun buildCandidatesForTranscript(
         contacts: List<SyncedContact>,
         transcript: String,
         maxCount: Int,
         activeSenders: List<String> = emptyList(),
-    ): List<SyncedContact> {
-        if (contacts.isEmpty() || maxCount <= 0) return emptyList()
-        if (contacts.size <= maxCount) return contacts
+    ): List<SyncedContact> = ContactMatcher.buildCandidatesForTranscripts(
+        contacts = contacts,
+        transcripts = listOf(transcript),
+        maxCount = maxCount,
+        activeSenders = activeSenders,
+    )
 
-        val norm = normalizeText(transcript)
-        val rawTokens = norm.split(' ').filter { it.isNotEmpty() }
-        val filteredTokens = rawTokens.filter { it.length >= 2 && it !in TRANSCRIPT_STOP_WORDS }
+    internal fun buildCandidatesForTranscripts(
+        contacts: List<SyncedContact>,
+        transcripts: List<String>,
+        maxCount: Int,
+        activeSenders: List<String> = emptyList(),
+    ): List<SyncedContact> = ContactMatcher.buildCandidatesForTranscripts(
+        contacts = contacts,
+        transcripts = transcripts,
+        maxCount = maxCount,
+        activeSenders = activeSenders,
+    )
 
-        val windows = LinkedHashSet<String>()
-        for (t in filteredTokens) windows += t
-        for (i in 0 until filteredTokens.size - 1) {
-            windows += "${filteredTokens[i]} ${filteredTokens[i + 1]}"
-        }
-        // Also include raw adjacent bigrams in case a short name token was adjacent
-        for (i in 0 until rawTokens.size - 1) {
-            val a = rawTokens[i]
-            val b = rawTokens[i + 1]
-            if (a !in TRANSCRIPT_STOP_WORDS || b !in TRANSCRIPT_STOP_WORDS) {
-                windows += "$a $b"
-            }
-        }
-        for (sender in activeSenders) {
-            val ns = normalizeText(sender)
-            if (ns.isNotEmpty()) windows += ns
-        }
-
-        val bestScoreById = HashMap<String, Int>()
-        for (w in windows) {
-            val wTokens = w.split(' ').filter { it.isNotEmpty() }
-            if (wTokens.isEmpty()) continue
-            for (c in contacts) {
-                val s = scoreContactAgainstTokens(c, w, wTokens)
-                if (s >= 48) {
-                    val prev = bestScoreById[c.id] ?: 0
-                    if (s > prev) bestScoreById[c.id] = s
-                }
-            }
-        }
-
-        val chosen = LinkedHashMap<String, SyncedContact>(maxCount)
-        val rankedByTranscript = contacts
-            .mapNotNull { c -> bestScoreById[c.id]?.let { ScoredContact(c, it) } }
-            .sortedWith(
-                compareByDescending<ScoredContact> { it.score }
-                    .thenByDescending { it.contact.starred }
-                    .thenByDescending { it.contact.timesContacted },
-            )
-        for (sc in rankedByTranscript) {
-            if (chosen.size >= maxCount) break
-            chosen[sc.contact.id] = sc.contact
-        }
-        // Fill remaining slots with starred / most-contacted contacts
-        for (c in contacts) {
-            if (chosen.size >= maxCount) break
-            chosen.putIfAbsent(c.id, c)
-        }
-        return chosen.values.toList()
-    }
-
-    /**
-     * Selects the best candidate list for a dedicated Stage-2 LLM contact lookup given an
-     * already-extracted [recipientQuery].
-     */
     internal fun buildCandidatesForRecipient(
         contacts: List<SyncedContact>,
         recipientQuery: String,
         maxCount: Int,
-    ): List<SyncedContact> {
-        if (contacts.isEmpty() || maxCount <= 0) return emptyList()
-        if (contacts.size <= maxCount) return contacts
+        alternativeRecipients: List<String> = emptyList(),
+    ): List<SyncedContact> = ContactMatcher.buildCandidatesForRecipient(
+        contacts = contacts,
+        recipientQuery = recipientQuery,
+        alternativeRecipients = alternativeRecipients,
+        maxCount = maxCount,
+    )
 
-        val chosen = LinkedHashMap<String, SyncedContact>(maxCount)
-        val fuzzyHits = rankContacts(contacts, recipientQuery, limit = maxCount, minScore = 38)
-        for (hit in fuzzyHits) {
-            if (chosen.size >= maxCount) break
-            chosen[hit.contact.id] = hit.contact
-        }
-        for (c in contacts) {
-            if (chosen.size >= maxCount) break
-            chosen.putIfAbsent(c.id, c)
-        }
-        return chosen.values.toList()
-    }
+    internal fun scoreNameFuzzy(candidateName: String, rawQuery: String): Int =
+        ContactMatcher.scoreNameFuzzy(candidateName, rawQuery)
 
-    /**
-     * Fuzzy + phonetic + nickname score between a query and a single display string (also reused
-     * by [CarSmsSender.findMatchingThread] for active WhatsApp/SMS notifications).
-     */
-    internal fun scoreNameFuzzy(candidateName: String, rawQuery: String): Int {
-        val normQuery = normalizeText(rawQuery)
-        if (normQuery.isEmpty()) return 0
-        val qTokens = normQuery.split(' ').filter { it.isNotEmpty() }
-        return scoreFieldAgainstQuery(candidateName, normQuery, qTokens)
-    }
-
-    private fun scoreContactAgainstTokens(
-        contact: SyncedContact,
-        normQuery: String,
-        queryTokens: List<String>,
-    ): Int {
-        var best = scoreFieldAgainstQuery(contact.displayName, normQuery, queryTokens)
-
-        for (nick in contact.nicknames) {
-            val s = scoreFieldAgainstQuery(nick, normQuery, queryTokens)
-            if (s > best) best = s
-        }
-        if (contact.phoneticName.isNotEmpty()) {
-            val s = scoreFieldAgainstQuery(contact.phoneticName, normQuery, queryTokens)
-            if (s > best) best = s
-        }
-        for (rel in contact.relations) {
-            val s = scoreFieldAgainstQuery(rel, normQuery, queryTokens)
-            if (s > best) best = s
-        }
-        if (contact.organization.isNotEmpty()) {
-            // Slight discount on organization-only matches so direct person names still win ties
-            val s = (scoreFieldAgainstQuery(contact.organization, normQuery, queryTokens) - 6).coerceAtLeast(0)
-            if (s > best) best = s
-        }
-
-        // Cross-field multi-token support: e.g. "John Acme" (first name + company) or "Mom Maria"
-        if (queryTokens.size >= 2 && best < 86) {
-            val combinedFields = buildString {
-                append(contact.displayName)
-                if (contact.nicknames.isNotEmpty()) append(' ').append(contact.nicknames.joinToString(" "))
-                if (contact.relations.isNotEmpty()) append(' ').append(contact.relations.joinToString(" "))
-                if (contact.organization.isNotEmpty()) append(' ').append(contact.organization)
-                if (contact.phoneticName.isNotEmpty()) append(' ').append(contact.phoneticName)
-            }
-            val cross = (scoreFieldAgainstQuery(combinedFields, normQuery, queryTokens) - 4).coerceAtLeast(0)
-            if (cross > best) best = cross
-        }
-
-        return best
-    }
-
-    private fun scoreFieldAgainstQuery(
-        rawCandidate: String,
-        normQuery: String,
-        queryTokens: List<String>,
-    ): Int {
-        val name = normalizeText(rawCandidate)
-        if (name.isEmpty() || normQuery.isEmpty() || queryTokens.isEmpty()) return 0
-        if (name == normQuery) return 100
-        if (name.startsWith("$normQuery ")) return 94
-
-        val nameTokens = name.split(' ').filter { it.isNotEmpty() }
-        if (nameTokens.isEmpty()) return 0
-
-        if (queryTokens.size == 1) {
-            val qt = queryTokens[0]
-            var bestTokenScore = 0
-            for (i in nameTokens.indices) {
-                val nt = nameTokens[i]
-                val rawScore = scoreTokenPair(qt, nt)
-                // Prefer matching the first name / primary token slightly over surname/middle token
-                val adjusted = if (i == 0 || rawScore == 0) rawScore else (rawScore - 2).coerceAtLeast(0)
-                if (adjusted > bestTokenScore) bestTokenScore = adjusted
-            }
-            // Also compare against concatenated name without spaces (e.g. "MaryAnn" vs "Mary Ann")
-            val compactName = name.replace(" ", "")
-            if (qt.length >= 4 && compactName.length >= 4) {
-                val compactScore = scoreTokenPair(qt, compactName)
-                if (compactScore > bestTokenScore) bestTokenScore = compactScore
-            }
-            return bestTokenScore
-        }
-
-        // Multi-token query (e.g. "Jon Smith", "Jose Garcia", "my wife"):
-        val significantQueryTokens = queryTokens.filter { it !in RELATION_FILLERS }.ifEmpty { queryTokens }
-        val tokenScores = significantQueryTokens.map { qt ->
-            nameTokens.maxOfOrNull { nt -> scoreTokenPair(qt, nt) } ?: 0
-        }
-
-        val minTokenScore = tokenScores.minOrNull() ?: 0
-        val avgTokenScore = tokenScores.sum() / tokenScores.size
-
-        // Full-string edit / phonetic comparison catches spacing mismatches ("Ana Maria" vs "Anamaria")
-        val fullStringScore = scoreTokenPair(normQuery.replace(" ", ""), name.replace(" ", ""))
-
-        return when {
-            minTokenScore >= 60 -> max(avgTokenScore, fullStringScore)
-            minTokenScore >= 45 -> max((avgTokenScore * 0.90).toInt(), fullStringScore)
-            name.contains(normQuery) -> max(68, fullStringScore)
-            else -> fullStringScore
-        }
-    }
-
-    internal fun scoreTokenPair(queryToken: String, candidateToken: String): Int {
-        if (queryToken.isEmpty() || candidateToken.isEmpty()) return 0
-        if (queryToken == candidateToken) return 96
-
-        // 1. Built-in nickname / diminutive / relationship synonym cluster
-        if (areNicknameSynonyms(queryToken, candidateToken)) return 88
-
-        // 2. Prefix match (e.g. "Alex" -> "Alexander", "Rob" -> "Robert")
-        if (queryToken.length >= 2 && candidateToken.startsWith(queryToken)) {
-            val coverage = queryToken.length.toDouble() / candidateToken.length.toDouble()
-            return (74 + (coverage * 14).toInt()).coerceAtMost(88)
-        }
-        if (candidateToken.length >= 3 && queryToken.startsWith(candidateToken)) {
-            val coverage = candidateToken.length.toDouble() / queryToken.length.toDouble()
-            return (70 + (coverage * 12).toInt()).coerceAtMost(84)
-        }
-
-        val dist = damerauLevenshtein(queryToken, candidateToken)
-        val maxLen = max(queryToken.length, candidateToken.length)
-        val similarity = 1.0 - (dist.toDouble() / maxLen.toDouble())
-
-        // 3. Phonetic key match (catches Stephen/Steven, Cathy/Kathy, Geoff/Jeff, Caitlin/Kaitlyn, etc.)
-        val qPhon = phoneticKey(queryToken)
-        val cPhon = phoneticKey(candidateToken)
-        if (qPhon.isNotEmpty() && qPhon == cPhon) {
-            if (qPhon.length >= 3 || (qPhon.length >= 2 && similarity >= 0.45)) {
-                return (80 + (similarity * 10).toInt()).coerceAtMost(90)
-            }
-        }
-        if (qPhon.length >= 3 && cPhon.length >= 3 && damerauLevenshtein(qPhon, cPhon) == 1 && similarity >= 0.55) {
-            return (70 + (similarity * 10).toInt()).coerceAtMost(80)
-        }
-
-        // 4. Damerau-Levenshtein edit similarity (catches Jon/John, Micheal/Michael, Kirsten/Kristen, Sara/Sarah)
-        if (dist == 1 && min(queryToken.length, candidateToken.length) >= 3) {
-            return (76 + (similarity * 10).toInt()).coerceAtMost(86)
-        }
-        if (dist == 2 && min(queryToken.length, candidateToken.length) >= 5 && similarity >= 0.65) {
-            return (62 + (similarity * 14).toInt()).coerceAtMost(76)
-        }
-        if (similarity >= 0.72 && min(queryToken.length, candidateToken.length) >= 4) {
-            return (similarity * 82).toInt()
-        }
-
-        // 5. Substring fallback for >= 3 chars
-        if (queryToken.length >= 3 && candidateToken.contains(queryToken)) {
-            return 56
-        }
-
-        return 0
-    }
-
-    /**
-     * Compact phonetic encoder designed for ASR name mistakes across English & European names.
-     * Examples:
-     * - `"Stephen"` / `"Steven"` -> `"stfn"`
-     * - `"Cathy"` / `"Kathy"` -> `"kt"`
-     * - `"Geoff"` / `"Jeff"` -> `"gf"`
-     * - `"Caitlin"` / `"Kaitlyn"` / `"Katelyn"` -> `"ktln"`
-     * - `"Jon"` / `"John"` -> `"gn"`
-     * - `"Sara"` / `"Sarah"` -> `"sr"`
-     */
-    internal fun phoneticKey(rawToken: String): String {
-        var s = normalizeText(rawToken).replace(" ", "")
-        if (s.isEmpty()) return ""
-
-        // Leading silent consonant clusters
-        s = when {
-            s.startsWith("kn") || s.startsWith("gn") || s.startsWith("pn") -> s.substring(1)
-            s.startsWith("wr") -> s.substring(1)
-            s.startsWith("wh") -> "w" + s.substring(2)
-            s.startsWith("ps") -> s.substring(1)
-            else -> s
-        }
-
-        // Common multi-character phonetic substitutions
-        s = s
-            .replace("sch", "x")
-            .replace("sh", "x")
-            .replace("ch", "x")
-            .replace("zh", "x")
-            .replace("ph", "f")
-            .replace("gh", "")
-            .replace("ck", "k")
-            .replace("qu", "k")
-            .replace("dg", "g")
-            .replace("th", "t")
-            .replace("ll", "l")
-
-        val out = StringBuilder(s.length)
-        var i = 0
-        while (i < s.length) {
-            val ch = s[i]
-            val next = s.getOrNull(i + 1)
-            val mapped: Char? = when (ch) {
-                'c' -> if (next == 'e' || next == 'i' || next == 'y') 's' else 'k'
-                'q' -> 'k'
-                'z' -> 's'
-                'j' -> 'g'
-                'v' -> 'f'
-                'h' -> null // silent in most positions after digraph replacements
-                'a', 'e', 'i', 'o', 'u', 'y' -> if (i == 0) 'a' else null
-                else -> if (ch in 'a'..'z' || ch in '0'..'9') ch else null
-            }
-            if (mapped != null && (out.isEmpty() || out[out.length - 1] != mapped)) {
-                out.append(mapped)
-            }
-            i++
-        }
-        return out.toString()
-    }
-
-    /** Optimal String Alignment (Damerau-Levenshtein) distance handling adjacent transpositions as cost 1. */
-    internal fun damerauLevenshtein(a: String, b: String): Int {
-        val m = a.length
-        val n = b.length
-        if (m == 0) return n
-        if (n == 0) return m
-
-        val dp = Array(m + 1) { IntArray(n + 1) }
-        for (i in 0..m) dp[i][0] = i
-        for (j in 0..n) dp[0][j] = j
-
-        for (i in 1..m) {
-            for (j in 1..n) {
-                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
-                var best = min(
-                    min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
-                    dp[i - 1][j - 1] + cost,
-                )
-                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) {
-                    best = min(best, dp[i - 2][j - 2] + 1)
-                }
-                dp[i][j] = best
-            }
-        }
-        return dp[m][n]
-    }
-
-    internal fun normalizeText(raw: String): String {
-        val decomposed = Normalizer.normalize(raw.trim(), Normalizer.Form.NFD)
-        val noMarks = decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-        return noMarks
-            .lowercase()
-            .replace(Regex("[^a-z0-9 ]+"), " ")
-            .replace(Regex("\\s+"), " ")
-            .trim()
-    }
+    internal fun normalizeText(raw: String): String = ContactMatcher.normalizeText(raw)
 
     internal fun normalizePhoneLabelHint(raw: String?): String {
         val lower = raw?.trim()?.lowercase().orEmpty()
@@ -968,12 +658,6 @@ object CarContactsStore {
             lower in setOf("home", "house", "landline") -> "home"
             else -> lower
         }
-    }
-
-    private fun areNicknameSynonyms(a: String, b: String): Boolean {
-        val groupsA = NICKNAME_LOOKUP[a] ?: return false
-        val groupsB = NICKNAME_LOOKUP[b] ?: return false
-        return groupsA.any { it in groupsB }
     }
 
     private fun JsonObject.str(key: String): String =
@@ -996,100 +680,5 @@ object CarContactsStore {
             if (s.isNotEmpty()) out += s
         }
         return out
-    }
-
-    private val RELATION_FILLERS = setOf("my", "the", "our")
-
-    private val TRANSCRIPT_STOP_WORDS = setOf(
-        "hey", "ok", "okay", "car", "auto", "cielo", "assistant",
-        "please", "can", "you", "could", "would", "will",
-        "text", "message", "messages", "send", "whatsapp", "sms", "reply",
-        "call", "phone", "dial", "ring", "give", "read", "check", "new", "unread", "latest",
-        "to", "from", "a", "an", "the", "my", "our", "your",
-        "saying", "that", "say", "tell", "ask", "with", "about",
-        "at", "on", "in", "for", "me", "us", "him", "her", "them",
-        "im", "am", "is", "are", "be", "been", "going", "just", "now", "soon",
-        "and", "or", "of", "by", "it", "this", "there", "here",
-        "minutes", "minute", "mins", "min", "away", "late", "early",
-        "mobile", "cell", "work", "home", "office", "number",
-    )
-
-    private val NICKNAME_CLUSTERS: List<Set<String>> = listOf(
-        // Family & relationships
-        setOf("mom", "mommy", "mama", "mum", "mummy", "mother", "madre", "mami"),
-        setOf("dad", "daddy", "papa", "father", "padre", "papi"),
-        setOf("wife", "husband", "hubby", "spouse", "partner"),
-        setOf("bro", "brother", "hermano"),
-        setOf("sis", "sister", "hermana"),
-        setOf("grandma", "nana", "abuela", "grandmother"),
-        setOf("grandpa", "abuelo", "grandfather"),
-        setOf("boss", "manager"),
-        // Common names, nicknames, and phonetic equivalents
-        setOf("alex", "alexander", "alexandra", "alejandro", "alejandra"),
-        setOf("andy", "andrew", "andres", "drew"),
-        setOf("anthony", "tony", "antonio"),
-        setOf("ben", "benny", "benjamin"),
-        setOf("bill", "billy", "will", "willy", "liam", "william", "guillermo"),
-        setOf("bob", "bobby", "rob", "robbie", "robert", "roberto"),
-        setOf("charlie", "chuck", "charles", "carlos"),
-        setOf("chris", "kris", "christopher", "christian", "christina", "kristina"),
-        setOf("dan", "danny", "daniel", "dani", "daniela"),
-        setOf("dave", "davy", "david"),
-        setOf("ed", "eddie", "edward", "eduardo"),
-        setOf("elizabeth", "liz", "lizzy", "beth", "betty", "eliza"),
-        setOf("emily", "em", "emma"),
-        setOf("francisco", "paco", "frank", "frankie"),
-        setOf("gabriel", "gabe", "gabriela", "gaby", "gabby"),
-        setOf("geoff", "jeff", "geoffrey", "jeffrey"),
-        setOf("greg", "gregory"),
-        setOf("isabella", "isabel", "izzy", "bella"),
-        setOf("jacob", "jake"),
-        setOf("james", "jim", "jimmy", "jamie", "jaime"),
-        setOf("jennifer", "jen", "jenny"),
-        setOf("jessica", "jess", "jessie"),
-        setOf("john", "jon", "johnny", "jonathan", "juan"),
-        setOf("jose", "pepe", "joseph", "joe", "joey"),
-        setOf("josh", "joshua"),
-        setOf("julia", "julie", "julian"),
-        setOf("katherine", "catherine", "kate", "katie", "kathy", "cathy", "kat"),
-        setOf("kim", "kimberly"),
-        setOf("leo", "leonardo", "leon"),
-        setOf("luke", "lucas"),
-        setOf("madeline", "maddie", "maddy"),
-        setOf("margaret", "maggie", "meg", "peggy"),
-        setOf("maria", "mary", "marie"),
-        setOf("matt", "matthew", "mateo"),
-        setOf("max", "maxwell", "maximiliano"),
-        setOf("melissa", "mel"),
-        setOf("michael", "mike", "mikey", "miguel"),
-        setOf("nate", "nathan", "nathaniel"),
-        setOf("nicholas", "nicolas", "nick", "nicky", "nico"),
-        setOf("olivia", "liv"),
-        setOf("patrick", "pat", "patricia", "patty"),
-        setOf("peter", "pete", "pedro"),
-        setOf("philip", "phillip", "phil", "felipe"),
-        setOf("rebecca", "becca", "becky"),
-        setOf("richard", "rick", "ricky", "rich", "ricardo"),
-        setOf("ronald", "ron", "ronnie"),
-        setOf("samuel", "samantha", "sam", "sammy"),
-        setOf("sarah", "sara"),
-        setOf("sean", "shawn", "shaun"),
-        setOf("sophia", "sofia", "sophie"),
-        setOf("stephen", "steven", "steve", "stevie", "esteban"),
-        setOf("stephanie", "steph"),
-        setOf("susan", "sue", "susie"),
-        setOf("thomas", "tom", "tommy", "tomas"),
-        setOf("timothy", "tim", "timmy"),
-        setOf("valerie", "valeria", "val"),
-        setOf("victor", "victoria", "vic", "vicky"),
-        setOf("zachary", "zach", "zack"),
-    )
-
-    private val NICKNAME_LOOKUP: Map<String, Set<Int>> = buildMap<String, MutableSet<Int>> {
-        NICKNAME_CLUSTERS.forEachIndexed { idx, cluster ->
-            for (word in cluster) {
-                getOrPut(word) { HashSet() }.add(idx)
-            }
-        }
     }
 }

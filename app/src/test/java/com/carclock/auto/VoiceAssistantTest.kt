@@ -429,6 +429,76 @@ class VoiceAssistantTest {
     }
 
     @Test
+    fun disablesThinkingBudgetForGemini25FlashAndSupportsNBestHybridFusion() {
+        // 1. Gemini 2.5 Flash request disables hidden thinking tokens so JSON is never truncated
+        val flashBody = CarVoiceAssistant.buildCloudGeminiRequestBody(
+            prompt = "test",
+            model = "gemini-2.5-flash",
+        )
+        assertTrue(flashBody.contains("\"thinkingBudget\":0"))
+        assertTrue(flashBody.contains("\"maxOutputTokens\":512"))
+
+        val proBody = CarVoiceAssistant.buildCloudGeminiRequestBody(
+            prompt = "test",
+            model = "gemini-2.5-pro",
+        )
+        assertFalse(proBody.contains("\"thinkingBudget\":0"))
+
+        // 2. N-best ASR hearings included in both Stage-1 and Stage-2 prompts
+        val intentPrompt = CarVoiceAssistant.buildIntentPrompt(
+            transcript = "Call a mirror",
+            contactHints = listOf("c1|Amira Hassan"),
+            alternativeTranscripts = listOf("Call Amira", "Call Ameera"),
+        )
+        assertTrue(intentPrompt.contains("Other speech hearings (N-best ASR): \"Call Amira\" | \"Call Ameera\""))
+
+        val stage2Prompt = CarVoiceAssistant.buildContactMatchPrompt(
+            spokenRecipient = "a mirror",
+            contactHints = listOf("c1|Amira Hassan"),
+            fullTranscript = "Call a mirror",
+            alternativeTranscripts = listOf("Call Amira"),
+        )
+        assertTrue(stage2Prompt.contains("Full spoken command: \"Call a mirror\""))
+        assertTrue(stage2Prompt.contains("Other speech hearings: \"Call Amira\""))
+
+        // 3. Hybrid Code + LLM fusion: guards against Nano hallucinations while trusting Cloud semantic hits
+        val john = SyncedContact("c1", "John Smith", listOf(PhoneEntry("+1 206-555-0101", "Mobile", true)))
+        val bob = SyncedContact("c2", "Bob Evans", listOf(PhoneEntry("+1 206-555-0202", "Mobile")), note = "gym buddy")
+        val byId = mapOf("c1" to john, "c2" to bob)
+        val strongJohnCode = listOf(CarContactsStore.ScoredContact(john, 90))
+
+        // Small model (Nano) hallucinates Bob with medium confidence despite strong code hit for John -> code wins #1
+        val guarded = CarVoiceAssistant.fuseCodeAndLlmContactChoice(
+            contactsById = byId,
+            codeRanked = strongJohnCode,
+            llmMatch = CarVoiceAssistant.LlmContactMatch("c2", null, emptyList(), "medium"),
+            llmWasSmallModel = true,
+            phoneLabelHint = null,
+        )
+        assertEquals("c1", guarded.first().contactId)
+        assertEquals("c2", guarded[1].contactId)
+
+        // Cloud Gemini resolves semantic query ("my gym buddy") -> Cloud wins #1
+        val cloudSemantic = CarVoiceAssistant.fuseCodeAndLlmContactChoice(
+            contactsById = byId,
+            codeRanked = emptyList(),
+            llmMatch = CarVoiceAssistant.LlmContactMatch("c2", null, emptyList(), "high"),
+            llmWasSmallModel = false,
+            phoneLabelHint = null,
+        )
+        assertEquals("c2", cloudSemantic.first().contactId)
+
+        // 4. Offline local SMS parser uses fuzzy prefix matching so ASR typos don't leak surnames into message body
+        val parsedSms = CarVoiceAssistant.parseIntentLocally(
+            transcript = "Text Jon Smith I'm 5 minutes away",
+            syncedContacts = listOf(john, bob),
+        ) as VoiceIntent.SendMessage
+        assertEquals("John Smith", parsedSms.recipient)
+        assertEquals("I'm 5 minutes away", parsedSms.body)
+        assertEquals("c1", parsedSms.contactId)
+    }
+
+    @Test
     fun buildsSpotifySearchUrlAndParsesTopPlayableResultByMediaType() {
         assertEquals(
             "/search?q=Daft+Punk&type=artist,track&limit=5",

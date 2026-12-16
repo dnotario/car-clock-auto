@@ -12,6 +12,7 @@ import com.carclock.auto.messaging.CarMessageSpeaker
 import com.carclock.auto.messaging.CarMessageStore
 import com.carclock.auto.messaging.CarPhoneCaller
 import com.carclock.auto.messaging.CarSmsSender
+import com.carclock.auto.messaging.ContactMatcher
 import com.carclock.auto.nav.CarNavHub
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
@@ -39,18 +40,18 @@ import java.util.concurrent.atomic.AtomicLong
  * 1. **Navigation**: destination search & along-route POI search ([CarNavHub])
  * 2. **Messaging**: replying to active WhatsApp/SMS notifications ([CarMessageStore]) AND
  *    initiating new SMS messages via locally synced Android Contacts ([CarContactsStore]) +
- *    `SmsManager` ([CarSmsSender]) with LLM-powered contact matching & mandatory driver
+ *    `SmsManager` ([CarSmsSender]) with hybrid phonetic/LLM contact matching & mandatory driver
  *    confirmation before sending, plus reading messages aloud ([CarMessageSpeaker])
- * 3. **Phone Calls**: placing hands-free phone calls via locally synced Contacts + LLM contact
- *    matching ([CarPhoneCaller]) with mandatory driver confirmation before dialing
+ * 3. **Phone Calls**: placing hands-free phone calls via locally synced Contacts + hybrid
+ *    phonetic/LLM contact matching ([CarPhoneCaller]) with mandatory driver confirmation before dialing
  * 4. **Music**: searching & playing tracks/artists/albums/playlists/podcasts via Spotify Web API
  *    or Android `MediaController.playFromSearch` + playback transport controls ([CarMediaHub])
  *
  * LLM routing cascade:
  * - **On-device Gemini Nano** (`com.google.mlkit:genai-prompt` on Android AICore)
  * - **Optional Cloud Gemini API** (configurable API key + model in phone settings)
- * - **Deterministic local rule fallback** + fuzzy/phonetic contact matching so voice commands
- *   always work offline on every phone.
+ * - **Deterministic local rule fallback** + multi-signal phonetic/fuzzy contact matching so voice
+ *   commands always work offline on every phone.
  */
 object CarVoiceAssistant {
 
@@ -65,11 +66,11 @@ object CarVoiceAssistant {
     private const val CLOUD_CONNECT_TIMEOUT_MS = 8_000
     private const val CLOUD_READ_TIMEOUT_MS = 12_000
 
-    /** Compact shortlist budget for on-device Gemini Nano's smaller context window. */
-    internal const val NANO_CONTACT_PROMPT_LIMIT = 28
+    /** Compact high-recall shortlist budget for on-device Gemini Nano's smaller context window. */
+    internal const val NANO_CONTACT_PROMPT_LIMIT = 36
 
     /** Generous contact directory budget for Cloud Gemini (covers full address book for most users). */
-    internal const val CLOUD_CONTACT_PROMPT_LIMIT = 250
+    internal const val CLOUD_CONTACT_PROMPT_LIMIT = 500
 
     private const val MAX_ALTERNATE_CONTACTS = 3
 
@@ -371,7 +372,11 @@ object CarVoiceAssistant {
                 if (spoken.isEmpty()) {
                     showError("Didn't catch that — try again")
                 } else {
-                    processTranscript(appCtx, spoken, focusedThread)
+                    val alts = res.alternatives
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.equals(spoken, ignoreCase = true) }
+                        .distinct()
+                    processTranscript(appCtx, spoken, focusedThread, alternativeTranscripts = alts)
                 }
             },
             onError = { err ->
@@ -400,6 +405,7 @@ object CarVoiceAssistant {
         context: Context,
         transcript: String,
         focusedThread: CarMessageStore.ConversationThread? = null,
+        alternativeTranscripts: List<String> = emptyList(),
     ) {
         val appCtx = context.applicationContext
         ensureLoaded(appCtx)
@@ -408,6 +414,10 @@ object CarVoiceAssistant {
             showError("Speak or type a command first")
             return
         }
+        val cleanAlts = alternativeTranscripts
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.equals(clean, ignoreCase = true) }
+            .distinct()
 
         cancelAutoDismiss()
         activeTaskJob?.cancel()
@@ -422,6 +432,7 @@ object CarVoiceAssistant {
                 val classified = classifyIntent(
                     context = appCtx,
                     transcript = clean,
+                    alternativeTranscripts = cleanAlts,
                     activeSenders = threads.map { it.title }.distinct().take(6),
                     nowPlayingTitle = nowPlaying?.let {
                         listOf(it.title, it.artist).filter { s -> s.isNotBlank() }.joinToString(" by ")
@@ -430,7 +441,14 @@ object CarVoiceAssistant {
                     syncedContacts = syncedContacts,
                 )
                 AppLog.i("VoiceAssistant [${classified.backendLabel}]: \"$clean\" -> ${classified.intent}")
-                executeIntent(appCtx, classified, focusedThread, syncedContacts)
+                executeIntent(
+                    context = appCtx,
+                    classified = classified,
+                    focusedThread = focusedThread,
+                    syncedContacts = syncedContacts,
+                    fullTranscript = clean,
+                    alternativeTranscripts = cleanAlts,
+                )
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
@@ -569,6 +587,7 @@ object CarVoiceAssistant {
     private suspend fun classifyIntent(
         context: Context,
         transcript: String,
+        alternativeTranscripts: List<String>,
         activeSenders: List<String>,
         nowPlayingTitle: String?,
         focusedThread: CarMessageStore.ConversationThread?,
@@ -577,12 +596,13 @@ object CarVoiceAssistant {
         val cfg = _config.value
         val tryNanoFirst = cfg.backendMode != LlmBackendMode.CLOUD_FIRST
         val allowCloud = cfg.backendMode != LlmBackendMode.ON_DEVICE_ONLY && cfg.hasCloudApiKey
+        val allTranscripts = listOf(transcript) + alternativeTranscripts
 
         fun buildPromptForLimit(contactLimit: Int): String {
             val contactHints = CarContactsStore
-                .buildCandidatesForTranscript(
+                .buildCandidatesForTranscripts(
                     contacts = syncedContacts,
-                    transcript = transcript,
+                    transcripts = allTranscripts,
                     maxCount = contactLimit,
                     activeSenders = activeSenders,
                 )
@@ -593,6 +613,7 @@ object CarVoiceAssistant {
                 nowPlayingTitle = nowPlayingTitle,
                 focusedThreadTitle = focusedThread?.title,
                 contactHints = contactHints,
+                alternativeTranscripts = alternativeTranscripts,
             )
         }
 
@@ -600,24 +621,24 @@ object CarVoiceAssistant {
             if (tryNanoFirst) {
                 add("Gemini Nano" to {
                     val prompt = buildPromptForLimit(NANO_CONTACT_PROMPT_LIMIT)
-                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 240)
+                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 260)
                 })
                 if (allowCloud) {
                     add("Gemini Cloud" to {
                         val prompt = buildPromptForLimit(CLOUD_CONTACT_PROMPT_LIMIT)
-                        callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 260)
+                        callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 512)
                     })
                 }
             } else {
                 if (allowCloud) {
                     add("Gemini Cloud" to {
                         val prompt = buildPromptForLimit(CLOUD_CONTACT_PROMPT_LIMIT)
-                        callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 260)
+                        callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 512)
                     })
                 }
                 add("Gemini Nano" to {
                     val prompt = buildPromptForLimit(NANO_CONTACT_PROMPT_LIMIT)
-                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 240)
+                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 260)
                 })
             }
         }
@@ -629,6 +650,7 @@ object CarVoiceAssistant {
                 if (parsed != null && parsed !is VoiceIntent.Unknown) {
                     return ClassifiedIntent(parsed, label)
                 }
+                AppLog.w("VoiceAssistant [$label] returned unparseable/unknown intent: ${raw.take(160)}")
             }
         }
 
@@ -637,6 +659,7 @@ object CarVoiceAssistant {
             activeSenders = activeSenders,
             focusedThreadTitle = focusedThread?.title,
             contactNames = syncedContacts.map { it.displayName },
+            syncedContacts = syncedContacts,
         )
         return ClassifiedIntent(fallback, "Local Parser")
     }
@@ -646,6 +669,8 @@ object CarVoiceAssistant {
         classified: ClassifiedIntent,
         focusedThread: CarMessageStore.ConversationThread?,
         syncedContacts: List<CarContactsStore.SyncedContact>,
+        fullTranscript: String,
+        alternativeTranscripts: List<String>,
     ) {
         when (val intent = classified.intent) {
             is VoiceIntent.Navigate -> {
@@ -714,8 +739,12 @@ object CarVoiceAssistant {
                     showError("No unread messages right now", detail = "Messages")
                     return
                 }
-                val resolvedContactName = intent.contactId
-                    ?.let { cid -> syncedContacts.firstOrNull { it.id.equals(cid, ignoreCase = true) }?.displayName }
+                val resolvedContact = intent.contactId
+                    ?.let { cid -> syncedContacts.firstOrNull { it.id.equals(cid, ignoreCase = true) } }
+                    ?: intent.recipient?.takeIf { it.isNotBlank() }?.let { r ->
+                        ContactMatcher.rankContacts(syncedContacts, r, limit = 1, minScore = 68).firstOrNull()?.contact
+                    }
+                val resolvedContactName = resolvedContact?.displayName
                 val target = if (!intent.recipient.isNullOrBlank() || !resolvedContactName.isNullOrBlank()) {
                     val primaryQuery = resolvedContactName ?: intent.recipient.orEmpty()
                     CarSmsSender.findMatchingThread(threads, primaryQuery)
@@ -736,11 +765,26 @@ object CarVoiceAssistant {
             }
 
             is VoiceIntent.SendMessage -> {
-                handleSendMessageIntent(context, intent, classified.backendLabel, focusedThread, syncedContacts)
+                handleSendMessageIntent(
+                    context = context,
+                    intent = intent,
+                    backendLabel = classified.backendLabel,
+                    focusedThread = focusedThread,
+                    syncedContacts = syncedContacts,
+                    fullTranscript = fullTranscript,
+                    alternativeTranscripts = alternativeTranscripts,
+                )
             }
 
             is VoiceIntent.MakeCall -> {
-                handleMakeCallIntent(context, intent, classified.backendLabel, syncedContacts)
+                handleMakeCallIntent(
+                    context = context,
+                    intent = intent,
+                    backendLabel = classified.backendLabel,
+                    syncedContacts = syncedContacts,
+                    fullTranscript = fullTranscript,
+                    alternativeTranscripts = alternativeTranscripts,
+                )
             }
 
             is VoiceIntent.Unknown -> {
@@ -758,6 +802,8 @@ object CarVoiceAssistant {
         backendLabel: String,
         focusedThread: CarMessageStore.ConversationThread?,
         syncedContacts: List<CarContactsStore.SyncedContact>,
+        fullTranscript: String,
+        alternativeTranscripts: List<String>,
     ) {
         val body = intent.body.trim()
         val recipient = intent.recipient.trim()
@@ -768,16 +814,24 @@ object CarVoiceAssistant {
             return
         }
 
-        // If Stage-1 LLM already resolved a synced contact ID, use its canonical name to also
-        // boost matching against active WhatsApp / SMS notification threads.
         val stage1Contact = intent.contactId
             ?.takeIf { it.isNotBlank() }
             ?.let { cid -> syncedContacts.firstOrNull { it.id.equals(cid, ignoreCase = true) } }
 
+        // Resolve spoken aliases/nicknames/phonetics against synced contacts so e.g. "WhatsApp Mom"
+        // or "WhatsApp Have ear" also finds "Maria Notario" or "Javier Lopez" in active notifications!
+        val contactHintForThread = stage1Contact ?: recipient
+            .takeIf { it.isNotEmpty() && syncedContacts.isNotEmpty() }
+            ?.let { q ->
+                val altRecipients = extractAlternativeRecipientHints(alternativeTranscripts)
+                ContactMatcher.rankContacts(syncedContacts, q, altRecipients, limit = 1, minScore = 66)
+                    .firstOrNull()?.contact
+            }
+
         val threads = CarMessageStore.conversations.value
         val matchedThread = when {
-            stage1Contact != null -> {
-                CarSmsSender.findMatchingThread(threads, stage1Contact.displayName, channelHint)
+            contactHintForThread != null -> {
+                CarSmsSender.findMatchingThread(threads, contactHintForThread.displayName, channelHint)
                     ?: recipient.takeIf { it.isNotEmpty() }?.let { CarSmsSender.findMatchingThread(threads, it, channelHint) }
             }
             recipient.isNotEmpty() -> CarSmsSender.findMatchingThread(threads, recipient, channelHint)
@@ -806,7 +860,7 @@ object CarVoiceAssistant {
         }
 
         if (channelHint == "whatsapp") {
-            val labelName = stage1Contact?.displayName ?: recipient
+            val labelName = contactHintForThread?.displayName ?: recipient
             showError(
                 "No active WhatsApp notification from $labelName",
                 detail = "WhatsApp only allows replying to active notifications",
@@ -814,7 +868,7 @@ object CarVoiceAssistant {
             return
         }
 
-        // Fall back to starting a brand-new SMS via synced Contacts + LLM matching + SmsManager
+        // Fall back to starting a brand-new SMS via synced Contacts + Hybrid Code/LLM matching + SmsManager
         val effectiveQuery = recipient.ifEmpty { stage1Contact?.displayName.orEmpty() }
         if (!CarSmsSender.hasContactsPermission(context) && syncedContacts.isEmpty() && effectiveQuery.any { it.isLetter() }) {
             showError(
@@ -835,9 +889,12 @@ object CarVoiceAssistant {
             context = context,
             spokenRecipient = effectiveQuery,
             stage1ContactId = intent.contactId,
+            stage1BackendLabel = backendLabel,
             phoneLabelHint = intent.phoneLabel,
             actionLabel = "send an SMS",
             syncedContacts = syncedContacts,
+            fullTranscript = fullTranscript,
+            alternativeTranscripts = alternativeTranscripts,
         )
         val bestContact = resolved.firstOrNull()
         if (bestContact == null) {
@@ -864,6 +921,8 @@ object CarVoiceAssistant {
         intent: VoiceIntent.MakeCall,
         backendLabel: String,
         syncedContacts: List<CarContactsStore.SyncedContact>,
+        fullTranscript: String,
+        alternativeTranscripts: List<String>,
     ) {
         val recipient = intent.recipient.trim()
         val stage1Contact = intent.contactId
@@ -895,9 +954,12 @@ object CarVoiceAssistant {
             context = context,
             spokenRecipient = effectiveQuery,
             stage1ContactId = intent.contactId,
+            stage1BackendLabel = backendLabel,
             phoneLabelHint = intent.phoneLabel,
             actionLabel = "make a phone call",
             syncedContacts = syncedContacts,
+            fullTranscript = fullTranscript,
+            alternativeTranscripts = alternativeTranscripts,
         )
         val bestContact = resolved.firstOrNull()
         if (bestContact == null) {
@@ -916,20 +978,26 @@ object CarVoiceAssistant {
     }
 
     /**
-     * Resolves a spoken recipient into an ordered list of [ContactChoice] (primary match first,
-     * followed by plausible alternates for quick 1-tap disambiguation):
+     * Hybrid Code + LLM contact resolution pipeline returning an ordered list of [ContactChoice]
+     * (primary match first, followed by plausible alternates for 1-tap Switch disambiguation):
      * 1. Direct spoken phone numbers (7+ digits)
-     * 2. Exact contact ID already matched by Stage-1 LLM intent classification
-     * 3. Dedicated Stage-2 LLM contact matching over the downloaded contacts directory
-     * 4. Offline fuzzy + phonetic + nickname ranking fallback ([CarContactsStore.rankContacts])
+     * 2. Fast multi-signal code ranking ([ContactMatcher]) across primary + N-best ASR hearings
+     * 3. Verified Stage-1 LLM pick (fast path when Code & LLM agree, or Cloud Gemini picked it;
+     *    escalates to Stage-2 Cloud Gemini if Nano picked a low-plausibility hallucination)
+     * 4. Fast-path exact code match (score >= 96 with >= 12 margin over #2)
+     * 5. Dedicated Stage-2 LLM contact reranker with full-utterance + N-best ASR + code shortlist
+     * 6. Calibrated fusion ([fuseCodeAndLlmContactChoice]) with offline phonetic fallback
      */
     private suspend fun resolveContactForAction(
         context: Context,
         spokenRecipient: String,
         stage1ContactId: String?,
+        stage1BackendLabel: String,
         phoneLabelHint: String?,
         actionLabel: String,
         syncedContacts: List<CarContactsStore.SyncedContact>,
+        fullTranscript: String,
+        alternativeTranscripts: List<String>,
     ): List<ContactChoice> {
         // 1. Direct spoken phone number
         val digitsOnly = spokenRecipient.filter { it.isDigit() || it == '+' }
@@ -941,7 +1009,6 @@ object CarVoiceAssistant {
             CarContactsStore.getContactsForMatching(context)
         }
         if (contacts.isEmpty()) {
-            // Last resort direct ContentResolver query if cache couldn't load
             val direct = withContext(Dispatchers.IO) {
                 CarSmsSender.findMatchingContacts(
                     context = context,
@@ -954,18 +1021,18 @@ object CarVoiceAssistant {
         }
 
         val byId = contacts.associateBy { it.id.lowercase() }
+        val altRecipientHints = extractAlternativeRecipientHints(alternativeTranscripts)
 
-        fun toChoice(c: CarContactsStore.SyncedContact, labelHint: String?): ContactChoice? {
-            val phone = c.preferredPhone(labelHint) ?: return null
-            return ContactChoice(
-                displayName = c.displayName,
-                phoneNumber = phone.number,
-                label = phone.label,
-                contactId = c.id,
-            )
-        }
+        // 2. Always compute fast multi-signal code ranking (<5ms over 500 contacts)
+        val codeRanked = ContactMatcher.rankContacts(
+            contacts = contacts,
+            query = spokenRecipient,
+            alternativeQueries = altRecipientHints,
+            limit = 1 + MAX_ALTERNATE_CONTACTS,
+            minScore = 48,
+        )
 
-        // 2. Stage-1 LLM already picked a valid contact ID from the downloaded contacts roster
+        // 3. Verify Stage-1 LLM pick (prevents Gemini Nano hallucinations while keeping 1-shot speed)
         val stage1Hit = stage1ContactId
             ?.trim()
             ?.lowercase()
@@ -973,110 +1040,141 @@ object CarVoiceAssistant {
             ?.let { byId[it] }
 
         if (stage1Hit != null) {
-            val primary = toChoice(stage1Hit, phoneLabelHint)
-            if (primary != null) {
-                // Attach close fuzzy alternates (e.g. another "Alex") for 1-tap disambiguation
-                val fuzzyAlts = CarContactsStore
-                    .rankContacts(contacts, spokenRecipient, limit = 1 + MAX_ALTERNATE_CONTACTS, minScore = 68)
-                    .map { it.contact }
-                    .filter { it.id != stage1Hit.id }
-                    .mapNotNull { toChoice(it, phoneLabelHint) }
-                    .take(MAX_ALTERNATE_CONTACTS)
-                return listOf(primary) + fuzzyAlts
+            val stage1CodeScore = maxOf(
+                ContactMatcher.scoreContact(stage1Hit, spokenRecipient),
+                altRecipientHints.maxOfOrNull { ContactMatcher.scoreContact(stage1Hit, it) } ?: 0,
+            )
+            val agreesWithCodeTop1 = codeRanked.firstOrNull()?.contact?.id == stage1Hit.id
+            val isCloud = stage1BackendLabel.contains("Cloud", ignoreCase = true)
+            val trustStage1 = isCloud || agreesWithCodeTop1 || stage1CodeScore >= 60
+
+            if (trustStage1) {
+                AppLog.i(
+                    "ContactMatch [Stage1 $stage1BackendLabel]: \"$spokenRecipient\" -> ${stage1Hit.displayName} " +
+                        "(codeScore=$stage1CodeScore, agreesTop1=$agreesWithCodeTop1)",
+                )
+                return fuseCodeAndLlmContactChoice(
+                    contactsById = byId,
+                    codeRanked = codeRanked,
+                    llmMatch = LlmContactMatch(
+                        contactId = stage1Hit.id,
+                        phoneLabel = phoneLabelHint,
+                        alternateIds = emptyList(),
+                        confidence = "high",
+                    ),
+                    llmWasSmallModel = !isCloud,
+                    phoneLabelHint = phoneLabelHint,
+                )
+            } else {
+                AppLog.w(
+                    "ContactMatch: Stage1 $stage1BackendLabel pick ${stage1Hit.displayName} failed plausibility " +
+                        "(codeScore=$stage1CodeScore vs codeTop1=${codeRanked.firstOrNull()?.contact?.displayName}/${codeRanked.firstOrNull()?.score}); escalating to Stage-2 reranker",
+                )
             }
         }
 
-        // 3. Stage-2 dedicated LLM contact resolver (handles phonetic ASR typos, nicknames, relationships)
-        val llmMatch = matchContactWithLlm(
+        // 4. Fast-path exact unambiguous code match (skip extra LLM round-trip when certainty is ~100%)
+        val codeTop1 = codeRanked.firstOrNull()
+        val codeTop2 = codeRanked.getOrNull(1)
+        if (codeTop1 != null && codeTop1.score >= 96 && (codeTop2 == null || codeTop1.score - codeTop2.score >= 12)) {
+            AppLog.i(
+                "ContactMatch [Exact Code Fast-Path]: \"$spokenRecipient\" -> ${codeTop1.contact.displayName} (score=${codeTop1.score})",
+            )
+            return fuseCodeAndLlmContactChoice(
+                contactsById = byId,
+                codeRanked = codeRanked,
+                llmMatch = null,
+                llmWasSmallModel = false,
+                phoneLabelHint = phoneLabelHint,
+            )
+        }
+
+        // 5. Dedicated Stage-2 Hybrid Code + LLM Contact Reranker
+        //    If Stage-1 Nano missed or failed verification and Cloud is allowed, prefer Cloud in Stage 2!
+        val escalateToCloud = stage1BackendLabel.contains("Nano", ignoreCase = true)
+        val (llmMatch, llmLabel) = matchContactWithLlm(
             context = context,
             spokenRecipient = spokenRecipient,
+            fullTranscript = fullTranscript,
+            alternativeTranscripts = alternativeTranscripts,
+            alternativeRecipients = altRecipientHints,
             actionLabel = actionLabel,
             phoneLabelHint = phoneLabelHint,
             syncedContacts = contacts,
+            preferCloud = escalateToCloud,
         )
-        if (llmMatch != null && !llmMatch.contactId.isNullOrBlank()) {
-            val effectiveLabel = llmMatch.phoneLabel ?: phoneLabelHint
-            val primaryContact = byId[llmMatch.contactId.lowercase()]
-            if (primaryContact != null) {
-                val primaryChoice = toChoice(primaryContact, effectiveLabel)
-                if (primaryChoice != null) {
-                    val altChoices = ArrayList<ContactChoice>()
-                    val seenIds = HashSet<String>().apply { add(primaryContact.id) }
-                    for (altId in llmMatch.alternateIds) {
-                        val alt = byId[altId.lowercase()] ?: continue
-                        if (!seenIds.add(alt.id)) continue
-                        toChoice(alt, effectiveLabel)?.let { altChoices += it }
-                        if (altChoices.size >= MAX_ALTERNATE_CONTACTS) break
-                    }
-                    if (altChoices.isEmpty()) {
-                        val fuzzyAlts = CarContactsStore
-                            .rankContacts(contacts, spokenRecipient, limit = 1 + MAX_ALTERNATE_CONTACTS, minScore = 68)
-                            .map { it.contact }
-                            .filter { seenIds.add(it.id) }
-                            .mapNotNull { toChoice(it, effectiveLabel) }
-                            .take(MAX_ALTERNATE_CONTACTS)
-                        altChoices += fuzzyAlts
-                    }
-                    return listOf(primaryChoice) + altChoices
-                }
-            }
-        }
 
-        // 4. Offline fuzzy + phonetic + nickname fallback
-        val fuzzyRanked = CarContactsStore.rankContacts(
-            contacts = contacts,
-            query = spokenRecipient,
-            limit = 1 + MAX_ALTERNATE_CONTACTS,
+        val fused = fuseCodeAndLlmContactChoice(
+            contactsById = byId,
+            codeRanked = codeRanked,
+            llmMatch = llmMatch,
+            llmWasSmallModel = llmLabel?.contains("Nano", ignoreCase = true) == true,
+            phoneLabelHint = phoneLabelHint,
         )
-        return fuzzyRanked.mapNotNull { toChoice(it.contact, phoneLabelHint) }
+        if (fused.isNotEmpty()) {
+            AppLog.i(
+                "ContactMatch [Hybrid ${llmLabel ?: "Code"}]: \"$spokenRecipient\" -> ${fused.first().displayName} " +
+                    "(alts=${fused.drop(1).joinToString(", ") { it.displayName }})",
+            )
+        }
+        return fused
     }
 
     private suspend fun matchContactWithLlm(
         context: Context,
         spokenRecipient: String,
+        fullTranscript: String,
+        alternativeTranscripts: List<String>,
+        alternativeRecipients: List<String>,
         actionLabel: String,
         phoneLabelHint: String?,
         syncedContacts: List<CarContactsStore.SyncedContact>,
-    ): LlmContactMatch? {
+        preferCloud: Boolean = false,
+    ): Pair<LlmContactMatch?, String?> {
         val cfg = _config.value
-        val tryNanoFirst = cfg.backendMode != LlmBackendMode.CLOUD_FIRST
         val allowCloud = cfg.backendMode != LlmBackendMode.ON_DEVICE_ONLY && cfg.hasCloudApiKey
+        val tryCloudFirst = allowCloud && (cfg.backendMode == LlmBackendMode.CLOUD_FIRST || preferCloud)
 
         fun buildForLimit(limit: Int): String {
             val candidates = CarContactsStore
-                .buildCandidatesForRecipient(syncedContacts, spokenRecipient, maxCount = limit)
+                .buildCandidatesForRecipient(
+                    contacts = syncedContacts,
+                    recipientQuery = spokenRecipient,
+                    maxCount = limit,
+                    alternativeRecipients = alternativeRecipients,
+                )
                 .map { it.promptLine() }
             return buildContactMatchPrompt(
                 spokenRecipient = spokenRecipient,
                 contactHints = candidates,
                 actionLabel = actionLabel,
                 phoneLabelHint = phoneLabelHint,
+                fullTranscript = fullTranscript,
+                alternativeTranscripts = alternativeTranscripts,
             )
         }
 
         val attempts: List<Pair<String, suspend () -> String?>> = buildList {
-            if (tryNanoFirst) {
+            if (tryCloudFirst) {
+                add("Gemini Cloud" to {
+                    val prompt = buildForLimit(CLOUD_CONTACT_PROMPT_LIMIT)
+                    callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 384)
+                })
                 add("Gemini Nano" to {
                     val prompt = buildForLimit(NANO_CONTACT_PROMPT_LIMIT)
-                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 140)
+                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 160)
                 })
-                if (allowCloud) {
-                    add("Gemini Cloud" to {
-                        val prompt = buildForLimit(CLOUD_CONTACT_PROMPT_LIMIT)
-                        callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 160)
-                    })
-                }
             } else {
+                add("Gemini Nano" to {
+                    val prompt = buildForLimit(NANO_CONTACT_PROMPT_LIMIT)
+                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 160)
+                })
                 if (allowCloud) {
                     add("Gemini Cloud" to {
                         val prompt = buildForLimit(CLOUD_CONTACT_PROMPT_LIMIT)
-                        callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 160)
+                        callCloudGemini(cfg.cloudApiKey, cfg.cloudModel, prompt, maxOutputTokens = 384)
                     })
                 }
-                add("Gemini Nano" to {
-                    val prompt = buildForLimit(NANO_CONTACT_PROMPT_LIMIT)
-                    GeminiNanoSpeechEngine.generatePromptResponse(context, prompt, maxOutputTokens = 140)
-                })
             }
         }
 
@@ -1085,12 +1183,13 @@ object CarVoiceAssistant {
             if (!raw.isNullOrBlank()) {
                 val parsed = parseContactMatchJson(raw)
                 if (parsed != null && !parsed.contactId.isNullOrBlank()) {
-                    AppLog.i("VoiceAssistant [ContactMatch via $label]: \"$spokenRecipient\" -> ${parsed.contactId} (${parsed.confidence})")
-                    return parsed
+                    AppLog.i("VoiceAssistant [Stage2 ContactMatch via $label]: \"$spokenRecipient\" -> ${parsed.contactId} (${parsed.confidence})")
+                    return parsed to label
                 }
+                AppLog.w("VoiceAssistant [Stage2 $label] returned no valid contact_id: ${raw.take(140)}")
             }
         }
-        return null
+        return null to null
     }
 
     private fun enterConfirmMessage(context: Context, confirm: AssistantPhase.ConfirmMessage) {
@@ -1163,49 +1262,87 @@ object CarVoiceAssistant {
         apiKey: String,
         model: String,
         prompt: String,
-        maxOutputTokens: Int = 260,
+        maxOutputTokens: Int = 512,
     ): String? = withContext(Dispatchers.IO) {
         val cleanKey = apiKey.trim()
         val cleanModel = model.trim().ifEmpty { DEFAULT_CLOUD_MODEL }
         if (cleanKey.isEmpty()) return@withContext null
 
         val urlStr = "$GEMINI_API_BASE/${URLEncoder.encode(cleanModel, "UTF-8")}:generateContent?key=${URLEncoder.encode(cleanKey, "UTF-8")}"
-        val requestJson = buildCloudGeminiRequestBody(prompt, maxOutputTokens = maxOutputTokens)
+        val disableThinking = shouldDisableThinkingForModel(cleanModel)
 
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = CLOUD_CONNECT_TIMEOUT_MS
-            readTimeout = CLOUD_READ_TIMEOUT_MS
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Accept", "application/json")
+        fun executeOnce(useDisableThinking: Boolean, tokens: Int): Pair<Int, String> {
+            val requestJson = buildCloudGeminiRequestBody(
+                prompt = prompt,
+                maxOutputTokens = tokens,
+                model = cleanModel,
+                disableThinking = useDisableThinking,
+            )
+            val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = CLOUD_CONNECT_TIMEOUT_MS
+                readTimeout = CLOUD_READ_TIMEOUT_MS
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Accept", "application/json")
+            }
+            return try {
+                conn.outputStream.use { it.write(requestJson.toByteArray(Charsets.UTF_8)) }
+                val code = conn.responseCode
+                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+                val body = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+                code to body
+            } finally {
+                conn.disconnect()
+            }
         }
+
         try {
-            conn.outputStream.use { it.write(requestJson.toByteArray(Charsets.UTF_8)) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val body = stream?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() }.orEmpty()
+            var (code, body) = executeOnce(
+                useDisableThinking = disableThinking,
+                tokens = if (disableThinking) maxOutputTokens else maxOf(maxOutputTokens, 1024),
+            )
+            // If a custom/older model rejects thinkingConfig with HTTP 400, retry cleanly without it.
+            if (code == 400 && disableThinking && body.contains("thinking", ignoreCase = true)) {
+                val retry = executeOnce(useDisableThinking = false, tokens = maxOf(maxOutputTokens, 1024))
+                code = retry.first
+                body = retry.second
+            }
             if (code !in 200..299) {
-                AppLog.w("Cloud Gemini API failed ($code): ${body.take(180)}")
+                AppLog.w("Cloud Gemini API failed ($code): ${body.take(200)}")
                 return@withContext null
             }
-            extractCloudGeminiText(body)
+            val text = extractCloudGeminiText(body)
+            if (text.isNullOrBlank()) {
+                AppLog.w("Cloud Gemini returned empty text: ${body.take(200)}")
+            }
+            text
         } catch (e: Exception) {
             AppLog.w("Cloud Gemini API error: ${e.message}")
             null
-        } finally {
-            conn.disconnect()
         }
     }
 
     private fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    // ---- Pure JVM-testable prompt, JSON parsing, and local fallback helpers ----
+    // ---- Pure JVM-testable prompt, fusion, JSON parsing, and local fallback helpers ----
+
+    /**
+     * Gemini 2.5 Flash models enable internal thinking by default and count thinking tokens against
+     * `maxOutputTokens`. Disabling thinking (`thinkingBudget = 0`) makes structured JSON intent &
+     * contact matching both much faster and immune to MAX_TOKENS JSON truncation.
+     */
+    internal fun shouldDisableThinkingForModel(model: String): Boolean {
+        val m = model.trim().lowercase()
+        return m.contains("2.5") && m.contains("flash")
+    }
 
     internal fun buildCloudGeminiRequestBody(
         prompt: String,
-        maxOutputTokens: Int = 260,
+        maxOutputTokens: Int = 512,
+        model: String = DEFAULT_CLOUD_MODEL,
+        disableThinking: Boolean = shouldDisableThinkingForModel(model),
     ): String {
         val part = JsonObject().apply { addProperty("text", prompt) }
         val content = JsonObject().apply {
@@ -1215,12 +1352,114 @@ object CarVoiceAssistant {
             addProperty("temperature", 0.05)
             addProperty("maxOutputTokens", maxOutputTokens)
             addProperty("responseMimeType", "application/json")
+            if (disableThinking) {
+                add("thinkingConfig", JsonObject().apply { addProperty("thinkingBudget", 0) })
+            }
         }
         val root = JsonObject().apply {
             add("contents", JsonArray().apply { add(content) })
             add("generationConfig", genCfg)
         }
         return root.toString()
+    }
+
+    /**
+     * Combines fast multi-signal code ranking ([codeRanked]) with an optional LLM contact pick
+     * ([llmMatch]) into an ordered list of [ContactChoice] (primary match first, followed by
+     * alternates for 1-tap Switch disambiguation).
+     *
+     * Guards against small-model (Gemini Nano) hallucinations: if Nano picks a low-plausibility
+     * contact while code found a strong match (>= 82), promotes the strong code match #1 and keeps
+     * Nano's pick as an alternate.
+     */
+    internal fun fuseCodeAndLlmContactChoice(
+        contactsById: Map<String, CarContactsStore.SyncedContact>,
+        codeRanked: List<CarContactsStore.ScoredContact>,
+        llmMatch: LlmContactMatch?,
+        llmWasSmallModel: Boolean,
+        phoneLabelHint: String?,
+    ): List<ContactChoice> {
+        val effectiveLabel = llmMatch?.phoneLabel?.takeIf { it.isNotBlank() } ?: phoneLabelHint
+        val codeScoreById = codeRanked.associate { it.contact.id.lowercase() to it.score }
+
+        fun toChoice(c: CarContactsStore.SyncedContact): ContactChoice? {
+            val phone = c.preferredPhone(effectiveLabel) ?: return null
+            return ContactChoice(
+                displayName = c.displayName,
+                phoneNumber = phone.number,
+                label = phone.label,
+                contactId = c.id,
+            )
+        }
+
+        val llmPrimary = llmMatch?.contactId
+            ?.trim()
+            ?.lowercase()
+            ?.takeIf { it.isNotEmpty() }
+            ?.let { contactsById[it] }
+
+        val topCode = codeRanked.firstOrNull()
+        val llmCodeScore = llmPrimary?.let { codeScoreById[it.id.lowercase()] ?: 0 } ?: 0
+
+        val overrideNanoWithStrongCode = llmPrimary != null &&
+            llmWasSmallModel &&
+            topCode != null &&
+            topCode.contact.id != llmPrimary.id &&
+            topCode.score >= 82 &&
+            llmCodeScore < 42 &&
+            !llmMatch.confidence.equals("high", ignoreCase = true)
+
+        val out = ArrayList<ContactChoice>(1 + MAX_ALTERNATE_CONTACTS)
+        val seenIds = HashSet<String>()
+
+        fun appendContact(c: CarContactsStore.SyncedContact?) {
+            if (c == null || out.size >= 1 + MAX_ALTERNATE_CONTACTS) return
+            if (!seenIds.add(c.id.lowercase())) return
+            toChoice(c)?.let { out += it }
+        }
+
+        if (overrideNanoWithStrongCode) {
+            appendContact(topCode.contact)
+            appendContact(llmPrimary)
+        } else if (llmPrimary != null) {
+            appendContact(llmPrimary)
+            for (altId in llmMatch.alternateIds) {
+                appendContact(contactsById[altId.trim().lowercase()])
+            }
+        }
+
+        for (sc in codeRanked) {
+            // Only attach runners-up that are reasonably plausible so unambiguous hits don't clutter UI
+            if (out.isEmpty() || sc.score >= 66) {
+                appendContact(sc.contact)
+            }
+        }
+        return out
+    }
+
+    /** Extracts probable recipient spans from N-best alternative full transcripts. */
+    internal fun extractAlternativeRecipientHints(alternativeTranscripts: List<String>): List<String> {
+        if (alternativeTranscripts.isEmpty()) return emptyList()
+        val out = LinkedHashSet<String>()
+        for (alt in alternativeTranscripts) {
+            val clean = alt.trim()
+            if (clean.isEmpty()) continue
+            parseLocalMakeCall(clean)?.recipient?.takeIf { it.isNotEmpty() }?.let { out += it }
+            parseLocalSendMessage(clean, emptyList(), null, emptyList())?.recipient?.takeIf { it.isNotEmpty() }?.let { out += it }
+            val stripped = clean
+                .replaceFirst(Regex("^(?:hey\\s+(?:car|auto|cielo|assistant)|ok\\s+(?:car|auto|cielo))\\s*,?\\s*", RegexOption.IGNORE_CASE), "")
+                .replaceFirst(Regex("^(?:call|phone|dial|ring|text|message|whatsapp|send\\s+(?:a\\s+)?(?:message|text)\\s+to)\\s+", RegexOption.IGNORE_CASE), "")
+                .trim()
+            if (stripped.isNotEmpty()) {
+                val words = stripped.split(Regex("\\s+")).filter { it.isNotEmpty() }
+                if (words.size in 1..3) {
+                    out += stripped
+                } else if (words.size > 3) {
+                    out += words.take(2).joinToString(" ")
+                }
+            }
+        }
+        return out.toList()
     }
 
     internal fun extractCloudGeminiText(responseBody: String): String? = runCatching {
@@ -1242,6 +1481,7 @@ object CarVoiceAssistant {
         nowPlayingTitle: String? = null,
         focusedThreadTitle: String? = null,
         contactHints: List<String> = emptyList(),
+        alternativeTranscripts: List<String> = emptyList(),
     ): String {
         val contextLines = buildList {
             if (activeSenders.isNotEmpty()) {
@@ -1256,10 +1496,13 @@ object CarVoiceAssistant {
             if (contactHints.isNotEmpty()) {
                 add("Contacts (id|Name (meta) [labels]):\n${contactHints.joinToString("\n")}")
             }
+            if (alternativeTranscripts.isNotEmpty()) {
+                add("Other speech hearings (N-best ASR): ${alternativeTranscripts.joinToString(" | ") { "\"$it\"" }}")
+            }
         }
         val ctxBlock = if (contextLines.isEmpty()) "" else contextLines.joinToString("\n") + "\n"
         val contactRule = if (contactHints.isNotEmpty()) {
-            "\nContact matching rule: Speech recognition often misspells names (e.g. Jon/John, Cathy/Kathy, Sean/Shawn, foreign names) or uses nicknames/relationships (Mom, Dave, my wife). When matching a person from the Contacts list, set \"contact_id\" to that contact's exact id and \"recipient\" to their exact display name.\n"
+            "\nContact matching rule: Speech recognition often misspells names, splits a name across words (e.g. \"No Dario\"->Notario, \"Have ear\"->Javier, \"Be a trees\"->Beatriz, \"Gear mo\"->Guillermo, \"Jon\"->John), or uses nicknames/relationships (Mom, Dave, Pepe, Nacho, my wife, dentist). Always check both the main transcript and any N-best hearings against Contacts, and set \"contact_id\" to the exact matching id and \"recipient\" to their display name.\n"
         } else {
             ""
         }
@@ -1283,28 +1526,38 @@ JSON:
 
     /**
      * Focused Stage-2 LLM prompt for resolving a spoken recipient name against the downloaded
-     * contacts list when Stage 1 did not already select a contact ID.
+     * contacts list when Stage 1 did not already select a verified contact ID.
      */
     internal fun buildContactMatchPrompt(
         spokenRecipient: String,
         contactHints: List<String>,
         actionLabel: String = "message or call",
         phoneLabelHint: String? = null,
+        fullTranscript: String? = null,
+        alternativeTranscripts: List<String> = emptyList(),
     ): String {
-        val labelLine = if (!phoneLabelHint.isNullOrBlank()) {
-            "Requested phone type: ${phoneLabelHint.trim()}\n"
-        } else {
-            ""
+        val extraLines = buildString {
+            if (!phoneLabelHint.isNullOrBlank()) {
+                append("Requested phone type: ").append(phoneLabelHint.trim()).append('\n')
+            }
+            if (!fullTranscript.isNullOrBlank()) {
+                append("Full spoken command: \"").append(fullTranscript.trim()).append("\"\n")
+            }
+            if (alternativeTranscripts.isNotEmpty()) {
+                append("Other speech hearings: ")
+                    .append(alternativeTranscripts.joinToString(" | ") { "\"$it\"" })
+                    .append('\n')
+            }
         }
         return """
 You are matching a voice-transcribed person name to the user's phone contacts in order to $actionLabel.
-Speech recognition frequently introduces phonetic or spelling errors (e.g. Jon/John, Stephen/Steven, Cathy/Kathy, Sean/Shawn, foreign names), uses nicknames (Dave/David, Mike/Michael, Pepe/Jose), partial names, or relationships/companies (Mom, my wife, dentist, Acme).
+Speech recognition frequently introduces phonetic or spelling errors, splits/merges names across words (e.g. "No Dario"->Notario, "Have ear"->Javier, "Be a trees"->Beatriz, "Gear mo"->Guillermo, "Walking"->Joaquin, "Shavon"->Siobhan, Jon/John, Stephen/Steven), uses nicknames (Dave/David, Pepe/Jose, Nacho/Ignacio, Paco/Francisco, Lola/Dolores), partial names, or relationships/companies/notes (Mom, my wife, dentist, plumber).
 
 Return ONE JSON object only (no markdown, no explanation):
 {"contact_id":"<exact id from Contacts list, or empty string if nobody plausibly matches>","phone_label":"<optional mobile|work|home>","alternates":["<up to 2 other plausible contact ids if ambiguous>"],"confidence":"high|medium|low"}
 
-${labelLine}Spoken recipient: "${spokenRecipient.trim()}"
-Contacts (id|Name (meta) [labels]):
+${extraLines}Spoken recipient: "${spokenRecipient.trim()}"
+Contacts (id|Name (meta) [labels], top phonetic/fuzzy candidates listed first):
 ${contactHints.joinToString("\n")}
 JSON:
 """.trim()
@@ -1461,6 +1714,7 @@ JSON:
         activeSenders: List<String> = emptyList(),
         focusedThreadTitle: String? = null,
         contactNames: List<String> = emptyList(),
+        syncedContacts: List<CarContactsStore.SyncedContact> = emptyList(),
     ): VoiceIntent {
         val cleaned = transcript
             .replace('\n', ' ')
@@ -1508,7 +1762,7 @@ JSON:
 
         // 4. Send message / reply
         val knownNames = (activeSenders + contactNames).distinct()
-        parseLocalSendMessage(strippedWake, knownNames, focusedThreadTitle)?.let { return it }
+        parseLocalSendMessage(strippedWake, knownNames, focusedThreadTitle, syncedContacts)?.let { return it }
 
         // 5. Play music by query
         val playMusicMatch = Regex(
@@ -1614,6 +1868,7 @@ JSON:
         utterance: String,
         knownNames: List<String>,
         focusedThreadTitle: String?,
+        syncedContacts: List<CarContactsStore.SyncedContact> = emptyList(),
     ): VoiceIntent.SendMessage? {
         val text = utterance.trim()
         val channelHint = when {
@@ -1667,7 +1922,7 @@ JSON:
         ).find(text)
         if (directMsg != null) {
             val rest = directMsg.groupValues[1].trim()
-            // 1. Check if the prefix matches a known active sender or synced contact name (handles multi-word names like "Maya Lin")
+            // 1. Check exact prefix match against known active senders / contact names
             for (name in knownNames.sortedByDescending { it.length }) {
                 if (name.isNotBlank() && rest.startsWith("$name ", ignoreCase = true)) {
                     val body = cleanSpokenMessageBody(rest.substring(name.length))
@@ -1676,7 +1931,24 @@ JSON:
                     }
                 }
             }
-            // 2. Otherwise split on comma or first word as recipient name
+            // 2. Fuzzy/phonetic prefix match against synced contacts (handles "Text Jon Smith I'm late"
+            //    or "Text No Dario I'm outside" without splitting part of the name into the message body!)
+            if (syncedContacts.isNotEmpty()) {
+                val fuzzyPrefix = ContactMatcher.matchLeadingContactInUtterance(rest, syncedContacts)
+                if (fuzzyPrefix != null) {
+                    val (matchedContact, remainingBody) = fuzzyPrefix
+                    val body = cleanSpokenMessageBody(remainingBody)
+                    if (body.isNotEmpty()) {
+                        return VoiceIntent.SendMessage(
+                            recipient = matchedContact.displayName,
+                            body = body,
+                            channelHint = channelHint,
+                            contactId = matchedContact.id,
+                        )
+                    }
+                }
+            }
+            // 3. Otherwise split on comma or first word as recipient name
             val commaIdx = rest.indexOf(',')
             if (commaIdx in 1 until rest.length - 1) {
                 val recipient = rest.substring(0, commaIdx).trim()
