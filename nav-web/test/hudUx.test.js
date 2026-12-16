@@ -44,3 +44,22 @@ test('Cielo bottom nav dock prevents ETA-to-icon overlap and hides native scroll
   assert.match(styleCss, /body\[data-cielo-mode='true'\]\[data-cielo-top-align='center'\]\s+\.hud-top-left\s*\{[^}]*transform:\s*none;[^}]*align-items:\s*center;/);
 });
 
+test('Palisade widescreen HUD uses right map controls rail, short-height compact cards, and optical camera offset', () => {
+  const indexHtml = fs.readFileSync(path.resolve(__dirname, '../index.html'), 'utf8');
+  assert.match(indexHtml, /id="map-controls-rail"/);
+  assert.match(mainJs, /document\.body\.dataset\.cieloHeight\s*=\s*usableH\s*<=\s*560\s*\?\s*'short'\s*:\s*'tall'/);
+  assert.match(mainJs, /leftHudOpticalBias/);
+  assert.match(mainJs, /shortNavPuckLift/);
+  assert.match(
+    styleCss,
+    /body\[data-cielo-mode='true'\]\[data-cielo-pill='stacked'\]\s+\.map-controls-rail\s+\.map-action-btn\s*\{[^}]*flex:\s*0 0 auto;[^}]*width:\s*48px;[^}]*height:\s*48px;/
+  );
+  assert.match(
+    styleCss,
+    /body\[data-cielo-mode='true'\]\[data-cielo-corridor='wide'\]\[data-cielo-height='short'\]\s+\.gmaps-turn-sub\s*\{\s*display:\s*none;\s*\}/
+  );
+  assert.match(
+    styleCss,
+    /body\[data-cielo-mode='true'\]\[data-cielo-corridor='wide'\]\s+\.speed-cluster\s*\{[^}]*flex-direction:\s*row;/
+  );
+});
