@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -76,6 +77,8 @@ import com.carclock.auto.audio.CarAudioOutputMode
 import com.carclock.auto.audio.CarAudioRoutingPrefs
 import com.carclock.auto.audio.CarBluetoothMediaManager
 import com.carclock.auto.audio.PhoneAudioMuter
+import com.carclock.auto.audio.adb.WirelessAdbAudioManager
+import com.carclock.auto.audio.adb.WirelessAdbPairingService
 import com.carclock.auto.cert.CertificateStore
 import com.carclock.auto.cert.CertificateUrlImporter
 import com.carclock.auto.launcher.WebAppStore
@@ -1765,11 +1768,14 @@ private fun CompanionScreen(
             }
         }
 
-        // Car Audio Card (Bluetooth A2DP or USB AAP audio through car speakers)
+        // Car Audio Card (All-App USB REMOTE_SUBMIX, standard USB AAP, or Bluetooth A2DP)
         SectionCard(title = "Car Audio (Play Through Car Speakers)") {
             remember(context) { CarAudioRoutingPrefs.getOutputMode(context) }
             val audioOutputMode by CarAudioRoutingPrefs.outputMode.collectAsState()
-            val isBluetoothMode = audioOutputMode == CarAudioOutputMode.BLUETOOTH
+            val wirelessAdbState by WirelessAdbAudioManager.state.collectAsState()
+            LaunchedEffect(Unit) {
+                WirelessAdbAudioManager.refreshStatus(context)
+            }
 
             Text(
                 text = "Audio Output Mode",
@@ -1780,98 +1786,383 @@ private fun CompanionScreen(
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 for (option in CarAudioOutputMode.entries) {
                     val selected = audioOutputMode == option
                     val buttonText = when (option) {
-                        CarAudioOutputMode.USB_AAP -> "USB Audio (AAP)"
-                        CarAudioOutputMode.BLUETOOTH -> "Bluetooth (Car A2DP)"
+                        CarAudioOutputMode.USB_ALL_APPS -> "All Apps (USB)"
+                        CarAudioOutputMode.USB_AAP -> "USB Audio"
+                        CarAudioOutputMode.BLUETOOTH -> "Bluetooth"
                     }
                     if (selected) {
                         Button(
                             onClick = {
                                 CarAudioRoutingPrefs.setOutputMode(context, option)
                                 ProjectionService.refreshAudioOutputMode(context)
+                                if (option == CarAudioOutputMode.USB_ALL_APPS) {
+                                    WirelessAdbAudioManager.refreshStatus(context)
+                                }
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(buttonText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(buttonText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     } else {
                         OutlinedButton(
                             onClick = {
                                 CarAudioRoutingPrefs.setOutputMode(context, option)
                                 ProjectionService.refreshAudioOutputMode(context)
+                                if (option == CarAudioOutputMode.USB_ALL_APPS) {
+                                    WirelessAdbAudioManager.refreshStatus(context)
+                                }
                             },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            Text(buttonText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(buttonText, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
             }
 
             Spacer(Modifier.height(8.dp))
-            if (isBluetoothMode) {
-                Text(
-                    "Plays all device audio (including Spotify and DRM apps that block Android's AudioPlaybackCapture) directly over your car's Bluetooth A2DP connection while CarClock Auto projects on screen. No Media Capture permission needed.",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = if (serviceState.connected) {
-                        "Status: ${serviceState.audioStatus}"
-                    } else {
-                        "Bluetooth Audio Ready — keep your phone paired to car Bluetooth and select Bluetooth audio on your car stereo."
-                    },
-                    color = Color(0xFF4ADE80),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
-                    Spacer(Modifier.height(4.dp))
+            when (audioOutputMode) {
+                CarAudioOutputMode.USB_ALL_APPS -> {
+                    var showManualAdb by remember { mutableStateOf(false) }
+                    var manualPairPort by remember { mutableStateOf("") }
+                    var manualPairCode by remember { mutableStateOf("") }
+                    var manualConnectPort by remember { mutableStateOf("") }
+                    var adbFeedback by remember { mutableStateOf<String?>(null) }
+
                     Text(
-                        text = "Car Bluetooth: $btMediaStatus",
-                        color = Color(0xFFCBD5E1),
+                        "Captures ALL phone audio (Spotify, podcasts, YouTube, navigation TTS) over USB Android Auto using Android's built-in Wireless Debugging — no root, no Shizuku, no Media Capture popup, and automatically keeps your phone speaker silent while connected.",
+                        color = Color(0xFF94A3B8),
                         fontSize = 12.sp,
                     )
-                }
-                if (serviceState.connected) {
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
-                        onClick = { ProjectionService.playTestCarAudio(context) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text("Test Bluetooth Audio (Car A2DP Chime)")
+
+                    Text(
+                        text = if (wirelessAdbState.helperRunning) {
+                            "Helper Status: Running — ready for Spotify & all apps"
+                        } else {
+                            "Helper Status: ${wirelessAdbState.statusMessage}"
+                        },
+                        color = if (wirelessAdbState.helperRunning) Color(0xFF4ADE80) else Color(0xFFFBBF24),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (serviceState.connected) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Car Audio: ${serviceState.audioStatus}",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                        )
                     }
-                }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btConnectGranted) {
+                    Spacer(Modifier.height(8.dp))
+
+                    if (!wirelessAdbState.helperRunning) {
+                        if (!wirelessAdbState.paired) {
+                            Button(
+                                onClick = {
+                                    WirelessAdbPairingService.startPairing(context)
+                                    adbFeedback = "Opened Developer Options — tap Wireless debugging → Pair device with pairing code, then enter the 6-digit code in the notification."
+                                    try {
+                                        context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                                    } catch (_: Throwable) {
+                                        try { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Throwable) {}
+                                    }
+                                },
+                                enabled = !wirelessAdbState.busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("1. Pair Wireless Debugging (Opens Settings)")
+                            }
+                            Spacer(Modifier.height(6.dp))
+                        }
+
+                        Button(
+                            onClick = {
+                                adbFeedback = null
+                                WirelessAdbAudioManager.startHelperAsync(context) { res ->
+                                    adbFeedback = res.getOrElse { it.message ?: "Could not start helper" }
+                                }
+                            },
+                            enabled = !wirelessAdbState.busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                if (wirelessAdbState.busy) {
+                                    "Starting All-App Audio Helper…"
+                                } else if (wirelessAdbState.paired) {
+                                    "Start All-App Audio Helper (Requires Wi-Fi once per reboot)"
+                                } else {
+                                    "2. Already Paired? Start Helper Now"
+                                },
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { WirelessAdbAudioManager.refreshStatus(context) },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Refresh Status")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    WirelessAdbAudioManager.stopHelperAsync(context)
+                                    adbFeedback = "Stopped All-App Audio helper."
+                                },
+                                modifier = Modifier.weight(1f),
+                            ) {
+                                Text("Stop Helper")
+                            }
+                        }
+                    }
+
+                    if (wirelessAdbState.paired && !wirelessAdbState.helperRunning) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                WirelessAdbPairingService.startPairing(context)
+                                adbFeedback = "Opened Developer Options — tap Wireless debugging → Pair device with pairing code."
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+                                } catch (_: Throwable) {
+                                    try { context.startActivity(Intent(Settings.ACTION_SETTINGS)) } catch (_: Throwable) {}
+                                }
+                            },
+                            enabled = !wirelessAdbState.busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Re-Pair Wireless Debugging")
+                        }
+                    }
+
+                    if (serviceState.connected) {
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = { ProjectionService.playTestCarAudio(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Test Car Speakers (Direct USB Chime)")
+                        }
+                    }
+
+                    Spacer(Modifier.height(8.dp))
+                    var stopCarBtMediaAllApps by remember { mutableStateOf(CarBluetoothMediaManager.isStopBtMediaEnabled(context)) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Stop car Bluetooth media while projecting", color = Color(0xFFF8FAFC), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                            Text(
+                                "Recommended so Spotify routes into All-App USB capture instead of Bluetooth A2DP (keeps Bluetooth calls on).",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp,
+                            )
+                        }
+                        Switch(
+                            checked = stopCarBtMediaAllApps,
+                            onCheckedChange = { enabled ->
+                                stopCarBtMediaAllApps = enabled
+                                CarBluetoothMediaManager.setStopBtMediaEnabled(context, enabled)
+                                ProjectionService.refreshPhoneMutePolicy(context)
+                            },
+                        )
+                    }
+
+                    if (stopCarBtMediaAllApps && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btConnectGranted) {
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Grant Nearby Devices Permission (Stop Car BT Media)")
+                        }
+                    }
+
                     Spacer(Modifier.height(6.dp))
-                    Button(
-                        onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                    TextButton(
+                        onClick = { showManualAdb = !showManualAdb },
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Text("Grant Nearby Devices Permission (Auto-Reconnect Car BT)")
+                        Text(if (showManualAdb) "Hide Manual Port / PC ADB Fallback" else "Manual Port / PC ADB Fallback")
+                    }
+
+                    if (showManualAdb) {
+                        Text(
+                            "If auto-discovery is blocked on your Wi-Fi, open Wireless debugging in split-screen and enter the port + 6-digit code below, or run the 1-line PC ADB command:",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = manualPairPort,
+                                onValueChange = { manualPairPort = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Pair Port") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedTextField(
+                                value = manualPairCode,
+                                onValueChange = { manualPairCode = it.filter(Char::isDigit).take(6) },
+                                label = { Text("6-Digit Code") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val p = manualPairPort.toIntOrNull()
+                                if (p == null || manualPairCode.length != 6) {
+                                    adbFeedback = "Enter both the pairing port and 6-digit code."
+                                } else {
+                                    adbFeedback = null
+                                    WirelessAdbAudioManager.pairAndStartAsync(context, "127.0.0.1", p, manualPairCode) { res ->
+                                        adbFeedback = res.getOrElse { it.message ?: "Manual pairing failed" }
+                                    }
+                                }
+                            },
+                            enabled = !wirelessAdbState.busy,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Pair & Start Manually")
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            OutlinedTextField(
+                                value = manualConnectPort,
+                                onValueChange = { manualConnectPort = it.filter(Char::isDigit).take(5) },
+                                label = { Text("Connect Port") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    val p = manualConnectPort.toIntOrNull()
+                                    if (p == null) {
+                                        adbFeedback = "Enter the Wireless debugging port number."
+                                    } else {
+                                        adbFeedback = null
+                                        WirelessAdbAudioManager.startHelperAsync(context, "127.0.0.1", p) { res ->
+                                            adbFeedback = res.getOrElse { it.message ?: "Connect failed" }
+                                        }
+                                    }
+                                },
+                                enabled = !wirelessAdbState.busy,
+                            ) {
+                                Text("Start")
+                            }
+                        }
+
+                        Spacer(Modifier.height(6.dp))
+                        OutlinedButton(
+                            onClick = {
+                                val cmd = WirelessAdbAudioManager.buildManualPcCommand(context)
+                                val cm = context.getSystemService(ClipboardManager::class.java)
+                                cm?.setPrimaryClip(ClipData.newPlainText("CarClock All-App Audio ADB", cmd))
+                                adbFeedback = "Copied 1-line PC 'adb shell' start command to clipboard."
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Copy 1-Line PC ADB Start Command")
+                        }
+                    }
+
+                    adbFeedback?.let { msg ->
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = msg,
+                            color = if (msg.contains("ready", ignoreCase = true) || msg.contains("Copied", ignoreCase = true)) {
+                                Color(0xFF4ADE80)
+                            } else {
+                                Color(0xFFFBBF24)
+                            },
+                            fontSize = 12.sp,
+                        )
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = {
-                        try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Throwable) {}
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Open Bluetooth Settings")
+
+                CarAudioOutputMode.BLUETOOTH -> {
+                    Text(
+                        "Plays all device audio (including Spotify and DRM apps that block Android's AudioPlaybackCapture) directly over your car's Bluetooth A2DP connection while CarClock Auto projects on screen. No Media Capture permission needed.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (serviceState.connected) {
+                            "Status: ${serviceState.audioStatus}"
+                        } else {
+                            "Bluetooth Audio Ready — keep your phone paired to car Bluetooth and select Bluetooth audio on your car stereo."
+                        },
+                        color = Color(0xFF4ADE80),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                    if (btMediaStatus.isNotBlank() && btMediaStatus != "Idle") {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Car Bluetooth: $btMediaStatus",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                        )
+                    }
+                    if (serviceState.connected) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { ProjectionService.playTestCarAudio(context) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Test Bluetooth Audio (Car A2DP Chime)")
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !btConnectGranted) {
+                        Spacer(Modifier.height(6.dp))
+                        Button(
+                            onClick = { bluetoothPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("Grant Nearby Devices Permission (Auto-Reconnect Car BT)")
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            try { context.startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS)) } catch (_: Throwable) {}
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Open Bluetooth Settings")
+                    }
                 }
-            } else {
-                Text(
-                    "Streams media audio from apps that allow AudioPlaybackCapture and in-display Web Apps to your car's speakers over USB AAP (48 kHz PCM). Note: Spotify blocks AudioPlaybackCapture — switch to Bluetooth above for Spotify audio.",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 12.sp,
-                )
-                Spacer(Modifier.height(10.dp))
+
+                CarAudioOutputMode.USB_AAP -> {
+                    Text(
+                        "Streams media audio from apps that allow AudioPlaybackCapture and in-display Web Apps to your car's speakers over USB AAP (48 kHz PCM). Note: Spotify blocks AudioPlaybackCapture — switch to All Apps (USB) above for Spotify over USB.",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                    )
+                    Spacer(Modifier.height(10.dp))
 
                 if (recordAudioGranted) {
                     Text(
@@ -2014,6 +2305,7 @@ private fun CompanionScreen(
                             ProjectionService.refreshPhoneMutePolicy(context)
                         },
                     )
+                }
                 }
             }
         }
