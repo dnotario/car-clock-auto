@@ -299,7 +299,7 @@ private fun androidx.compose.foundation.layout.ColumnScope.InboxListView(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Enable Notification Access in CarClock Auto on your phone to receive SMS & WhatsApp messages here.",
+                text = "Enable Notification Access in Rumbo Auto on your phone to receive SMS & WhatsApp messages here.",
                 color = palette.secondaryText,
                 fontSize = if (compact) 13.sp else 15.sp,
                 textAlign = TextAlign.Center,

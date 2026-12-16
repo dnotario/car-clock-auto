@@ -220,7 +220,7 @@ class PhoneKeyboardActivity : ComponentActivity() {
                 else -> "Type destination for Car Screen"
             }
             val notif = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_foreground)
+                .setSmallIcon(R.drawable.ic_stat_rumbo)
                 .setContentTitle(title)
                 .setContentText("Tap here to open your phone keyboard and search live on the car screen.")
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

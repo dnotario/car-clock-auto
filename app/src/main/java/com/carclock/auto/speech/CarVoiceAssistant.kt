@@ -818,14 +818,14 @@ object CarVoiceAssistant {
         val effectiveQuery = recipient.ifEmpty { stage1Contact?.displayName.orEmpty() }
         if (!CarSmsSender.hasContactsPermission(context) && syncedContacts.isEmpty() && effectiveQuery.any { it.isLetter() }) {
             showError(
-                "Grant Contacts permission in CarClock Auto to text $effectiveQuery",
+                "Grant Contacts permission in Rumbo Auto to text $effectiveQuery",
                 detail = "Phone app → Voice Assistant card",
             )
             return
         }
         if (!CarSmsSender.hasSendSmsPermission(context)) {
             showError(
-                "Grant Send SMS permission in CarClock Auto first",
+                "Grant Send SMS permission in Rumbo Auto first",
                 detail = "Phone app → Voice Assistant card",
             )
             return
@@ -878,14 +878,14 @@ object CarVoiceAssistant {
 
         if (!CarSmsSender.hasContactsPermission(context) && syncedContacts.isEmpty() && effectiveQuery.any { it.isLetter() }) {
             showError(
-                "Grant Contacts permission in CarClock Auto to call $effectiveQuery",
+                "Grant Contacts permission in Rumbo Auto to call $effectiveQuery",
                 detail = "Phone app → Voice Assistant card",
             )
             return
         }
         if (!CarPhoneCaller.hasCallPhonePermission(context)) {
             showError(
-                "Grant Phone Call permission in CarClock Auto first",
+                "Grant Phone Call permission in Rumbo Auto first",
                 detail = "Phone app → Voice Assistant card",
             )
             return

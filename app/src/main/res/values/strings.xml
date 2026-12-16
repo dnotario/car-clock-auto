@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">CarClock Auto</string>
-    <string name="car_media_listener_label">CarClock Auto Media Controls</string>
+    <string name="app_name">Rumbo Auto</string>
+    <string name="car_media_listener_label">Rumbo Auto Media Controls</string>
 </resources>

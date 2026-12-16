@@ -1,4 +1,4 @@
-# CarClock Auto
+# Rumbo Auto
 
 A standalone Android app that speaks the **Android Auto Projection (AAP)** protocol directly—reusing [prototux/AARE](https://github.com/prototux/AARE)'s `:aap` protocol module and `:headunit` desktop simulator—to render **Drive3D Three.js 3D Navigation** (default tab, stays live while driving), Parked Clock, Web Apps / PWAs, Media Hub + Spotify, and Gemini Nano voice messaging on your car's screen.
 
@@ -26,7 +26,7 @@ npm run dev        # live HMR at http://localhost:5173
 ```
 
 ### 2. Live Reload Inside Phone / Car App (No APK Rebuild!)
-Test your live `nav-web/` edits directly inside CarClock Auto with real Android GPS + Car Mic Gemini Nano voice search:
+Test your live `nav-web/` edits directly inside Rumbo Auto with real Android GPS + Car Mic Gemini Nano voice search:
 - **Option A — Local Vite over USB (`adb reverse`):**
   ```bash
   adb reverse tcp:5173 tcp:5173
@@ -61,7 +61,7 @@ Tap **Bundled** in the phone app to switch back to the offline APK-bundled asset
 
 ## Testing Without a Car
 
-1. **On your phone:** Open **CarClock Auto** and tap **Open Car UI / 3D Navigation Preview** to interact with the UI and toggle simulated Parked/Driving and Day/Night states.
+1. **On your phone:** Open **Rumbo Auto** and tap **Open Car UI / 3D Navigation Preview** to interact with the UI and toggle simulated Parked/Driving and Day/Night states.
 2. **Over real AAP on your laptop:** Connect your phone with USB debugging enabled and run:
    ```bash
    ./headunit.sh
@@ -72,7 +72,7 @@ Tap **Bundled** in the phone app to switch back to the offline APK-bundled asset
 
 ## Connecting to a Real Car (USB)
 
-1. Plug your phone into the car's Android Auto USB port and select **CarClock Auto** when prompted for the USB accessory (you may need to disable or decline the official Android Auto app so it doesn't grab the USB link first).
+1. Plug your phone into the car's Android Auto USB port and select **Rumbo Auto** when prompted for the USB accessory (you may need to disable or decline the official Android Auto app so it doesn't grab the USB link first).
 2. **TLS Certificates:** Open-source head units (OpenAuto, Crankshaft, `./headunit.sh`) accept the auto-generated self-signed certificate. Most factory head units require a Google-issued certificate; you can import a PEM certificate chain + PKCS#8 key in the phone app's **TLS Certificate** card.
 
 ## License

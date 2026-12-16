@@ -525,7 +525,7 @@ internal fun CieloSettingsWindow(
                                     text = if (submixHealthy) {
                                         "Captures Spotify & all apps over USB • Phone speaker auto-silenced"
                                     } else {
-                                        "Open CarClock Auto on phone → Car Audio → Start Helper (once per reboot)"
+                                        "Open Rumbo Auto on phone → Car Audio → Start Helper (once per reboot)"
                                     },
                                     color = tokens.textSecondary,
                                     fontSize = CieloType.Meta,
